@@ -1,6 +1,11 @@
 # Changelog
 
-Fixed - the gitleaks adapter now passes its x64 arch map to the verified installer (the 0.3.21 helper fix alone was not enough: the adapter called the helper without the map, so gitleaks installs still refused with no release asset - caught by the second harness container run).
+## 0.3.22 (2026-11-28)
+
+Fixed — the gitleaks adapter now passes its x64 arch map to the verified
+installer (the 0.3.21 helper fix alone was not enough: the adapter called
+the helper without the map, so gitleaks installs still refused with "no
+release asset" — caught by the second harness container run).
 
 ## 0.3.21 (2026-11-28)
 
