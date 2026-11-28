@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.21 (2026-11-28)
+
+Fixed - **gitleaks verified install worked for nothing**: the release helper's generic arch map produced linux_amd64, but gitleaks names its assets linux_x64 - the download refused with "no release asset" despite a matching asset existing. install_github_release now accepts a per-tool arch_map (found by the vibecode-harness container simulation).
+
 Added — **gitleaks joins the verified-release family**: releases ship
 `gitleaks_<v>_checksums.txt`, so the universal secrets scanner is now
 agent-installable on Linux (sha256 verified, refuses unverified),
