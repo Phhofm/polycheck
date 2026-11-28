@@ -39,7 +39,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from mcp.types import TextContent
+from mcp.types import AnyUrl, TextContent
 
 from .config import Config
 from .finding import Category, Finding, Severity
@@ -213,17 +213,15 @@ When you're done, return a single JSON object shaped like:
 """
 
 
-def run_server() -> None:
-    """Start the MCP server. Blocks until the parent closes stdin."""
-    try:
-        from mcp.server import Server
-        from mcp.server.stdio import stdio_server
-        from mcp.types import AnyUrl, Resource, TextContent, Tool
-    except ImportError as e:
-        raise SystemExit(
-            f"polycheck MCP requires the `mcp` package: {e}. "
-            "Install with `pip install mcp`."
-        ) from e
+def build_server():
+    """Build the configured low-level ``Server`` with the tool handlers.
+
+    Factored out of :func:`run_server` so the protocol-level roundtrip
+    test drives the REAL list_tools/call_tool path over an in-memory
+    session, without stdio plumbing. Resources stay registered by the
+    stdio runner.
+    """
+    from mcp.server import Server
 
     server = Server("polycheck")
 
@@ -234,6 +232,22 @@ def run_server() -> None:
     @server.call_tool()
     async def _call_tool(name: str, arguments: dict):
         return await _call_tool_with_progress(server, name, arguments)
+
+    return server
+
+
+def run_server() -> None:
+    """Start the MCP server. Blocks until the parent closes stdin."""
+    try:
+        from mcp.server.stdio import stdio_server
+        from mcp.types import AnyUrl, Resource
+    except ImportError as e:
+        raise SystemExit(
+            f"polycheck MCP requires the `mcp` package: {e}. "
+            "Install with `pip install mcp`."
+        ) from e
+
+    server = build_server()
 
     @server.list_resources()
     async def _list_resources():
