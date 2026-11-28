@@ -74,7 +74,5 @@ suppress:
   - sonar:smell:python:S7504
   # vulture: TarInfo.size IS consumed by the in-memory tar fixture.
   - unused-attribute
-  # Redundant continue at scb_check.py loop end - queued one-line fix
-  # (flagged by two tools, ruff agrees).
-  - redundant-continue
-  - sonar:smell:python:S3626
+  # FIXED 2026-11-28: the scb_check parse loop is an if/elif chain now -
+  # the redundant continues (and this suppression) are gone.

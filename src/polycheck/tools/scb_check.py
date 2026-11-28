@@ -81,8 +81,9 @@ class ScbCheckTool(Tool):
             pending = None
 
         for raw in text.splitlines():
-            m = _SLOP.match(raw)
-            if m:
+            # if/elif chain instead of match-then-continue: the old shape
+            # ended every branch in a redundant `continue` (S3626).
+            if m := _SLOP.match(raw):
                 flush()
                 pending = {
                     "rule": m.group("rule"),
@@ -90,10 +91,7 @@ class ScbCheckTool(Tool):
                     "severity": Severity.LOW,
                     "category": Category.LINT,
                 }
-                continue
-
-            m = _EROSION.match(raw)
-            if m:
+            elif m := _EROSION.match(raw):
                 flush()
                 pending = {
                     "rule": (
@@ -105,10 +103,7 @@ class ScbCheckTool(Tool):
                     "category": Category.COMPLEXITY,
                     "await_metric": True,
                 }
-                continue
-
-            m = _DUP.match(raw)
-            if m:
+            elif m := _DUP.match(raw):
                 flush()
                 pending = {
                     "rule": "duplicate-structure",
@@ -119,10 +114,7 @@ class ScbCheckTool(Tool):
                     "severity": Severity.MEDIUM,
                     "category": Category.DUPLICATION,
                 }
-                continue
-
-            loc = _LOC.match(raw)
-            if loc:
+            elif loc := _LOC.match(raw):
                 # Attach the first location of the pending finding; extra
                 # boxes (secondary duplicate instances) are ignored.
                 if pending and "file" not in pending:
@@ -130,7 +122,6 @@ class ScbCheckTool(Tool):
                     pending["line"] = int(loc.group("line"))
                     if loc.group("col"):
                         pending["column"] = int(loc.group("col"))
-                continue
 
             m = _METRIC.match(raw)
             if m and pending and pending.get("await_metric"):
