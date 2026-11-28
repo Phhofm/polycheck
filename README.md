@@ -75,9 +75,7 @@ review — and measure the slop your agents leave behind.**
 Install once, initialize your assistant integration, then run
 `/polycheck` in any repository.
 
-**Tested on:** Ubuntu Budgie (Linux) with the Kilo Code VS Code
-extension, driven by GLM models. Designed to be portable (Linux/macOS
-first; Windows via WSL or Git Bash), but that is the tested home base.
+**Tested with Kilo Code VS Code Extension using GLM 5.3 Flash on Ubuntu Budgie.**
 
 ### Step 1: Install polycheck
 
