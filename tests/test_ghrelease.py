@@ -185,3 +185,41 @@ def test_hadolint_and_actionlint_are_agent_installable_on_linux():
     assert HadolintTool().can_auto_install() is True
     assert ActionlintTool().can_auto_install() is True
     assert HadolintTool().install_hint()
+
+
+def test_gitleaks_x64_arch_mapping(tmp_path: Path, monkeypatch):
+    """gitleaks names its assets x64 (not amd64) - live container test
+    2026-11-28: the generic arch map produced linux_amd64 and the
+    install failed despite a perfectly matching x64 asset."""
+    binary = b"gitleaks-binary"
+    asset = _tar_gz("gitleaks", binary)
+    sha = __import__("hashlib").sha256(asset).hexdigest()
+    payload = {
+        "release": _fake_release({
+            "gitleaks_8.30.1_linux_x64.tar.gz": b"",
+            "gitleaks_8.30.1_checksums.txt": b"",
+        }),
+        "asset": _payload_res(asset),
+        "checksum": _payload_res(f"{sha}  gitleaks_8.30.1_linux_x64.tar.gz\n".encode()),
+    }
+
+    def fake_get(url, timeout=None):
+        if "releases/latest" in url:
+            return payload["release"]
+        if url.endswith("checksums.txt"):
+            return payload["checksum"]
+        return payload["asset"]
+
+    monkeypatch.setattr(ghrelease.requests, "get", fake_get)
+
+    ok, message = ghrelease.install_github_release(
+        "gitleaks/gitleaks",
+        "gitleaks_8.30.1_{os}_{arch}.tar.gz",
+        "gitleaks_8.30.1_checksums.txt",
+        "gitleaks",
+        tmp_path / "bin",
+        arch_map={"x86_64": "x64", "aarch64": "arm64"},
+    )
+
+    assert ok, message
+    assert (tmp_path / "bin" / "gitleaks").read_bytes() == binary

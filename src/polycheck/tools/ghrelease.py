@@ -30,8 +30,7 @@ _DEFAULT_TIMEOUT = 120
 def _linux_slug() -> tuple[str, str]:
     """(arch-slug, machine) for the running interpreter, Linux-only."""
     machine = platform.machine().lower()
-    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
-    return arch, machine
+    return machine, machine
 
 
 def _sha256(data: bytes) -> str:
@@ -54,6 +53,7 @@ def install_github_release(
     binary_name: str,
     bin_dir: Path,
     timeout: int = _DEFAULT_TIMEOUT,
+    arch_map: dict[str, str] | None = None,
 ) -> tuple[bool, str]:
     """Download, checksum-verify, and install one release binary.
 
@@ -70,7 +70,10 @@ def install_github_release(
             "project's releases page"
         )
 
-    arch, _ = _linux_slug()
+    _, machine = _linux_slug()
+    # Per-tool arch naming: gitleaks says x64, actionlint says amd64 -
+    # callers that need a different mapping pass their own.
+    arch = (arch_map or {"x86_64": "amd64", "aarch64": "arm64"}).get(machine, machine)
     try:
         release = requests.get(
             f"{_GITHUB_API}/repos/{owner_repo}/releases/latest",
