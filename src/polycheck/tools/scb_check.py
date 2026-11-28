@@ -123,11 +123,13 @@ class ScbCheckTool(Tool):
                     if loc.group("col"):
                         pending["column"] = int(loc.group("col"))
 
-            m = _METRIC.match(raw)
-            if m and pending and pending.get("await_metric"):
-                pending["message"] += f" ({m.group('kind')}: {m.group('value')})"
-                flush()
-                continue
+            elif m := _METRIC.match(raw):
+                # A metric line completes the pending complexity finding;
+                # with no pending finding it is ignored (same as before -
+                # the formats are disjoint, so elif matches the old flow).
+                if pending and pending.get("await_metric"):
+                    pending["message"] += f" ({m.group('kind')}: {m.group('value')})"
+                    flush()
 
         flush()
         return findings
