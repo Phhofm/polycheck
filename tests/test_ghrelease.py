@@ -223,3 +223,25 @@ def test_gitleaks_x64_arch_mapping(tmp_path: Path, monkeypatch):
 
     assert ok, message
     assert (tmp_path / "bin" / "gitleaks").read_bytes() == binary
+
+
+def test_gitleaks_adapter_passes_x64_arch_map(tmp_path: Path, monkeypatch):
+    """Adapter-level regression: the container test proved the helper fix
+    insufficient - the gitleaks adapter must pass its own arch map."""
+    from polycheck.tools import ghrelease as gr
+    from polycheck.tools.gitleaks import GitleaksTool
+
+    captured = {}
+
+    def fake_install(owner_repo, asset_template, checksum_template, binary_name, bin_dir, timeout=120, arch_map=None):
+        captured["arch_map"] = arch_map
+        return True, "ok"
+
+    monkeypatch.setattr(gr, "install_github_release", fake_install)
+    tool = GitleaksTool()
+    monkeypatch.setattr(tool, "is_installed", lambda: False)
+
+    ok, _ = tool.install()
+
+    assert ok
+    assert captured["arch_map"] == {"x86_64": "x64", "aarch64": "arm64"}

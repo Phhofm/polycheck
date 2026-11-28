@@ -121,6 +121,10 @@ class GitleaksTool(Tool):
             "gitleaks_{version}_checksums.txt",
             "gitleaks",
             Path.home() / ".local" / "bin",
+            # gitleaks names its assets x64, not amd64 - without this map
+            # the verified download refused with "no release asset"
+            # (harness container test, 2026-11-28).
+            arch_map={"x86_64": "x64", "aarch64": "arm64"},
         )
 
     def is_applicable(self, repo: Path) -> bool:
