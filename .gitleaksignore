@@ -1,0 +1,4 @@
+# The verify fixture seeds a FAKE AWS key so gitleaks has a defect to
+detect - the self-test and its test rely on it. Not real credentials.
+tests/test_gitleaks_ignores.py:aws-access-token:37
+src/polycheck/verify.py:aws-access-token:341
