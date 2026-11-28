@@ -7,6 +7,16 @@ instead of a manual human step.
 
 # Changelog
 
+# Changelog
+
+## 0.3.20 (2026-11-28)
+
+Fixed — the zizmor adapter strips empty `GH_TOKEN`/`GITHUB_TOKEN` env
+vars from the zizmor subprocess: zizmor exits 2 ("invalid value '' for
+--gh-token") when a CI job exports an unset secret as an empty string,
+which failed the vibecode-harness e2e verify (root cause extracted from
+the runner's wrapped verify-tools table).
+
 ## 0.3.19 (2026-11-28)
 
 Added — **gitleaks joins the verified-release family**: releases ship

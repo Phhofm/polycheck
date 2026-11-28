@@ -45,3 +45,16 @@ def test_zizmor_flags_unpinned_action_ref(tmp_path: Path):
         assert f.line and f.line >= 1
     severities = {f.severity for f in findings}
     assert severities <= {Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO}
+
+
+def test_zizmor_survives_empty_gh_token_env(tmp_path: Path, monkeypatch):
+    """GH runners export an EMPTY GH_TOKEN when a job references an unset
+    secret - zizmor exits 2 ('invalid value '' for --gh-token') unless the
+    adapter strips empty token vars from the child env (runner incident
+    2026-11-28)."""
+
+    monkeypatch.setenv("GH_TOKEN", "")
+    monkeypatch.setenv("GITHUB_TOKEN", "")
+    findings = ZizmorTool(config=Config()).run(_seed(tmp_path))
+
+    assert findings, "zizmor must still audit with empty token env vars"

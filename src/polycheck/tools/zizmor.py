@@ -9,6 +9,7 @@ non-zero exit with the JSON report on stdout.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -38,12 +39,22 @@ class ZizmorTool(Tool):
         timeout = getattr(self.config, "timeout", None) or 300
         # Target "." with cwd=repo: zizmor echoes relative verbatim paths,
         # keeping Finding.file repo-relative (the reporters' contract).
+        # zizmor refuses an EMPTY GH_TOKEN/GITHUB_TOKEN ("invalid value
+        # '' for --gh-token: GitHub token cannot be empty") - strip empty
+        # ones from the child env. Found on a GitHub runner where the job
+        # exported an unset secret as an empty string.
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not (k in ("GH_TOKEN", "GITHUB_TOKEN") and v == "")
+        }
         result = subprocess.run(
             ["zizmor", "--format", "json", "."],
             cwd=repo,
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
         )
         if not result.stdout.strip():
             raise RuntimeError(
