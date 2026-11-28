@@ -34,7 +34,7 @@ def _ensure_session_gitignore(repo: Path) -> None:
                 f.write("\n")
             f.write("# polycheck session state (machine-local)\n.polycheck/\n")
     except OSError:
-        pass  # session state must never fail a scan over gitignore upkeep
+        return  # session state must never fail a scan over gitignore upkeep
 
 
 def append_event(repo: Path, run_id: str, event: dict[str, Any]) -> Path:

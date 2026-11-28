@@ -463,10 +463,9 @@ def format_action(action: InitAction) -> str:
     """Format one action for CLI output."""
     path = action.path or Path("—")
     if path.is_absolute():
-        try:
-            path = path.relative_to(Path.cwd())
-        except ValueError:
-            pass
+        cwd = Path.cwd()
+        if path.is_relative_to(cwd):
+            path = path.relative_to(cwd)
     prefix = {
         "planned": "plan",
         "planned-merge": "plan",

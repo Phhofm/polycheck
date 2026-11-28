@@ -74,7 +74,7 @@ def docker_status() -> dict:
             )
             docker_running = out.returncode == 0
         except (subprocess.TimeoutExpired, OSError):
-            pass
+            docker_running = False
 
     if docker_running:
         status = "installed"

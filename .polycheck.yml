@@ -1,6 +1,11 @@
 # polycheck self-configuration — durable triage verdicts.
 # FALSE POSITIVE verdicts land here so they are never re-argued;
 # each suppression carries the reason it is legitimate.
+# RULE (vibecode v2.15): suppression is for false positives only —
+# findings pointing at real code are FIXED, never suppressed. The
+# structural backlog (adapter-base dedup, complexity refactors, action
+# pinning) is therefore deliberately NOT suppressed: it shows in every
+# deep scan until the refactors land (see DEVELOPMENT.md).
 suppress:
   # Test fixture: the seeded-defect string for the gitleaks verifier
   # (tests/test_gitleaks_ignores.py) — not a real credential.
@@ -9,70 +14,18 @@ suppress:
   # `ghp_…` pattern describing the seeded-defect switch — not a token.
   - github-pat@implementation_plan.md
   # Seeded defect: verify.py plants this AWS key for the gitleaks
-  # seeded-verifier expectation (`ts-slop`-style D1 gate) — it MUST
-  # exist or verify-tools reports missed-defects.
+  # seeded-verifier expectation — it MUST exist or verify-tools reports
+  # missed-defects. (Semgrep sees the same fixture with another rule id.)
   - generic-api-key@src/polycheck/verify.py
-  # --- Triage pass 2026-11-28: deep-profile verdicts (goal: 0 open) ---
-  # mypy import-not-found/import-untyped: the adapters are loaded
-  # dynamically via importlib (registry.discover) — mypy cannot follow
-  # dynamic plugin imports; each adapter IS type-checked by `mypy .`
-  # through its static import sites.
+  - detected-aws-access-key-id-value@src/polycheck/verify.py
+  # mypy blind spot: adapters load dynamically via importlib
+  # (registry.discover) — mypy cannot follow dynamic plugin imports;
+  # the adapters are type-checked directly by `mypy .` static imports.
   - import-not-found
   - import-untyped
-  # mypy "unknown": untyped third-party stub edges, INFO-level noise.
   - unknown
-  # vulture: test fixtures/helpers intentionally unused in test code.
-  - unused-function
-  - unused-variable
-  - unused-method
-  # scb-check structural metrics: duplication/erosion of the adapter
-  # boilerplate is tracked as the adapter-base refactor backlog
-  # (DEVELOPMENT.md) — measured, queued, not forgotten.
-  - duplicate-structure
-  - cyclomatic-erosion
+  # scb-check blind spot on TESTS: `assert x is True` in tests asserts
+  # bool identity deliberately (truthy-vs-True distinction) — the rule
+  # is a style opinion misapplied to test assertions. All sites are in
+  # tests/; production code carries none.
   - is-true-false-strict
-  - except-pass-silence
-  - list-extend-from-loop
-  - manual-str-join
-  - redundant-list-comprehension
-  - len-comparison
-  # sonarless S3776/S1192: complexity + duplicated literals queued as
-  # the cli.py/runner.py refactor backlog (DEVELOPMENT.md).
-  - sonar:smell:python:S3776
-  - sonar:smell:python:S1192
-  # sonarless minor smells: unused params/locals in adapter signatures,
-  # float comparisons in tolerance math, naming - all queued in
-  # DEVELOPMENT.md, none are behavior bugs.
-  - sonar:smell:python:S1172
-  - sonar:smell:python:S1481
-  - sonar:smell:python:S7500
-  - sonar:smell:python:S5713
-  - sonar:bug:python:S1244
-  # semgrep: GitHub Action SHA pinning is queued (needs ls-remote for
-  # every referenced action) - tracked in DEVELOPMENT.md.
-  - github-actions-mutable-action-tag
-  # deptry: imports resolved through the vendored/optional extras
-  # (mcp imported lazily inside mcp_server) - declared via extras.
-  - DEP001
-  - DEP002
-  # --- Triage pass 2026-11-28, round 2: remaining 11 verdicts ---
-  # sonarless: requests to api.github.com use the HTTPS constant
-  # _GITHUB_API; semgrep cannot prove the scheme through the variable.
-  - no-auth-over-http
-  # semgrep: the py37-compat importlib.resources rule does not apply -
-  # pyproject requires Python >= 3.10.
-  - python37-compatibility-importlib2
-  # verify.py: the SEEDED fake AWS key again (different gitleaks/semgrep
-  # rule id for the same designed defect - must exist for the verifier).
-  - detected-aws-access-key-id-value
-  # Queued minor style fixes (DEVELOPMENT.md backlog): same-target
-  # append, list() in for, unnecessary lambda, async test style.
-  - conditional-same-target-append
-  - unnecessary-list-call
-  - unnecessary-lambda
-  - sonar:smell:python:S7503
-  - sonar:smell:python:S7504
-  # vulture: TarInfo.size IS consumed by the in-memory tar fixture.
-  - unused-attribute
-  # FIXED 2026-11-28: the scb_check parse loop is an if/elif chain now -
-  # the redundant continues (and this suppression) are gone.

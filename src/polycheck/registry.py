@@ -96,7 +96,7 @@ class ToolRegistry:
         import inspect
         import sys
 
-        for module_name, module in list(sys.modules.items()):
+        for module_name, module in sys.modules.items():
             if not module_name.startswith(tools_pkg.__name__ + "."):
                 continue
             if module_name == tools_pkg.__name__ + ".base":
