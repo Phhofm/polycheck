@@ -9,6 +9,9 @@ cannot see those use sites; this file is its documented mechanism.
 Regenerate with: polycheck run . --tool vulture
 """
 
+_ = None  # the whitelist idiom references names as attributes of _
+
+
 # typer CLI commands (registered via @app.command decorators)
 _.main_callback
 _.verify_tools_cmd
