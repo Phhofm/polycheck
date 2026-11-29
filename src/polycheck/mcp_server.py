@@ -213,6 +213,12 @@ When you're done, return a single JSON object shaped like:
 """
 
 
+_RUN_TOOL = "polycheck.run"
+_SETUP_URI = "polycheck://setup"
+_FINDINGS_MD_URI = "polycheck://findings/markdown"
+_FINDINGS_JSON_URI = "polycheck://findings/json"
+
+
 def build_server():
     """Build the configured low-level ``Server`` with the tool handlers.
 
@@ -265,7 +271,7 @@ def run_server() -> None:
                 mimeType="text/markdown",
             ),
             Resource(
-                uri=AnyUrl("polycheck://setup"),
+                uri=AnyUrl(_SETUP_URI),
                 name="LLM setup guide",
                 description="Setup and operations guide for LLM coding "
                 "assistants: profiles, prerequisites (Docker for "
@@ -361,7 +367,7 @@ def _build_tool_definitions():
     from mcp.types import Tool, ToolAnnotations
 
     return [
-        _workflow_tool("polycheck.run"),
+        _workflow_tool(_RUN_TOOL),
         Tool(
             name="polycheck.audit_run",
             description=(
@@ -429,7 +435,7 @@ def _dispatch_tool(name: str, arguments: dict):
     including tools retired in favor of their CLI equivalents — raise.
     """
     handlers = {
-        "polycheck.run": _handle_polycheck,
+        _RUN_TOOL: _handle_polycheck,
         "polycheck.audit_run": _handle_audit_run,
         "polycheck.doctor": _handle_doctor,
     }
@@ -467,16 +473,16 @@ def _read_resource_content(uri: str) -> str:
     """Read content from an MCP resource URI."""
     if uri == "polycheck://triage/prompt":
         return _TRIAGE_PROMPT
-    if uri == "polycheck://findings/markdown":
+    if uri == _FINDINGS_MD_URI:
         return _last("polycheck-report.md")
-    if uri == "polycheck://findings/json":
+    if uri == _FINDINGS_JSON_URI:
         return _last("polycheck-report.json")
     if uri == "polycheck://session/latest":
         latest = _latest_session_markdown()
         if latest:
             return latest
         return "(no session yet — run polycheck.run first)"
-    if uri == "polycheck://setup":
+    if uri == _SETUP_URI:
         from .readiness import SETUP_GUIDE
 
         return SETUP_GUIDE
@@ -617,7 +623,7 @@ async def _call_tool_with_progress(server, name: str, arguments: dict):
     """
     import asyncio
 
-    if name != "polycheck.run":
+    if name != _RUN_TOOL:
         return _dispatch_tool(name, arguments)
 
     ctx = server.request_context
@@ -903,9 +909,9 @@ def _audit_summary(
         "missing_system_dependencies": dependency["missing_system_dependencies"],
         "reports": [str(p) for p in reports],
         "resources": [
-            "polycheck://findings/markdown",
-            "polycheck://findings/json",
-            "polycheck://setup",
+            _FINDINGS_MD_URI,
+            _FINDINGS_JSON_URI,
+            _SETUP_URI,
         ],
         "profile_guidance": profile_guidance(),
     }
@@ -978,9 +984,9 @@ def _workflow_summary(
         "tools_failed": [r.tool for r in results if r.status in ("error", "timeout")],
         "reports": [str(p) for p in reports],
         "resources": [
-            "polycheck://findings/markdown",
-            "polycheck://findings/json",
-            "polycheck://setup",
+            _FINDINGS_MD_URI,
+            _FINDINGS_JSON_URI,
+            _SETUP_URI,
         ],
         "profile_guidance": profile_guidance(),
     }

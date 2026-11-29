@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, iter_source_files
+from .base import Tool, iter_source_files, parse_gcc_like
 
 _SHELLCHECK_LINE = re.compile(
     r"^(?P<file>[^:]+):(?P<line>\d+):(?P<col>\d+):\s*"
@@ -46,33 +46,12 @@ class ShellcheckTool(Tool):
         )
         return self._parse(out.stdout + "\n" + out.stderr)
 
-    @staticmethod
-    def _parse(text: str) -> list[Finding]:
-        findings: list[Finding] = []
-        for raw in text.splitlines():
-            m = _SHELLCHECK_LINE.match(raw.strip())
-            if not m:
-                continue
-            severity = {
-                "error": Severity.HIGH,
-                "warning": Severity.MEDIUM,
-                "note": Severity.LOW,
-                "info": Severity.LOW,
-                "style": Severity.INFO,
-            }.get(m.group("severity"), Severity.LOW)
-            findings.append(
-                Finding(
-                    tool="shellcheck",
-                    rule=m.group("code") or m.group("severity"),
-                    severity=severity,
-                    category=Category.LINT,
-                    message=m.group("message").strip(),
-                    file=m.group("file"),
-                    line=int(m.group("line")),
-                    column=int(m.group("col")),
-                    fixable=False,
-                    doc_url=f"https://www.shellcheck.net/wiki/{m.group('code') or ''}",
-                    raw={"line": raw},
-                )
-            )
-        return findings
+    def _parse(self, text: str) -> list[Finding]:
+        return parse_gcc_like(
+            text,
+            tool="shellcheck",
+            category=Category.LINT,
+            severity_map={"error": Severity.HIGH, "warning": Severity.MEDIUM, "note": Severity.LOW, "info": Severity.LOW, "style": Severity.INFO},
+
+            default_severity=Severity.MEDIUM,
+        )

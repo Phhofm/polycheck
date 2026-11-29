@@ -21,13 +21,14 @@ from __future__ import annotations
 
 import abc
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from ..finding import Category, Finding
+from ..finding import Category, Finding, Severity
 
 
 def npx_command() -> list[str]:
@@ -66,6 +67,51 @@ EXCLUDED_DIRS = frozenset({
     "site-packages", "polycheck-reports", ".polycheck",
 })
 
+
+
+_GCC_LIKE = re.compile(
+    r"^(?P<file>[^:]+):(?P<line>\d+)(?::(?P<col>\d+))?:?\s*"
+    r"(?:(?P<severity>error|warning|note|info|style):\s*)?"
+    r"(?P<message>.*?)\s*(?:\[(?P<code>[^\]]+)\])?\s*$"
+)
+
+
+def parse_gcc_like(
+    text: str,
+    *,
+    tool: str,
+    category: Category,
+    severity_map: dict[str, Severity] | None = None,
+    default_severity: Severity = Severity.MEDIUM,
+    default_rule: str | None = None,
+) -> list[Finding]:
+    """Parse gcc-style diagnostics: ``file[:line[:col]]: [sev:] msg [code]``.
+
+    One parser for the shellcheck / hadolint / actionlint output family —
+    the formats share the shape and differ only in the optional column,
+    the optional severity word, and the fallback rule name.
+    """
+    severities = severity_map or {}
+    findings: list[Finding] = []
+    for raw in text.splitlines():
+        m = _GCC_LIKE.match(raw.strip())
+        if not m:
+            continue
+        severity_word = m.group("severity") or ""
+        findings.append(
+            Finding(
+                tool=tool,
+                rule=m.group("code") or severity_word or default_rule or severity_word,
+                severity=severities.get(severity_word, default_severity),
+                category=category,
+                message=(m.group("message") or "").strip(),
+                file=m.group("file"),
+                line=int(m.group("line")),
+                column=int(m.group("col")) if m.group("col") else None,
+                raw={"line": raw},
+            )
+        )
+    return findings
 
 def iter_source_files(
     repo: Path, patterns: Iterable[str]
@@ -277,8 +323,8 @@ class Tool(abc.ABC):
         cmd = build_install_command(self.installer, self.name)
         if cmd is not None:
             return cmd
-        if self.installer and self.installer.startswith("github-release:"):
-            repo_path = self.installer.removeprefix("github-release:")
+        if self.installer and self.installer.startswith(GITHUB_RELEASE_KIND):
+            repo_path = self.installer.removeprefix(GITHUB_RELEASE_KIND)
             return (
                 f"install {self.name} via your package manager "
                 "(Debian/Ubuntu: sudo apt install "
@@ -287,8 +333,8 @@ class Tool(abc.ABC):
                 f"{self.name}) or grab a binary from "
                 f"https://github.com/{repo_path}/releases"
             )
-        if self.installer and self.installer.startswith("github:"):
-            repo_path = self.installer[len("github:"):]
+        if self.installer and self.installer.startswith(GITHUB_KIND):
+            repo_path = self.installer[len(GITHUB_KIND):]
             return f"download from https://github.com/{repo_path}/releases"
         return f"install {self.name} manually (no automatic installer available)"
 
@@ -316,14 +362,14 @@ class Tool(abc.ABC):
         if not self.can_auto_install():
             # Check if this is a github-release installer to give a
             # concrete pointer instead of a generic line.
-            if self.installer and self.installer.startswith("github-release:"):
-                repo_path = self.installer.removeprefix("github-release:")
+            if self.installer and self.installer.startswith(GITHUB_RELEASE_KIND):
+                repo_path = self.installer.removeprefix(GITHUB_RELEASE_KIND)
                 return False, (
                     f"no automatic installer for {self.name}; install via "
                     f"your package manager or from https://github.com/{repo_path}/releases"
                 )
-            if self.installer and self.installer.startswith("github:"):
-                repo_path = self.installer[len("github:"):]
+            if self.installer and self.installer.startswith(GITHUB_KIND):
+                repo_path = self.installer[len(GITHUB_KIND):]
                 return False, (
                     f"no automatic installer for {self.name}; "
                     f"download from https://github.com/{repo_path}/releases"
@@ -428,6 +474,10 @@ def _install_failure_hint(cmd: str, detail: str) -> str:
     return f"`{cmd}` failed: {detail}"
 
 
+GITHUB_RELEASE_KIND = "github-release:"
+GITHUB_KIND = "github:"
+
+
 def build_install_command(installer: str | None, name: str) -> str | None:
     """Render an installer string into a concrete shell command.
 
@@ -438,7 +488,7 @@ def build_install_command(installer: str | None, name: str) -> str | None:
     """
     if not installer:
         return None
-    if installer.startswith("github:"):
+    if installer.startswith(GITHUB_KIND):
         # Can't auto-install from GitHub releases — show manual instructions
         return None
     kind, _, pkg = installer.partition(":")

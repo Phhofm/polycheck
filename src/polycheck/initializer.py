@@ -25,6 +25,9 @@ class InitAction:
     message: str = ""
 
 
+_CONFIG_DIR = ".config"
+_REVIEWER_MD = "polycheck-reviewer.md"
+
 def normalize_hosts(hosts: list[str] | None) -> list[str]:
     """Normalize host CLI values."""
     values = hosts or ["all"]
@@ -64,9 +67,9 @@ def resolve_workflow_path(
     if scope == "project":
         return project_root / template.path
     if host == "kilo":
-        return home / ".config" / "kilo" / "commands" / "polycheck.md"
+        return home / _CONFIG_DIR / "kilo" / "commands" / "polycheck.md"
     if host == "opencode":
-        return home / ".config" / "opencode" / "commands" / "polycheck.md"
+        return home / _CONFIG_DIR / "opencode" / "commands" / "polycheck.md"
     return home / ".claude" / "skills" / "polycheck" / "SKILL.md"
 
 
@@ -84,11 +87,11 @@ def resolve_agent_path(
     if host == "kilo":
         # Global layout verified against a live Kilo install:
         # ~/.config/kilo/agents/<name>.md
-        return home / ".config" / "kilo" / "agents" / "polycheck-reviewer.md"
+        return home / _CONFIG_DIR / "kilo" / "agents" / _REVIEWER_MD
     if host == "opencode":
         # OpenCode V2 docs: ~/.config/opencode/agents/<name>.md
-        return home / ".config" / "opencode" / "agents" / "polycheck-reviewer.md"
-    return home / ".claude" / "agents" / "polycheck-reviewer.md"
+        return home / _CONFIG_DIR / "opencode" / "agents" / _REVIEWER_MD
+    return home / ".claude" / "agents" / _REVIEWER_MD
 
 
 def resolve_git_hook_path(*, project_root: Path, hook: str) -> Path:
@@ -117,9 +120,9 @@ def resolve_mcp_config_path(
         if host == "opencode":
             return project_root / "opencode.jsonc"
     if host == "kilo":
-        return home / ".config" / "kilo" / "kilo.jsonc"
+        return home / _CONFIG_DIR / "kilo" / "kilo.jsonc"
     if host == "opencode":
-        return home / ".config" / "opencode" / "opencode.jsonc"
+        return home / _CONFIG_DIR / "opencode" / "opencode.jsonc"
     if host == "claude":
         return home / ".claude.json"
     return None

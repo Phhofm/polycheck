@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, parse_gcc_like
 from .ghrelease import install_github_release
 
 # actionlint output:
@@ -77,25 +77,12 @@ class ActionlintTool(Tool):
         text = out.stdout + "\n" + out.stderr
         return self._parse(text)
 
-    @staticmethod
-    def _parse(text: str) -> list[Finding]:
-        findings: list[Finding] = []
-        for raw in text.splitlines():
-            m = _ACTIONLINT_LINE.match(raw.strip())
-            if not m:
-                continue
-            findings.append(
-                Finding(
-                    tool="actionlint",
-                    rule=m.group("code") or "syntax_check",
-                    severity=Severity.MEDIUM,
-                    category=Category.LINT,
-                    message=m.group("message").strip(),
-                    file=m.group("file"),
-                    line=int(m.group("line")),
-                    column=int(m.group("col")),
-                    fixable=False,
-                    raw={"line": raw},
-                )
-            )
-        return findings
+    def _parse(self, text: str) -> list[Finding]:
+        return parse_gcc_like(
+            text,
+            tool="actionlint",
+            category=Category.LINT,
+
+            default_rule="syntax_check",
+            default_severity=Severity.MEDIUM,
+        )
