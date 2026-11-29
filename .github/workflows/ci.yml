@@ -36,8 +36,10 @@ jobs:
         python: ["3.10", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5 # actions/checkout@v7
+        with:
+            persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b2046 # actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --upgrade pip
@@ -49,8 +51,10 @@ jobs:
   selfcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5 # actions/checkout@v7
+        with:
+            persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b2046 # actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip

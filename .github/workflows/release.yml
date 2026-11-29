@@ -11,13 +11,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5 # actions/checkout@v7
+        with:
+            persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b2046 # actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install build
       - run: python -m build
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddb # actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -30,8 +32,8 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6 # actions/download-artifact@v8
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@v1.14.3
+      - uses: pypa/gh-action-pypi-publish@aef6c9b6e301 # pypa/gh-action-pypi-publish@v1.14.3
