@@ -54,3 +54,9 @@ suppress:
   # direction; pyyaml IS declared and yaml IS imported in config.py.
   - DEP001@src/polycheck/config.py
   - DEP002
+  # Scb-check blind spot: the setdefault-dict idiom in tests
+  # (by_rule.setdefault(rule, []).append(f)) is not a list-extend.
+  - list-extend-from-loop@tests/test_tool_adapters.py
+  # cli.py: the tracks list is iterated three times (tracked/untracked/
+  # ignored counts) - a list is required, not a generator.
+  - sonar:smell:python:S7500@src/polycheck/cli.py

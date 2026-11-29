@@ -54,7 +54,7 @@ def _runner(tmp_path: Path, *classes: type[Tool]) -> Runner:
 def test_runner_reports_installed_but_not_applicable_with_reason(tmp_path: Path):
     runner = _runner(tmp_path, _FastTool, _NotApplicableTool)
 
-    findings, results = runner.run()
+    _findings, results = runner.run()
 
     rows = [r for r in results if r.status == "not-applicable"]
     assert len(rows) == 1

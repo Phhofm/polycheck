@@ -359,7 +359,7 @@ def _print_summary(results: list, findings: list, written: list[Path]) -> None:
     console.print(by_tool)
     console.print(f"\n[bold]{len(findings)}[/bold] findings after filtering")
     tracks = [f.track for f in findings]
-    if any(t for t in tracks):
+    if any(tracks):
         tracked_n = tracks.count("tracked")
         untracked_n = tracks.count("untracked")
         ignored_n = tracks.count("ignored")

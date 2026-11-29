@@ -55,7 +55,7 @@ def test_binary_is_depcruise_and_npx_fallback_uses_package_name(
     which_results = {"depcruise": None, "npx": "/usr/bin/npx"}
     monkeypatch.setattr(
         "polycheck.tools.dependency_cruiser.shutil.which",
-        lambda name: which_results.get(name),
+        which_results.get,
     )
     captured: dict = {}
 
