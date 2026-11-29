@@ -360,9 +360,9 @@ def _print_summary(results: list, findings: list, written: list[Path]) -> None:
     console.print(f"\n[bold]{len(findings)}[/bold] findings after filtering")
     tracks = [f.track for f in findings]
     if any(t for t in tracks):
-        tracked_n = sum(1 for t in tracks if t == "tracked")
-        untracked_n = sum(1 for t in tracks if t == "untracked")
-        ignored_n = sum(1 for t in tracks if t == "ignored")
+        tracked_n = tracks.count("tracked")
+        untracked_n = tracks.count("untracked")
+        ignored_n = tracks.count("ignored")
         console.print(
             f"[cyan]Git buckets:[/cyan] tracked {tracked_n}, untracked "
             f"{untracked_n}, gitignored {ignored_n} — the fail-on gate "

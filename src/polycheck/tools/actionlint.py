@@ -58,7 +58,7 @@ class ActionlintTool(Tool):
                 "install manually: brew install actionlint (macOS) or fetch "
                 "a binary from https://github.com/rhysd/actionlint/releases"
             )
-        os_slug, arch = slug
+        os_slug = slug[0]
         return install_github_release(
             "rhysd/actionlint",
             "actionlint_{version}_{os}_{arch}.tar.gz",

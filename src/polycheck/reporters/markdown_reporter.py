@@ -137,7 +137,7 @@ def _track_section(findings: list) -> list[str]:
     files cannot reach the repo via push, so they must not read as
     repo-wide alarms (bigger-repo live test: 1717 raw, ~1690 ignored)."""
     tracks = [f.track for f in findings]
-    if not any(t for t in tracks):
+    if not any(tracks):
         return []
     by_track: Counter = Counter(t for t in tracks if t)
     tracked_sev = Counter(f.severity for f in findings if f.track == "tracked")

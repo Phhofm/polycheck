@@ -527,7 +527,7 @@ def test_eslint_scans_only_project_files(tmp_path: Path, monkeypatch):
 
     EslintTool().run(tmp_path)
 
-    targets = [a for a in captured["cmd"][3:]]
+    targets = list(captured["cmd"][3:])
     assert targets == ["app.js"]
     assert not any(".venv" in a or "dist" in a for a in captured["cmd"])
 

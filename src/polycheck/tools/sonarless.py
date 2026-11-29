@@ -293,5 +293,5 @@ def _docker_available() -> bool:
             timeout=5,
         )
         return result.returncode == 0
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+    except (subprocess.TimeoutExpired, OSError):
         return False

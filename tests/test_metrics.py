@@ -10,6 +10,8 @@ the JSON report carries them under a top-level `metrics` key.
 from __future__ import annotations
 
 import json
+
+import pytest
 import subprocess
 from pathlib import Path
 
@@ -133,8 +135,8 @@ def test_scb_check_publishes_composites_from_report_run(
     assert len(captured) == 2
     assert "--report" in captured[1]
     assert tool.scan_metrics is not None
-    assert tool.scan_metrics["verbosity"] == 0.4
-    assert tool.scan_metrics["erosion"] == 0.0
+    assert tool.scan_metrics["verbosity"] == pytest.approx(0.4)
+    assert tool.scan_metrics["erosion"] == pytest.approx(0.0)
     assert tool.scan_metrics["files_scanned"] == 1
 
 
@@ -185,8 +187,8 @@ def test_json_report_embeds_metrics(tmp_path: Path):
     render(tmp_path, findings, results, report_dir=tmp_path)
 
     report = json.loads((tmp_path / "polycheck-report.json").read_text())
-    assert report["metrics"]["scb-check"]["verbosity"] == 0.4
-    assert report["metrics"]["scb-check"]["erosion"] == 0.0
+    assert report["metrics"]["scb-check"]["verbosity"] == pytest.approx(0.4)
+    assert report["metrics"]["scb-check"]["erosion"] == pytest.approx(0.0)
 
 
 def test_json_report_omits_metrics_when_none(tmp_path: Path):

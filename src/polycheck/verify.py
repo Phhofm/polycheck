@@ -69,7 +69,7 @@ def verify_tools(
     """
     reg = registry or default_registry
     base = work_dir or Path(tempfile.mkdtemp(prefix="polycheck-verify-"))
-    selected = [name for name in (tools or [])]
+    selected = list(tools or [])
     results: list[ToolVerification] = []
 
     for cls in reg.all():

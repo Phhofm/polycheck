@@ -431,7 +431,7 @@ class Tool(abc.ABC):
                     text=True,
                     timeout=10,
                 )
-            except (subprocess.TimeoutExpired, OSError, FileNotFoundError):
+            except (subprocess.TimeoutExpired, OSError):
                 continue
             if out.returncode == 0 and (out.stdout or out.stderr).strip():
                 return (out.stdout or out.stderr).strip().split("\n")[0]

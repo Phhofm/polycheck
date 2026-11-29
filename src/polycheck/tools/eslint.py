@@ -37,7 +37,7 @@ class EslintTool(Tool):
                     if "eslint" in data.get(k, {}):
                         has_dep = True
             except (OSError, ValueError):
-                pass
+                has_dep = False
         return bool(flat or old or has_dep)
 
     def not_applicable_reason(self, repo: Path) -> str | None:

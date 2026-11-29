@@ -24,7 +24,7 @@ LUCID = Path(os.environ.get("LUCID_PATH", "/home/phips/Documents/GitHub/KiloApp2
 @pytest.mark.skipif(not LUCID.exists(), reason="LUCID_PATH not set or repo missing")
 def test_run_on_lucid(tmp_path: Path):
     runner = Runner(repo=LUCID, config=Config())
-    findings, results = runner.run(parallel=False)
+    _findings, results = runner.run(parallel=False)
     # At least one tool should have run (ruff, mypy, gitleaks are all
     # in the pipx venv used in the dev environment).
     assert len(results) >= 1, "no tools ran; is your lint venv on PATH?"
