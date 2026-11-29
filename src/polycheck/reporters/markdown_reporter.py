@@ -258,9 +258,7 @@ def _category_findings_table(cat: Category, items: list, cap: int) -> list[str]:
         per_rule[f.rule] += 1
         shown += 1
         sev = _SEV_BADGE.get(f.severity, "?")
-        loc = f.file or "?"
-        if f.line:
-            loc += f":{f.line}"
+        loc = f"{f.file or '?'}" + (f":{f.line}" if f.line else "")
         msg = f.message.replace("|", "\\|")[:120]
         lines.append(f"| {sev} | `{f.tool}` | `{f.rule}` | `{loc}` | {msg} |")
     hidden = len(items) - shown

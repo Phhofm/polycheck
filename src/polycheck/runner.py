@@ -119,8 +119,9 @@ class Runner:
         if parallel:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 futures = {pool.submit(self._run_one, c): c for c in applicable}
-                for fut in concurrent.futures.as_completed(futures):
-                    results.append(fut.result())
+                results.extend(
+                    fut.result() for fut in concurrent.futures.as_completed(futures)
+                )
         else:
             for cls in applicable:
                 results.append(self._run_one(cls))

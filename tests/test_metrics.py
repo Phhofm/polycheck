@@ -10,10 +10,10 @@ the JSON report carries them under a top-level `metrics` key.
 from __future__ import annotations
 
 import json
-
-import pytest
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from polycheck.config import Config
 from polycheck.finding import Category

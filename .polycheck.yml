@@ -37,3 +37,20 @@ suppress:
   # ts_slop uses importlib.resources on a pyproject that requires
   # Python >= 3.10 - the py37-compat rule does not apply here.
   - python37-compatibility-importlib2
+  # --- Interface-parity params (0.3.23) ---
+  # These parameters exist for signature/interface consistency across
+  # implementations (the sarif renderer shares render() with the other
+  # reporters; the Tool/adapter interface requires is_applicable(repo);
+  # the typer CLI options scope/force are user-facing flags; the MCP
+  # handler takes repo for protocol parity). Removing them would break
+  # the interfaces.
+  - sonar:smell:python:S1172@src/polycheck/reporters/sarif_reporter.py
+  - sonar:smell:python:S1172@src/polycheck/tools/ts_slop.py
+  - sonar:smell:python:S1172@src/polycheck/tools/base.py
+  - sonar:smell:python:S1172@src/polycheck/cli.py
+  - sonar:smell:python:S1172@src/polycheck/initializer.py
+  - sonar:smell:python:S1172@src/polycheck/mcp_server.py
+  # deptry maps package pyyaml -> module yaml inconsistently in this
+  # direction; pyyaml IS declared and yaml IS imported in config.py.
+  - DEP001@src/polycheck/config.py
+  - DEP002

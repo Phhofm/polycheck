@@ -397,7 +397,7 @@ def test_call_tool_sends_progress_notifications(monkeypatch):
 
     assert result == ["ok"]
     assert (0.5, "halfway") in notifications
-    assert len(notifications) >= 1
+    assert notifications
 
 
 def test_call_tool_without_progress_token_skips_notifications(monkeypatch):

@@ -27,7 +27,7 @@ def test_run_on_lucid(tmp_path: Path):
     _findings, results = runner.run(parallel=False)
     # At least one tool should have run (ruff, mypy, gitleaks are all
     # in the pipx venv used in the dev environment).
-    assert len(results) >= 1, "no tools ran; is your lint venv on PATH?"
+    assert results, "no tools ran; is your lint venv on PATH?"
     # Every result has a status and a (possibly empty) finding list.
     for r in results:
         assert r.status in ("ok", "no-findings", "error", "timeout", "skipped")

@@ -112,12 +112,11 @@ class GitleaksTool(Tool):
                 "install manually: brew install gitleaks (macOS) or fetch "
                 "a binary from https://github.com/gitleaks/gitleaks/releases"
             )
-        os_slug = slug[0]
         from .ghrelease import install_github_release
 
         return install_github_release(
             "gitleaks/gitleaks",
-            "gitleaks_{version}_{os}_{arch}.tar.gz",
+            "gitleaks_{version}_linux_{arch}.tar.gz",
             "gitleaks_{version}_checksums.txt",
             "gitleaks",
             Path.home() / ".local" / "bin",

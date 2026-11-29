@@ -128,7 +128,10 @@ class ScbCheckTool(Tool):
                 # with no pending finding it is ignored (same as before -
                 # the formats are disjoint, so elif matches the old flow).
                 if pending and pending.get("await_metric"):
-                    pending["message"] += f" ({m.group('kind')}: {m.group('value')})"
+                    pending["message"] = (
+                        f"{pending['message']} "
+                        f"({m.group('kind')}: {m.group('value')})"
+                    )
                     flush()
 
         flush()
