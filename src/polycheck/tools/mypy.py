@@ -40,7 +40,13 @@ class MypyTool(Tool):
         # Explicit project file list: mypy on "." would also walk
         # .venv/site-packages copies under the repo and type-check
         # other people's code.
-        files = [str(p) for p in iter_source_files(repo, ("*.py",))]
+        files = [
+            str(p)
+            for p in iter_source_files(repo, ("*.py",))
+            # vulture's whitelist fixture intentionally references
+            # undefined names - not mypy's business.
+            if p.name != ".vulture-whitelist.py"
+        ]
         if not files:
             return []
         cmd = ["mypy", "--no-error-summary", "--show-column", *self.extra_args(), *files]
