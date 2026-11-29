@@ -29,3 +29,11 @@ suppress:
   # is a style opinion misapplied to test assertions. All sites are in
   # tests/; production code carries none.
   - is-true-false-strict
+  # --- Triage round 3 (2026-11-28): justified false positives ---
+  # ghrelease/sonarless request api.github.com over HTTPS via the
+  # _GITHUB_API constant - semgrep cannot prove the scheme through
+  # the variable reference.
+  - no-auth-over-http
+  # ts_slop uses importlib.resources on a pyproject that requires
+  # Python >= 3.10 - the py37-compat rule does not apply here.
+  - python37-compatibility-importlib2
