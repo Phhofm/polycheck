@@ -30,6 +30,33 @@ Also read before starting: the *Experiments* log (live-test history and
 the external live tests that produced meta-findings #1–#10, all fixed
 or logged), the *Decisions* section, and the *Backlog* section.
 
+## Backlog: self-findings triage + test-quality verifier (2026-11-30, user-authorized)
+
+From the 0.3.24 deep self-scan (sonarless verified complete against the
+server: 25 = 25) and Philip's test-pattern question:
+
+1. **Self-findings fixes (the dogfood iteration):** scb-check
+   duplicate-structure x45 + cyclomatic-erosion x39 and sonarless
+   S3776 x15 / S3358 x2 in our own code — fix real, suppress-with-
+   reason only proven false positives; then `polycheck baseline .` so
+   later runs judge only new findings. Quick wins first: deptry DEP001
+   x1 (unused dependency), zizmor known-vulnerable-actions x1 (bump
+   the pinned action), markdownlint MD025 x2 / MD005 x1 (headings).
+   markdownlint style ~399 LOW stays visible, never gate.
+2. **Test-quality verifier (assertion-less tests):** Philip's point —
+   tests that neutralize slop-checks. A test with zero assertions
+   looks clean to every analyzer we run. Seed a test-defect in the
+   verify suite (an assertion-less test that "passes") and flag
+   assertion-less test functions deterministically (ast-based, per
+   pytest function: zero assert/pytest.raises/expected-failure marks
+   → MEDIUM). Also covers duplicate test bodies via scb-check's
+   existing duplication (tests are scanned — deep scan flagged 29
+   scb-check findings inside tests/, no analyzer excludes tests).
+3. Truncation/async audit (2026-11-30): clean — sonarless was the only
+   async/indexed analyzer (fixed in 0.3.26); every other adapter is
+   run-to-completion; the only caps are error-detail excerpts and the
+   report's display examples.
+
 ## Backlog: Monorepo, Vue.js & JS/TS Coverage (2026-11-30)
 
 User stacks to support cleanly: **Ionic/VueJS + NestJS**, **Three.js + Strapi**, and general **monorepos** with arbitrarily named subfolders (`client/` + `server/`, `frontend/` + `backend/`, etc.) without a root `package.json` / `tsconfig.json`.
