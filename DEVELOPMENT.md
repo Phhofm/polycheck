@@ -6,20 +6,12 @@ Single log for progress, decisions, and experiments. Task checklists live in
 
 ## Next session start here
 
-0.3.6 is released (dependency-cruiser, LLM readiness surface, README
-why-first + skill file, CI trigger hygiene). **Philip's next block is
-the external live test**: pick one of his real repos, install
-`polycheck-skill.md` into `~/.kilo/skills/polycheck/`, run
-`polycheck init`, then let the vibecode skill drive `/polycheck` —
-watch whether the agent does the doctor-first preflight, picks the
-right profile, and runs the triage → suppress → baseline loop. This is
-the test that historically produced the meta-findings (#1–#5).
-
-After that, the adapter roadmap (one per iteration, D1, seeded
-expectation required): **zizmor** (GitHub Actions security — actionlint
-only does syntax; every repo has workflows) or **scb-check slop
-patterns for JS/TS** (`unwrap`-style chains don't apply, but
-duplicate-variant helpers do). Rust (clippy/cargo-audit) only when a
+0.3.22 is released (zizmor CI/CD security adapter, coverage adapter,
+checksum-verified GitHub-release installs, MCP readiness surface). The
+external live tests (#3–#7) ran and produced meta-findings #6–#10 —
+all fixed. **Next block: the Documentation verifiers backlog below**
+(markdownlint-cli2, lychee, docstrings, docs-drift), one per iteration,
+D1, seeded expectation required. Rust (clippy/cargo-audit) only when a
 Rust project actually appears; osv-scanner/golangci-lint rejected for
 now (they duplicate existing coverage on Philip's JS/Python repos).
 
@@ -34,28 +26,8 @@ Also read before starting: the *Experiments* log (live-test history and
 the two external live tests that produced meta-findings #1–#5, all fixed
 or logged), the *Decisions* section, and the *Backlog* section.
 
-Suggested next block (from the backlog, one per iteration, D1):
-
-1. **Baseline + diff in the pr hook** — the hook could pass `--diff` so a
-   taken baseline filters known findings out of the gate. Deliberately not
-   shipped in 0.3.4: the hook is the "always safe" path; baseline semantics
-   in a gate need a repo that has actually taken one.
-2. **dependency-cruiser** (JS/TS structural counterpart to tach), seeded
-   expectation required before it ships.
-3. **Cross-model audit follow-ups**: eslint expectation still needs a
-   machine with eslint; knip expectation still undecided.
-4. **D3/D4 pending items** (README reframe is partially done; MCP surface
-   cut still pending).
-
-Working agreement (Philip, 2026-11-25): **everything is verified in this
-repo first** — local gates green, live run on a scratch/synthetic repo,
-pipx E2E from a fresh install — *then* it gets tested in other repos.
-Releases: assert-anchored changelog insert, `&&`-chained gates before
-commit, tag, PyPI verification — see the 0.3.2 process-miss entry in
-Experiments.
-
 Also read before starting: the *Experiments* log (live-test history and
-the two external live tests that produced meta-findings #1–#5, all fixed
+the external live tests that produced meta-findings #1–#10, all fixed
 or logged), the *Decisions* section, and the *Backlog* section.
 
 ## Backlog: Monorepo, Vue.js & JS/TS Coverage (2026-11-30)
@@ -115,6 +87,25 @@ any other analyzer.
    manually there is mechanical and seedable. Seeded defects: badge
    version behind pyproject, README link to renamed file.
 
+## Current state (verified 2026-11-28, 0.3.16–0.3.22 block)
+
+0.3.22 is the latest release on PyPI; main additionally carries an
+unreleased refactor batch (deep self-scan triage per the
+no-suppress-to-zero rule: real fixes for the cheap families, one shared
+gcc-like parser for the shellcheck/hadolint/actionlint output family,
+every CI action pinned to a full 40-char SHA, protocol-level MCP
+roundtrip test, README/DOCS split — 301 tests). Adapter inventory: 22
+bundled analyzers incl. the two newest, zizmor (CI/CD security) and
+coverage (test-coverage, deep-only). Next: the Documentation verifiers
+backlog (2026-11-30) — markdownlint-cli2 first, then lychee.
+
+Environment updates (2026-11-30): the langsmith pytest-plugin breakage
+is fixed (declared dep installed user-level), so plain `pytest -q` is
+the baseline command again — `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` is
+obsolete and actually breaks the MCP protocol tests (it disables the
+anyio plugin). `coverage` is installed user-level for the
+coverage-adapter tests.
+
 ## Current state (verified 2026-11-27, 0.3.15 work block)
 
 0.3.15 (same evening as 0.3.14): **MCP readiness parity** — the MCP
@@ -171,8 +162,8 @@ on a fixture emits the banner and lists sonarless as missing/human;
 self `--profile pr` scan flags its own missing actionlint and still
 passes the HIGH gate (exit 0) after the mypy fixes.
 
-Latest release: **0.3.9** on PyPI (JSON API verified + fresh pipx E2E);
-v0.3.0–v0.3.6 all released via Trusted Publishing. CI note: GitHub runner
+Latest release: **0.3.22** on PyPI (JSON API verified + fresh pipx E2E);
+v0.3.0–v0.3.22 all released via Trusted Publishing. CI note: GitHub runner
 capacity queued CI matrix runs for hours on 2026-11-23/24 — 2026-11-25
 the ~30 stale queued runs were canceled and the trigger fixed (docs-only
 pushes skip the matrix; same-SHA dev+main pushes dedupe via a
@@ -192,9 +183,15 @@ Environment notes discovered this session:
   (and therefore the whole CLI) failed. Fixed by `pip install --user
   --break-system-packages shellingham`. Root cause: typer 0.23 split into
   typer-slim; the global env predates the fix.
-* The globally installed **langsmith pytest plugin** breaks pytest collection
-  (`ModuleNotFoundError: requests_toolbelt`). Workaround until the env is
-  cleaned: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -p no:cacheprovider`.
+* ~~The globally installed **langsmith pytest plugin** breaks pytest
+  collection (`ModuleNotFoundError: requests_toolbelt`)~~ — fixed
+  2026-11-30 by installing the declared dep user-level. Plain `pytest -q`
+  is the baseline command again; with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`
+  the anyio pytest plugin is also disabled and the MCP protocol tests
+  fail (caught 2026-11-30 as a pre-existing-red baseline).
+* **`coverage` must be in the environment polycheck runs from** (0.3.17
+  adapter) — installed user-level 2026-11-30 after the coverage-adapter
+  tests failed with `FileNotFoundError: 'coverage'`.
 * **mypy runs in an isolated pipx venv** (`~/.local/pipx/venvs/mypy`), so it
   cannot see user site-packages. The runtime deps + stubs must be injected:
   `pipx inject mypy mcp pyyaml requests typer rich anyio tomli types-PyYAML
@@ -249,6 +246,36 @@ Format: id, date, decision, reason, status. User decisions override anything her
 
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
+
+* **2026-11-28 — 0.3.16–0.3.22 block (backfilled 2026-11-30; the block
+  shipped via CHANGELOG + commits only, this entry corrects the log
+  hole).** (1) **zizmor adapter** (0.3.18): CI/CD security for GitHub
+  Actions — template injection, credential persistence, excessive
+  permissions, impostor commits; pipx-installable (doctor executor
+  `agent`); the seeded verify repo now carries an actionlint defect
+  (unparseable `runz:`) and a zizmor defect (unpinned action ref) in
+  separate files, both expectations verify live. (2) **coverage
+  adapter** (0.3.17, deep-only, new `test-coverage` category): runs the
+  project's own pytest suite under `coverage`, flags untested modules
+  (MEDIUM) and partially covered files (LOW) with a `coverage_percent`
+  metric; tolerant of failing tests — test failures are pytest's
+  business. (3) **Checksum-verified GitHub-release installs**
+  (0.3.17/0.3.19/0.3.21/0.3.22): sha256-gated `ghrelease.py` makes
+  hadolint, actionlint, and gitleaks agent-installable on Linux again —
+  with two real bugs found by the vibecode-harness container
+  simulation: gitleaks names assets `linux_x64`, not the generic
+  `linux_amd64` (per-tool `arch_map` added), and zizmor exits 2 on an
+  empty `GH_TOKEN` env var (stripped in 0.3.20). (4) 0.3.16:
+  `polycheck.doctor` MCP tool carries the `readOnlyHint` annotation.
+  (5) Unreleased-on-main refactor batch: deep self-scan triaged per the
+  no-suppress-to-zero rule — real fixes shipped (initializer/readiness/
+  session flow, scb_check parse loop as if/elif chain with suppressions
+  lifted, duplicate-structure consolidation into one shared gcc-like
+  parser for the shellcheck/hadolint/actionlint family, vulture
+  whitelist via the tool-native mechanism, every GitHub Action pinned
+  to a full 40-char SHA), suppressions reduced to false-positive
+  classes only, protocol-level MCP roundtrip test added (298→301
+  tests), README/DOCS split. Verdict: KEPT.
 
 * **2026-11-25 — 0.3.4: profiles + first structural adapter + cross-model
   audit of the heavy adapters.** What: (1) `--profile pr|deep` as presets
