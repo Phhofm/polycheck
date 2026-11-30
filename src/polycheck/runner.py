@@ -58,7 +58,7 @@ def normalize_finding_paths(findings: list[Finding], repo: Path) -> None:
         if not p.is_absolute():
             continue
         try:
-            f.file = str(p.resolve().relative_to(base))
+            f.file = p.resolve().relative_to(base).as_posix()
         except ValueError:
             pass
 

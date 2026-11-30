@@ -145,12 +145,14 @@ def discover_subpackages(
 def prefix_subpackage(findings: list, sub: Path) -> None:
     """Prefix finding file paths with the subpackage dir (no-op at the
     root). Adapters whose file field is not a path (depcheck reports the
-    package name) skip this."""
+    package name) skip this. Paths stay forward-slashed on every OS —
+    the fleet-wide path convention."""
     if str(sub) == ".":
         return
+    prefix = sub.as_posix().rstrip("/")
     for f in findings:
         if f.file and not Path(f.file).is_absolute():
-            f.file = str(sub / f.file)
+            f.file = f"{prefix}/{f.file}"
 
 def iter_source_files(
     repo: Path, patterns: Iterable[str]
