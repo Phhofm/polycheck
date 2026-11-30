@@ -165,7 +165,6 @@ Fixed — sonarless could report a FAILED SonarQube scan as **no-findings**
     (appended once to `.gitignore`); `polycheck-reports/` stays
     tracked by design.
 
-
 Fixed — one shared root cause, found by the ionic-vue/nestjs live test:
 
   * **gitleaks reported ABSOLUTE file paths** (the adapter passed the
@@ -190,13 +189,11 @@ Fixed — one shared root cause, found by the ionic-vue/nestjs live test:
     fixture, documentation example). polycheck's own repo is back to
     0 findings at MEDIUM+.
 
-
   * **`ts-slop` gains `ts-any-annotation`** — flags `: any` type
     annotations (parameters, variables) as slop. Found in the field:
     an ionic-vue/nestjs codebase screenshot showed `function
     openPDF(pdf: any)` — the untyped function signature is a stronger
     erosion marker than an `as any` cast. Seeded expectation now 3.
-
 
 **`ts-slop` — polycheck's own TypeScript slop rule set** (first
 extension of the SlopCodeBench approach beyond Python):
@@ -545,7 +542,6 @@ Validation:
   * Self-lints clean with ``ruff check``
   * Self-host: 0 findings at MEDIUM+ severity
   * End-to-end run on LUCID detected 13 critical CVEs in torch, 1 lint finding
-
 
 Initial MVP. polycheck — static-first, LLM-triage-ready code analysis.
 

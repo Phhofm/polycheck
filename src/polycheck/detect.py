@@ -63,6 +63,8 @@ LANGUAGES: tuple[Language, ...] = (
              (".github/workflows",)),
     Language("shell", "Shell",
              ()),  # matched by file extension elsewhere
+    Language("markdown", "Markdown",
+             ()),  # matched by file extension elsewhere
 )
 
 
@@ -129,6 +131,8 @@ _EXT_TO_LANG: dict[str, str] = {
     ".hs": "haskell",
     ".sh": "shell",
     ".bash": "shell",
+    ".md": "markdown",
+    ".markdown": "markdown",
 }
 
 

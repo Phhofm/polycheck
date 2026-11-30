@@ -229,6 +229,7 @@ disable:
 | GitHub Actions | `actionlint` | Workflow file linter |
 | GitHub Actions | `zizmor` | CI/CD security semantics (template injection, permissions) |
 | Shell | `shellcheck` | Shell script linter |
+| Markdown | `markdownlint-cli2` | Markdown linter — docs rot: heading structure, duplicates, bare URLs, whitespace |
 | Tests | `coverage` | Runs `pytest` suite, reports untested modules (`deep` profile) |
 | Docker | `hadolint` | Dockerfile linter |
 

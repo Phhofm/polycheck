@@ -858,27 +858,27 @@ docs.
   task list generated deterministically, with no LLM calls.
 - [ ] Implement `render(repo, findings, results, *, report_dir) -> list[Path]`
   (same signature as the other reporters) writing `polycheck-plan.md`:
-  1. Header: repo path, total findings, then verbatim:
-     ```
-     ## Rules
-     - Do one task at a time, in order.
-     - After each task run the listed verification command; it must pass.
-     - Make one commit per task with the given message.
-     - Do not refactor, reformat, or fix anything a task does not mention.
-     ```
+   1. Header: repo path, total findings, then verbatim:
+      ```markdown
+      ## Rules
+      - Do one task at a time, in order.
+      - After each task run the listed verification command; it must pass.
+      - Make one commit per task with the given message.
+      - Do not refactor, reformat, or fix anything a task does not mention.
+      ```
   2. Tasks ordered by severity (CRITICAL first), then category, then tool.
      Findings with the same `(tool, rule)` merge into ONE task listing all
      locations.
-  3. Each task:
-     ```
-     ### Task <n>: <tool> <rule> — <first finding message>
-     - Severity: <severity> | Category: <category>
-     - Locations: <file:line>, <file:line>, …
-     - Docs: <doc_url if present>
-     - Fix: <fix_command if fixable, otherwise "manual — edit each location so the rule no longer fires">
-     - Verify: polycheck run . --tool <tool> --severity <severity>  (expect this rule gone)
-     - Commit: fix(<tool>): resolve <rule> (<count> locations)
-     ```
+   3. Each task:
+      ```markdown
+      ### Task <n>: <tool> <rule> — <first finding message>
+      - Severity: <severity> | Category: <category>
+      - Locations: <file:line>, <file:line>, …
+      - Docs: <doc_url if present>
+      - Fix: <fix_command if fixable, otherwise "manual — edit each location so the rule no longer fires">
+      - Verify: polycheck run . --tool <tool> --severity <severity>  (expect this rule gone)
+      - Commit: fix(<tool>): resolve <rule> (<count> locations)
+      ```
 - [ ] Register `"plan": plan_reporter.render` in `REPORTERS`
   (`reporters/__init__.py`). Leave the default `output.formats` unchanged;
   document `formats: [markdown, json, sarif, plan]` in the README config

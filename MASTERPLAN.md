@@ -635,7 +635,7 @@ polycheck exists to prevent.
 
 **Change:** When a single `(tool, rule)` pair has more than 5 findings, render
 the first 5 rows followed by one line:
-`- …and N more `rule` findings (see polycheck-report.json)`.
+``- …and N more `rule` findings (see polycheck-report.json)``.
 Read the file first to match its existing rendering style; implement the cap
 where rows are emitted. Add a module constant `MAX_EXAMPLES_PER_RULE = 5`.
 
@@ -666,7 +666,7 @@ that writes `polycheck-plan.md` containing:
 
 1. A header block with the repo path, total findings, and these standing
    rules for the implementing agent (verbatim):
-   ```
+   ```markdown
    ## Rules
    - Do one task at a time, in order.
    - After each task run the listed verification command; it must pass.
@@ -677,7 +677,7 @@ that writes `polycheck-plan.md` containing:
    Consecutive findings with the same `(tool, rule)` are merged into ONE task
    listing all locations.
 3. Each task rendered as:
-   ```
+   ```markdown
    ### Task <n>: <tool> <rule> — <first finding message>
    - Severity: <severity> | Category: <category>
    - Locations: <file:line>, <file:line>, …

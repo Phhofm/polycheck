@@ -100,3 +100,12 @@ def test_detect_ignores_vendored_extensions(tmp_path: Path):
     slugs = {lang.slug for lang in detect(tmp_path)}
 
     assert "python" not in slugs
+
+
+def test_detect_markdown_from_nested_doc(tmp_path: Path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("# guide\n")
+
+    slugs = {lang.slug for lang in detect(tmp_path)}
+
+    assert "markdown" in slugs

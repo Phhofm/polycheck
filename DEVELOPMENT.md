@@ -485,7 +485,6 @@ after, verdict, reason.
   repos; the deep rerun on ionic-vue-new should surface the real
   SonarQube findings instead of silence.
 
-
 * **2026-11-25 — external live test #6 (Loop 4, 0.3.11, ionic-vue-new:
   ionic/vue frontend + nestjs backend) — two real polycheck bugs with
   one shared root cause.** The deep run surfaced 1415 CRITICALs

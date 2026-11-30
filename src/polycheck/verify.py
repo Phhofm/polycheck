@@ -38,6 +38,7 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     "tach": 1,        # widgets/ imports app without declaring the dependency
     "dependency-cruiser": 1,  # cycleA.js <-> cycleB.js, no-circular rule
     "ts-slop": 3,     # index-for-push + as-unknown-as + `: any` param in sloppy.ts
+    "markdownlint-cli2": 4,  # heading jump + duplicate heading + bare URL + trailing space
 }
 
 
@@ -384,6 +385,25 @@ jobs:
         (repo / "cycleB.js").write_text(
             'const { a } = require("./cycleA.js");\n'
             "module.exports = { b: () => a() };\n",
+            encoding="utf-8",
+        )
+
+    if tool_name == "markdownlint-cli2":
+        # markdownlint seeds: the four documentation-verifier backlog
+        # defects — heading-level jump, duplicate heading, bare URL,
+        # trailing whitespace (exactly one space: two would be a legal
+        # hard line break per the rule's default).
+        (repo / "docs.md").write_text(
+            "# Title\n"
+            "\n"
+            "### Skipped Level\n"
+            "\n"
+            "## Dup Title\n"
+            "\n"
+            "## Dup Title\n"
+            "\n"
+            "Link: https://example.com\n"
+            "Trailing space \n",
             encoding="utf-8",
         )
 
