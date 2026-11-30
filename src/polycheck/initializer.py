@@ -230,6 +230,18 @@ def apply_plan(
     return results
 
 
+def _result(
+    action: InitAction, path: Path | None, status: str, message: str,
+) -> InitAction:
+    """InitAction construction repeats at every early return of the
+    _apply_*_action functions — one builder keeps the host/kind wiring
+    in exactly one place (scb-check duplicate-structure, 2026-11-30)."""
+    return InitAction(
+        host=action.host, kind=action.kind, path=path,
+        status=status, message=message,
+    )
+
+
 def _apply_agent_action(
     action: InitAction,
     *,
@@ -238,27 +250,15 @@ def _apply_agent_action(
 ) -> InitAction:
     path = action.path
     if path is None:
-        return InitAction(
-            host=action.host, kind=action.kind, path=None,
-            status="skipped", message="no path",
+        return _result(action, None, "skipped", message="no path",
         )
     if path.exists() and not force:
-        return InitAction(
-            host=action.host, kind=action.kind, path=path,
-            status="skipped",
-            message="already exists; pass --force to overwrite",
-        )
+        return _result(action, path, "skipped", "already exists; pass --force to overwrite")
     if dry_run:
-        return InitAction(
-            host=action.host, kind=action.kind, path=path,
-            status="planned",
-            message="would write agent" if not path.exists() else "would overwrite agent",
-        )
+        return _result(action, path, "planned", "would write agent" if not path.exists() else "would overwrite agent")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(AGENT_TEMPLATES[action.host].content, encoding="utf-8")
-    return InitAction(
-        host=action.host, kind=action.kind, path=path,
-        status="written", message="agent written",
+    return _result(action, path, "written", message="agent written",
     )
 
 
@@ -272,25 +272,15 @@ def _apply_git_hook_action(
     if path is None:
         return action
     if path.exists() and not force:
-        return InitAction(
-            host=action.host, kind=action.kind, path=path,
-            status="skipped",
-            message="hook already exists; never overwritten without --force",
-        )
+        return _result(action, path, "skipped", "hook already exists; never overwritten without --force")
     if dry_run:
-        return InitAction(
-            host=action.host, kind=action.kind, path=path,
-            status="planned",
-            message="would write git hook",
-        )
+        return _result(action, path, "planned", "would write git hook")
     path.parent.mkdir(parents=True, exist_ok=True)
     hook = path.name  # the file name IS the hook name (e.g. "pre-push")
     script = _git_hook_script(hook)
     path.write_text(script, encoding="utf-8")
     path.chmod(0o755)
-    return InitAction(
-        host=action.host, kind=action.kind, path=path,
-        status="written", message=f"{hook} hook written (runs polycheck before push)",
+    return _result(action, path, "written", message=f"{hook} hook written (runs polycheck before push)",
     )
 
 
@@ -302,13 +292,7 @@ def _apply_workflow_action(
 ) -> InitAction:
     path = action.path
     if path is None:
-        return InitAction(
-            host=action.host,
-            kind=action.kind,
-            path=None,
-            status="skipped",
-            message="no path",
-        )
+        return _result(action, None, "skipped", "no path")
 
     if path.exists() and not force:
         return InitAction(
