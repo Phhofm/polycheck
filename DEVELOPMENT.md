@@ -274,6 +274,14 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-11-30 (evening) — 0.3.29: the assertion-less test verifier
+  (test-slop adapter).** Triggered by Philip's question about test
+  patterns neutralizing the checks. ast-grep rule (function_definition
+  + regex on the name + not/any/has with stopBy: end) validated live
+  before the adapter: exactly the assertion-less test matches,
+  assert/pytest.raises/nested-assert tests do not. Seeded defect
+  verifies ok/1; the proper test stays clean. Verdict: KEPT.
+
 * **2026-11-30 (evening) — 0.3.26: sonarless read a fully analyzed
   ~100k-line repo as "no-findings" (external live test #9,
   ionic-vue-new).** The instrumented timeline reproduction found the

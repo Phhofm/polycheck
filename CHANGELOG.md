@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.29 (2026-11-30)
+
+Added — **`test-slop` adapter: the assertion-less test verifier**
+(Philip's test-pattern question: "we are not flagging the test
+patterns themselves?"). scb-check 0.2.0's 197 rules are not
+extensible, so the rule ships as polycheck's own ast-grep rule set
+(`resources/test_slop_rules.yaml`, validated live against ast-grep
+0.51.3): a Python test function with no `assert` and no
+`pytest.raises` is flagged MEDIUM — "a test that cannot fail proves
+nothing". Tests are scanned like any other code (no adapter excludes
+them — the deep self-scan flagged 29 scb-check findings inside
+tests/), and now the tests-that-neutralize-checks defect class is
+caught deterministically. Seeded defect: an assertion-less test next
+to a proper one — `ok findings: 1`. Fleet: 25 bundled analyzers.
+
 ## 0.3.28 (2026-11-30)
 
 Changed — **the self-findings triage iteration** (dogfooding: the
