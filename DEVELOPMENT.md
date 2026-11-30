@@ -58,6 +58,25 @@ Also read before starting: the *Experiments* log (live-test history and
 the two external live tests that produced meta-findings #1–#5, all fixed
 or logged), the *Decisions* section, and the *Backlog* section.
 
+## Backlog: Monorepo, Vue.js & JS/TS Coverage (2026-11-30)
+
+User stacks to support cleanly: **Ionic/VueJS + NestJS**, **Three.js + Strapi**, and general **monorepos** with arbitrarily named subfolders (`client/` + `server/`, `frontend/` + `backend/`, etc.) without a root `package.json` / `tsconfig.json`.
+
+Currently `detect.py` (`_detect_by_file_extension`) already walks subdirectories, so TypeScript/JavaScript is detected — **but** adapters like `TscTool` (`src/polycheck/tools/tsc.py`) and `EslintTool` (`src/polycheck/tools/eslint.py`) only check `(repo / "tsconfig.json")` or `(repo / "package.json")` at the repo root and otherwise report `not applicable`.
+
+Proposed work items (one per iteration, with seeded-defect tests):
+
+1. **Monorepo / Subpackage Discovery (`src/polycheck/tools/base.py`):**
+   - Add a pruned helper (e.g. `discover_subpackages(repo)` skipping `node_modules`, `dist`, `.git`, etc.) that finds all directories containing `tsconfig.json`, `package.json`, or `eslint.config.*` regardless of folder names (`client/`, `server/`, `frontend/`, `backend/`, `apps/*`, `packages/*`).
+   - Update `tsc`, `eslint`, `npm_audit`, `knip`, and `depcheck` to run per subpackage and normalize reported file paths relative to the repo root (e.g. `client/src/...`, `server/src/...`).
+2. **Vue.js Type-Checking & SFC Support:**
+   - Add a `vue-tsc` adapter (`vue-tsc --noEmit --pretty false`, reusing `TscTool._parse`) for packages/subpackages with `vue` in `package.json` so `<template>` type errors in `.vue` SFCs are caught.
+   - Extend `ts-slop` (`src/polycheck/tools/ts_slop.py`) to extract `<script lang="ts">` / `<script setup lang="ts">` blocks from `.vue` files and run the existing `ast-grep` slop rules on them.
+3. **JS/TS Test Coverage (`vitest` / `jest`, `deep` profile):**
+   - Add JS/TS coverage support (either extending `CoverageTool` or adding `js-coverage` in `DEEP_ONLY_TOOLS`): detect `vitest` / `jest` per subpackage, run with `--coverage` JSON summary (`coverage-summary.json`), and emit `MEDIUM`/`LOW` `Finding`s for untested/partially covered `.ts`/`.vue` files plus `coverage_percent` in `scan_metrics`.
+4. **Tests:**
+   - Add a synthetic monorepo fixture (`frontend/` with `.vue` + `tsconfig.json`, `backend/` with `.ts` + `tsconfig.json`) in `tests/` verifying subpackage discovery, repo-relative path normalization, and `vue-tsc` / JS coverage parsing.
+
 ## Current state (verified 2026-11-27, 0.3.15 work block)
 
 0.3.15 (same evening as 0.3.14): **MCP readiness parity** — the MCP
