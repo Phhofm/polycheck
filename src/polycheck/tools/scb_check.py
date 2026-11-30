@@ -103,6 +103,27 @@ class ScbCheckTool(Tool):
             "category": Category.DUPLICATION,
         }
 
+    @staticmethod
+    def _attach_location(pending: dict | None, loc: re.Match[str]) -> None:
+        """Attach the first location of the pending finding; extra boxes
+        (secondary duplicate instances) are ignored."""
+        if pending and "file" not in pending:
+            pending["file"] = loc.group("file")
+            pending["line"] = int(loc.group("line"))
+            if loc.group("col"):
+                pending["column"] = int(loc.group("col"))
+
+    @staticmethod
+    def _complete_metric(pending: dict | None, m: re.Match[str]) -> bool:
+        """A metric line completes a pending complexity finding; with no
+        pending finding it is ignored (the formats are disjoint)."""
+        if pending and pending.get("await_metric"):
+            pending["message"] = (
+                f"{pending['message']} ({m.group('kind')}: {m.group('value')})"
+            )
+            return True
+        return False
+
     def _parse(self, text: str) -> list[Finding]:
         findings: list[Finding] = []
         pending: dict | None = None
@@ -126,23 +147,10 @@ class ScbCheckTool(Tool):
                 flush()
                 pending = self._dup_pending(m)
             elif loc := _LOC.match(raw):
-                # Attach the first location of the pending finding; extra
-                # boxes (secondary duplicate instances) are ignored.
-                if pending and "file" not in pending:
-                    pending["file"] = loc.group("file")
-                    pending["line"] = int(loc.group("line"))
-                    if loc.group("col"):
-                        pending["column"] = int(loc.group("col"))
+                self._attach_location(pending, loc)
 
             elif m := _METRIC.match(raw):
-                # A metric line completes the pending complexity finding;
-                # with no pending finding it is ignored (same as before -
-                # the formats are disjoint, so elif matches the old flow).
-                if pending and pending.get("await_metric"):
-                    pending["message"] = (
-                        f"{pending['message']} "
-                        f"({m.group('kind')}: {m.group('value')})"
-                    )
+                if self._complete_metric(pending, m):
                     flush()
 
         flush()
