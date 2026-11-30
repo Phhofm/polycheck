@@ -117,29 +117,41 @@ class SonarlessTool(Tool):
     def run(self, repo: Path) -> list[Finding]:
         """Scan and query issues — raising instead of reporting clean.
 
-        External live test #7: sonarless printed "SonarQube scanning
-        failed!" and exited 0 (the SonarQube Java analyzer aborted on
-        Capacitor's uncompiled .java files); polycheck read the empty
-        issue list as no-findings. A run whose analysis did not land
-        on the SonarQube server must raise, never pass silently.
+        Live test #7: sonarless printed "SonarQube scanning failed!"
+        and exited 0; live test #9: the analysisDate upload signal
+        raced the Compute Engine. Both are handled in the step methods
+        below; run() is just the pipeline.
         """
         scan_started = datetime.now(timezone.utc)
+        created = self._ensure_scanner_properties(repo)
+        try:
+            self._run_scanner(repo)
+        finally:
+            if created:
+                (repo / "sonar-project.properties").unlink(missing_ok=True)
+        self._await_analysis(repo.name, scan_started)
+        return self._query_issues(repo.name)
+
+    def _ensure_scanner_properties(self, repo: Path) -> bool:
+        """Write the default sonar-project.properties when the repo has
+        none — the Java analyzer aborts on Capacitor's uncompiled .java
+        files otherwise (live test #7). True when WE created it, so
+        run() removes it afterwards."""
         props_path = repo / "sonar-project.properties"
-        created_props = False
-        if not props_path.exists():
-            # The SonarScanner reads sonar-project.properties when
-            # present; without it the Java analyzer aborts on
-            # Capacitor's uncompiled .java stubs (and node_modules is
-            # scanned wholesale) — external live test #7. Written only
-            # when the repo has none, removed after the scan.
-            props_path.write_text(
-                "sonar.exclusions="
-                "**/node_modules/**,**/dist/**,**/build/**,"
-                "**/android/**,**/ios/**\n"
-                "sonar.sourceEncoding=UTF-8\n",
-                encoding="utf-8",
-            )
-            created_props = True
+        if props_path.exists():
+            return False
+        props_path.write_text(
+            "sonar.exclusions="
+            "**/node_modules/**,**/dist/**,**/build/**,"
+            "**/android/**,**/ios/**\n"
+            "sonar.sourceEncoding=UTF-8\n",
+            encoding="utf-8",
+        )
+        return True
+
+    def _run_scanner(self, repo: Path) -> None:
+        """sonarless scan; raises on rc != 0 or the "scanning failed"
+        marker (live test #7: the CLI exits 0 on scanner aborts)."""
         try:
             result = subprocess.run(
                 [self.binary, "scan"],
@@ -150,29 +162,23 @@ class SonarlessTool(Tool):
             )
         except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
             raise RuntimeError(f"sonarless scan failed to run: {exc}") from exc
-        finally:
-            if created_props:
-                props_path.unlink(missing_ok=True)
         combined = (result.stdout or "") + (result.stderr or "")
         if result.returncode != 0 or "scanning failed" in combined.lower():
             detail = combined.strip()[:200] or f"exit {result.returncode}"
             raise RuntimeError(f"sonarless scan failed: {detail}")
 
-        # SonarQube runs the analysis asynchronously on its Compute
-        # Engine. The project's analysisDate updates when the scanner
-        # UPLOADS the report — before CE processing finishes — so it is
-        # not a completion signal (live test #9, 2026-11-30: on a
-        # ~100k-line repo analysisDate went fresh ~2 min in, CE SUCCESS
-        # landed 39 s later, and the issues query in that window
-        # returned 0 — a fully analyzed repo reported no-findings).
-        # Poll the CE task status instead: SUCCESS means the issues are
-        # indexed. Also covers live test #7 (no task at all).
+    def _await_analysis(self, project_name: str, scan_started: datetime) -> None:
+        """Poll the Compute Engine task until our scan's analysis is
+        SUCCESS. The project's analysisDate is NOT a completion signal —
+        it updates at scanner-upload, before CE processing finishes
+        (live test #9: analysisDate fresh +2 min, CE SUCCESS 39 s
+        later, the issues query in that window returned 0)."""
         deadline = datetime.now(timezone.utc) + timedelta(
             seconds=_CE_POLL_TIMEOUT_S
         )
         task: dict | None = None
         while datetime.now(timezone.utc) < deadline:
-            task = self._ce_task(repo.name)
+            task = self._ce_task(project_name)
             if task is not None:
                 submitted = str(task.get("submittedAt", ""))
                 try:
@@ -183,28 +189,26 @@ class SonarlessTool(Tool):
                 except ValueError:
                     ours = True
                 if ours and task.get("status") == "SUCCESS":
-                    break
+                    return
                 if ours and task.get("status") in ("FAILED", "CANCELED"):
-                    detail = str(task.get("errorMessage") or task.get("status") or "unknown")
+                    detail = str(
+                        task.get("errorMessage") or task.get("status") or "unknown"
+                    )
                     raise RuntimeError(
                         "sonarless: the SonarQube analysis task "
-                        f"{task.get('status')} for project '{repo.name}': {detail}"
+                        f"{task.get('status')} for project '{project_name}': {detail}"
                     )
             time.sleep(_CE_POLL_INTERVAL_S)
-        else:
-            state = "no analysis landed" if task is None else (
-                f"only a pre-scan task ({task.get('status')}, submitted "
-                f"{task.get('submittedAt', '?')})"
-            )
-            raise RuntimeError(
-                "sonarless scan reported success but the SonarQube "
-                f"analysis did not complete within {_CE_POLL_TIMEOUT_S}s "
-                f"(project '{repo.name}': {state}) — inspect the scan "
-                "output above the API call"
-            )
-
-        findings = self._query_issues(repo.name)
-        return findings
+        state = "no analysis landed" if task is None else (
+            f"only a pre-scan task ({task.get('status')}, submitted "
+            f"{task.get('submittedAt', '?')})"
+        )
+        raise RuntimeError(
+            "sonarless scan reported success but the SonarQube "
+            f"analysis did not complete within {_CE_POLL_TIMEOUT_S}s "
+            f"(project '{project_name}': {state}) — inspect the scan "
+            "output above the API call"
+        )
 
     def _ce_task(self, project_name: str) -> dict | None:
         """The latest Compute Engine REPORT task for the project.
