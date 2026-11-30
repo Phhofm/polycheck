@@ -644,6 +644,51 @@ async def _call_tool_with_progress(server, name: str, arguments: dict):
             await asyncio.gather(*pending, return_exceptions=True)
 
 
+def _install_phase(
+    repo: Path, run_id: str, cfg: Config, arguments: dict,
+    install_mode: str, install_confirmed: bool, dependency: dict,
+    progress: Callable[[float, str | None], None] | None,
+) -> tuple[dict, list]:
+    """Run the tools_only install phase when requested; returns the
+    refreshed dependency check and the install results."""
+    if install_mode != "tools_only":
+        return dependency, []
+    append_event(repo, run_id, {"event": "install_started", "install_confirmed": install_confirmed})
+    install_results = (
+        _install_missing_tools(dependency["missing_tools"])
+        if install_confirmed else []
+    )
+    append_event(repo, run_id, {"event": "install_finished", "results": install_results})
+    return _dependency_check(repo, cfg, tools=arguments.get("tools")), install_results
+
+
+def _scan_phase(
+    repo: Path, run_id: str, cfg: Config, arguments: dict,
+    profile_spec: ProfileSpec | None,
+    progress: Callable[[float, str | None], None] | None,
+) -> tuple[list, list, dict, dict | None]:
+    """Run the scan: runner + dedupe + severity filter + suppressions +
+    change scope. Returns (findings, results, coverage, scope_error)."""
+    append_event(repo, run_id, {"event": "scan_started", "severity": cfg.severity_threshold})
+    if progress:
+        progress(0.3, "scan started")
+    runner = Runner(repo=repo, config=cfg)
+    findings, results, coverage = runner.run_with_coverage(
+        parallel=bool(arguments.get("parallel", True)),
+        tools=arguments.get("tools"),
+        profile=profile_spec,
+    )
+    findings = dedupe(findings)
+    findings = filter_by_severity(findings, cfg.severity_threshold)
+    findings = apply_suppressions(findings, cfg.suppress)
+    if profile_spec and profile_spec.scoped_to_changes:
+        findings, scope_error = _apply_change_scope(profile_spec, repo, findings)
+        if scope_error:
+            return [], [], {}, scope_error
+    append_event(repo, run_id, {"event": "scan_finished", "total_findings": len(findings)})
+    return findings, results, coverage, None
+
+
 def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], None] | None = None) -> list:
     """Run the guided workflow used by LLM coding assistants."""
     repo = _repo_from_arguments(arguments)
@@ -670,35 +715,17 @@ def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], N
     if progress:
         progress(0.15, "dependency check finished")
 
-    if install_mode == "tools_only":
-        append_event(repo, run_id, {"event": "install_started", "install_confirmed": install_confirmed})
-        if install_confirmed:
-            install_results = _install_missing_tools(dependency["missing_tools"])
-        else:
-            install_results = []
-        append_event(repo, run_id, {"event": "install_finished", "results": install_results})
-        dependency = _dependency_check(repo, cfg, tools=arguments.get("tools"))
-    else:
-        install_results = []
-
-    append_event(repo, run_id, {"event": "scan_started", "severity": severity})
-    if progress:
-        progress(0.3, "scan started")
-    cfg.severity_threshold = severity
-    runner = Runner(repo=repo, config=cfg)
-    findings, results, coverage = runner.run_with_coverage(
-        parallel=bool(arguments.get("parallel", True)),
-        tools=arguments.get("tools"),
-        profile=profile_spec,
+    dependency, install_results = _install_phase(
+        repo, run_id, cfg, arguments, install_mode, install_confirmed,
+        dependency, progress,
     )
-    findings = dedupe(findings)
-    findings = filter_by_severity(findings, cfg.severity_threshold)
-    findings = apply_suppressions(findings, cfg.suppress)
-    if profile_spec and profile_spec.scoped_to_changes:
-        findings, scope_error = _apply_change_scope(profile_spec, repo, findings)
-        if scope_error:
-            return _text_content(scope_error)
-    append_event(repo, run_id, {"event": "scan_finished", "total_findings": len(findings)})
+
+    cfg.severity_threshold = severity
+    findings, results, coverage, scope_error = _scan_phase(
+        repo, run_id, cfg, arguments, profile_spec, progress,
+    )
+    if scope_error:
+        return _text_content(scope_error)
     if progress:
         progress(0.7, "scan finished")
 
