@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.27 (2026-11-30)
+
+Fixed — **nested node_modules flooded markdownlint reports** (external
+live test #10, ionic-vue-new): the `#node_modules` negation only pruned
+the root copy — a monorepo's dependency docs produced 104k of the
+repo's 105k findings. Negations now match at any depth
+(`#**/<dir>`); the same repo drops to 168 findings on its ~20 real
+docs. Discovered by the first real monorepo run; the repo-side
+`ai/**`/`.kilo/**` excludes ride in its own `.markdownlint-cli2.jsonc`.
+
 ## 0.3.26 (2026-11-30)
 
 Fixed — **sonarless reported a fully analyzed ~100k-line repo as

@@ -112,7 +112,11 @@ class MarkdownlintTool(Tool):
             return []
         binary = shutil.which("markdownlint-cli2")
         base = [binary] if binary else [*npx_command(), "markdownlint-cli2"]
-        globs = ["**/*.md", *(f"#{d}" for d in sorted(EXCLUDED_DIRS))]
+        # The negations must match at ANY depth: a plain "#node_modules"
+        # only prunes the root copy, and a monorepo's nested
+        # node_modules flooded real reports with 104k dependency-doc
+        # findings (external live test #10, ionic-vue-new).
+        globs = ["**/*.md", *(f"#**/{d}" for d in sorted(EXCLUDED_DIRS))]
         config_path = ""
         try:
             with tempfile.NamedTemporaryFile(

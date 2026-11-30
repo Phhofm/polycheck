@@ -122,6 +122,28 @@ def test_unexpected_exit_code_raises(tmp_path: Path, monkeypatch):
 
 
 @_requires_cli2
+def test_live_run_skips_nested_node_modules(tmp_path: Path):
+    """The #node_modules negation must prune nested node_modules too —
+    a monorepo's dependency docs flooded real reports with 104k
+    findings (external live test #10, ionic-vue-new)."""
+    (tmp_path / "docs.md").write_text(
+        "# Title\n\n### Skipped Level\n", encoding="utf-8"
+    )
+    nm = tmp_path / "client" / "node_modules" / "pkg"
+    nm.mkdir(parents=True)
+    (nm / "broken.md").write_text(
+        "# Dup\n\n# Dup\n\nBad: https://example.com\n", encoding="utf-8"
+    )
+
+    findings = MarkdownlintTool(config=Config()).run(tmp_path)
+
+    assert not any("node_modules" in (f.file or "") for f in findings), (
+        "nested node_modules must never be linted"
+    )
+    assert any(f.rule == "MD001" for f in findings), "the real defect is still found"
+
+
+@_requires_cli2
 def test_live_run_flags_seeded_defects(tmp_path: Path):
     """Real run: the four backlog defects are caught, MD013 stays muted
     by the adapter's base config, and paths stay repo-relative."""
