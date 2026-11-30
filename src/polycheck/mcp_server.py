@@ -53,6 +53,7 @@ from .profiles import (
 )
 from .registry import default_registry
 from .reporters import render as render_report
+from .reporters import write_reports
 from .runner import (
     Runner,
     apply_suppressions,
@@ -593,10 +594,8 @@ def _handle_audit_run(arguments: dict) -> list:
     report_dir = _validate_report_dir(repo, cfg.output.report_dir)
     if isinstance(report_dir, list):
         return report_dir
-    written: list[Path] = []
-    for fmt in cfg.output.formats:
-        written.extend(render_report(fmt, repo, findings, results,
-                                     report_dir=report_dir, coverage=coverage))
+    written = write_reports(cfg.output.formats, repo, findings, results,
+                            report_dir, coverage=coverage)
 
     _LAST_RUN["report_dir"] = str(report_dir)
     _LAST_RUN["findings"] = [f.to_dict() for f in findings]
@@ -711,11 +710,8 @@ def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], N
     out_dir = _guided_report_dir(repo, cfg.output.report_dir, run_id)
     if isinstance(out_dir, list):
         return out_dir
-    written: list[Path] = []
-
-    for fmt in cfg.output.formats:
-        written.extend(render_report(fmt, repo, findings, results,
-                                     report_dir=out_dir, coverage=coverage))
+    written = write_reports(cfg.output.formats, repo, findings, results,
+                            out_dir, coverage=coverage)
     if progress:
         progress(0.9, "reports written")
 

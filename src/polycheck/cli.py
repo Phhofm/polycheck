@@ -50,7 +50,7 @@ from .profiles import (
     resolve_profile,
 )
 from .registry import default_registry
-from .reporters import render as render_report
+from .reporters import write_reports
 from .runner import (
     Runner,
     apply_suppressions,
@@ -303,13 +303,8 @@ def _write_reports(
 ) -> list[Path]:
     """Write reports in all configured formats."""
     out_dir = repo / cfg.output.report_dir
-    written: list[Path] = []
-    for fmt in cfg.output.formats:
-        written.extend(
-            render_report(fmt, repo, findings, results, report_dir=out_dir,
-                          coverage=coverage)
-        )
-    return written
+    return write_reports(cfg.output.formats, repo, findings, results,
+                         out_dir, coverage=coverage)
 
 
 def _print_incomplete(coverage: dict) -> None:
