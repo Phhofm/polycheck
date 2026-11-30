@@ -23,7 +23,7 @@ from .verify import HEAVY_TOOLS
 # Adapters that only make sense in the deep profile. The first one is
 # ``coverage``: it runs the project's own test suite, which is far too
 # slow for the default scan and pointless in the fast pr gate.
-DEEP_ONLY_TOOLS = frozenset({"coverage"})
+DEEP_ONLY_TOOLS = frozenset({"coverage", "lychee"})
 
 
 @dataclass(frozen=True)

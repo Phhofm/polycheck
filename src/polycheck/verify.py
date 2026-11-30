@@ -39,6 +39,7 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     "dependency-cruiser": 1,  # cycleA.js <-> cycleB.js, no-circular rule
     "ts-slop": 3,     # index-for-push + as-unknown-as + `: any` param in sloppy.ts
     "markdownlint-cli2": 4,  # heading jump + duplicate heading + bare URL + trailing space
+    "lychee": 1,      # README links to a deleted local file (network-free defect)
 }
 
 
@@ -386,6 +387,13 @@ jobs:
             'const { a } = require("./cycleA.js");\n'
             "module.exports = { b: () => a() };\n",
             encoding="utf-8",
+        )
+
+    if tool_name == "lychee":
+        # lychee seed: a link to a deleted local file — deliberately
+        # network-free so the seeded verification never depends on DNS.
+        (repo / "README.md").write_text(
+            "# Verify\n\n- [gone](./deleted.md)\n", encoding="utf-8"
         )
 
     if tool_name == "markdownlint-cli2":
