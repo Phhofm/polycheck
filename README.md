@@ -28,7 +28,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 
 ## What It Is / Best Used For
 
-- **Analyzer fleet:** runs 24 bundled analyzers across Python (`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `tach`), JS/TS (`eslint`, `tsc`, `knip`, `npm-audit`, `depcheck`, `dependency-cruiser`, `ts-slop`), Security/Universal (`gitleaks`, `semgrep`, `scb-check`, **SonarQube via `sonarless`**), Shell/CI/Docker (`shellcheck`, `actionlint`, `zizmor`, `hadolint`), Docs (`markdownlint-cli2`, `lychee`), plus `coverage`.
+- **Analyzer fleet:** runs 25 bundled analyzers across Python (`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `tach`), JS/TS (`eslint`, `tsc`, `knip`, `npm-audit`, `depcheck`, `dependency-cruiser`, `ts-slop`), Security/Universal (`gitleaks`, `semgrep`, `scb-check`, **SonarQube via `sonarless`**), Shell/CI/Docker (`shellcheck`, `actionlint`, `zizmor`, `hadolint`), Docs (`markdownlint-cli2`, `lychee`), plus `coverage`.
 - **Profiles for every stage:** `--profile deep` for repo onboarding, `--profile pr` for fast changed-file pre-push gates.
 - **Want the full coding harness?** **[vibecode-harness](https://github.com/Phhofm/vibecode-harness)** installs `polycheck` + `vibecode-skill` together in one command.
 

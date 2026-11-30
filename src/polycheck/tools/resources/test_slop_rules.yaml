@@ -1,0 +1,13 @@
+id: unassertive-test
+language: python
+severity: error
+message: "test function with no assertions - a test that cannot fail proves nothing"
+metadata:
+  category: slop
+rule:
+  kind: function_definition
+  regex: ^def test_\w+
+  not:
+    any:
+      - has: { pattern: assert $X, stopBy: end }
+      - has: { pattern: pytest.raises($$$X), stopBy: end }

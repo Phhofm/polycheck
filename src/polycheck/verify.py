@@ -38,6 +38,7 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     "tach": 1,        # widgets/ imports app without declaring the dependency
     "dependency-cruiser": 1,  # cycleA.js <-> cycleB.js, no-circular rule
     "ts-slop": 3,     # index-for-push + as-unknown-as + `: any` param in sloppy.ts
+    "test-slop": 1,   # the unassertive test (a test that cannot fail proves nothing)
     "markdownlint-cli2": 4,  # heading jump + duplicate heading + bare URL + trailing space
     "lychee": 1,      # README links to a deleted local file (network-free defect)
 }
@@ -412,6 +413,19 @@ jobs:
             "\n"
             "Link: https://example.com\n"
             "Trailing space \n",
+            encoding="utf-8",
+        )
+
+    if tool_name == "test-slop":
+        # test-slop seed: one assertion-less test (flagged) next to a
+        # proper test with an assert (must NOT be flagged).
+        (repo / "test_unassertive.py").write_text(
+            "def test_proves_nothing():\n"
+            "    x = 1\n"
+            "\n"
+            "\n"
+            "def test_proves_something():\n"
+            "    assert 1 == 1\n",
             encoding="utf-8",
         )
 
