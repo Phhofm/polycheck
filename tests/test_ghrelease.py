@@ -187,6 +187,9 @@ def test_hadolint_and_actionlint_are_agent_installable_on_linux():
     assert HadolintTool().install_hint()
 
 
+@pytest.mark.skipif(
+    platform.system() != "Linux", reason="v1 verified installs are Linux-only"
+)
 def test_gitleaks_x64_arch_mapping(tmp_path: Path, monkeypatch):
     """gitleaks names its assets x64 (not amd64) - live container test
     2026-11-28: the generic arch map produced linux_amd64 and the
@@ -225,6 +228,9 @@ def test_gitleaks_x64_arch_mapping(tmp_path: Path, monkeypatch):
     assert (tmp_path / "bin" / "gitleaks").read_bytes() == binary
 
 
+@pytest.mark.skipif(
+    platform.system() != "Linux", reason="v1 verified installs are Linux-only"
+)
 def test_gitleaks_adapter_passes_x64_arch_map(tmp_path: Path, monkeypatch):
     """Adapter-level regression: the container test proved the helper fix
     insufficient - the gitleaks adapter must pass its own arch map."""
