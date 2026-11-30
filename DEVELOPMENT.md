@@ -92,10 +92,12 @@ any other analyzer.
 
 ## Current state (verified 2026-11-28, 0.3.16–0.3.22 block)
 
-0.3.23 is the latest release on PyPI; main carries the 2026-11-30
-block: two new adapters (markdownlint-cli2, lychee), markdown language
-detection, 318 tests. Next: the Documentation verifiers backlog
-items 3–4 (darglint/interrogate, docs-drift).
+0.3.25 is the latest release on PyPI; main carries the 2026-11-30
+block: documentation verifiers (markdownlint-cli2, lychee), knip
+v6-schema + broken-binary fixes, and monorepo subpackage discovery
+(333 tests). Next: the Documentation verifiers backlog items 3–4
+(darglint/interrogate, docs-drift) and Monorepo items 2–3 (vue-tsc,
+JS coverage).
 
 Environment updates (2026-11-30): the langsmith pytest-plugin breakage
 is fixed (declared dep installed user-level), so plain `pytest -q` is
