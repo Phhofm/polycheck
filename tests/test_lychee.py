@@ -143,6 +143,11 @@ def test_offline_degrade_rewrites_network_noise(tmp_path, monkeypatch):
         return _Out()
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    # CI has no lychee: run() must reach the patched subprocess even
+    # when the binary is absent (the sonarless env-dependency lesson —
+    # tests that exercise run() patch is_installed and which too).
+    monkeypatch.setattr(LycheeTool, "is_installed", lambda self: True)
+    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/lychee" if name == "lychee" else None)
     (tmp_path / "README.md").write_text("# r\n", encoding="utf-8")
 
     tool = LycheeTool(config=Config())
@@ -187,6 +192,8 @@ def test_offline_degrade_skipped_when_network_proven(tmp_path, monkeypatch):
         return _Out()
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(LycheeTool, "is_installed", lambda self: True)
+    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/lychee" if name == "lychee" else None)
     (tmp_path / "README.md").write_text("# r\n", encoding="utf-8")
 
     tool = LycheeTool(config=Config())
@@ -206,6 +213,8 @@ def test_unexpected_exit_code_raises(tmp_path, monkeypatch):
         stderr = "boom"
 
     monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: _Out())
+    monkeypatch.setattr(LycheeTool, "is_installed", lambda self: True)
+    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/lychee" if name == "lychee" else None)
     (tmp_path / "README.md").write_text("# r\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="boom"):
