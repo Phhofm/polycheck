@@ -408,7 +408,7 @@ def test_knip_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.knip.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     KnipTool().run(tmp_path)
 
@@ -461,7 +461,7 @@ def test_knip_parses_v6_per_file_payload(monkeypatch, tmp_path: Path):
 
         return _Out()
 
-    monkeypatch.setattr("polycheck.tools.knip.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     findings = KnipTool().run(tmp_path)
 
@@ -514,7 +514,7 @@ def test_knip_falls_back_to_npx_when_global_binary_is_broken(monkeypatch, tmp_pa
 
         return _Out()
 
-    monkeypatch.setattr("polycheck.tools.knip.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     findings = KnipTool().run(tmp_path)
 
@@ -544,7 +544,7 @@ def test_knip_all_attempts_broken_raises_with_stderr_detail(monkeypatch, tmp_pat
 
         return _Out()
 
-    monkeypatch.setattr("polycheck.tools.knip.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     with pytest.raises(RuntimeError, match="Cannot find native binding"):
         KnipTool().run(tmp_path)
@@ -567,7 +567,7 @@ def test_knip_rc2_config_error_raises_with_detail(monkeypatch, tmp_path: Path):
 
         return _Out()
 
-    monkeypatch.setattr("polycheck.tools.knip.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     with pytest.raises(RuntimeError, match="knip.json"):
         KnipTool().run(tmp_path)

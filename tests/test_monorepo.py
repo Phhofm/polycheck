@@ -119,7 +119,7 @@ def test_knip_runs_per_subpackage_and_prefixes_paths(monkeypatch, tmp_path: Path
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
-    monkeypatch.setattr("polycheck.tools.knip.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     findings = KnipTool(config=Config()).run(tmp_path)
 

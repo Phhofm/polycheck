@@ -107,14 +107,13 @@ def test_applicable_with_readme(tmp_path: Path):
 def test_unexpected_exit_code_raises(tmp_path: Path, monkeypatch):
     """exit 0 = clean, exit 1 = findings; anything else is a run error
     that must surface (gitleaks precedent), never parse as silence."""
-    import polycheck.tools.markdownlint as mod
 
     class _Out:
         returncode = 2
         stdout = ""
         stderr = "boom: bad config"
 
-    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: _Out())
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", lambda *a, **k: _Out())
     (tmp_path / "README.md").write_text("# ok\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="boom"):
