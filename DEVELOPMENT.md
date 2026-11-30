@@ -77,6 +77,44 @@ Proposed work items (one per iteration, with seeded-defect tests):
 4. **Tests:**
    - Add a synthetic monorepo fixture (`frontend/` with `.vue` + `tsconfig.json`, `backend/` with `.ts` + `tsconfig.json`) in `tests/` verifying subpackage discovery, repo-relative path normalization, and `vue-tsc` / JS coverage parsing.
 
+## Backlog: Documentation verifiers (2026-11-30)
+
+User direction (harness session, 2026-11-30): deterministic verifiers for
+documentation quality, same architecture as every other adapter
+(one-file Tool, install class per `can_auto_install`, seeded-defect
+tests, one item per iteration). Docs rot is the same failure class as
+code rot — LLMs hallucinate, linters don't — and several of these are
+agent-installable (npm/binary), so the doctor plan can drive them like
+any other analyzer.
+
+1. **`markdownlint` adapter (`markdownlint-cli2`, JS/Universal):**
+   npm-class install, `markdownlint-cli2 "**/*.md" "!node_modules"` with
+   JSON output parser (`markdownlint-cli2 -o` / `--json`), rules map to
+   MEDIUM/LOW findings. Deep + pr profiles (docs touched in PRs).
+   Seeded defects: heading-level jump, duplicate heading, bare URL,
+   trailing whitespace block.
+2. **`lychee` adapter (broken links):** binary install (cargo/brew/apt
+   class — likely `human` unless a package-manager mapping holds on
+   Ubuntu + macOS; check `build_install_command` coverage first).
+   `lychee --no-progress --format json .` → map dead links/anchors to
+   findings with file:line. Offline mode must degrade to `not
+   applicable`/`skipped:offline`, never hard-fail the scan. Seeded
+   defect: README link to a deleted file.
+3. **Python docstring verifiers (`darglint`, `interrogate`):** pipx-class
+   installs. `darglint` = docstring/signature mismatch (raises/params
+   undocumented), `interrogate` = docstring coverage percent →
+   `scan_metrics` field + LOW findings below threshold. Seeded defects:
+   function with undocumented raise, public function without docstring.
+4. **`docs-drift` checks (deterministic, no external tool):** own
+   adapter or scb-check extension — (a) version strings in
+   README/DOCS vs `pyproject.toml`/`package.json` version;
+   (b) README/backlog file references vs files that actually exist;
+   (c) documented CLI verbs vs the CLI's real command list (typer
+   introspection for our own case). Motivated live: the 2026-11-30
+   harness session audited three READMEs by hand — every check done
+   manually there is mechanical and seedable. Seeded defects: badge
+   version behind pyproject, README link to renamed file.
+
 ## Current state (verified 2026-11-27, 0.3.15 work block)
 
 0.3.15 (same evening as 0.3.14): **MCP readiness parity** — the MCP
