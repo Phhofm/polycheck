@@ -76,6 +76,31 @@ def _extract_binary_from_archive(
         return b"", f"{binary_name}: archive extraction failed: {exc}"
 
 
+def _fetch_checksum_bytes(
+    checksum_template: str | None,
+    fmt: dict[str, str],
+    assets: dict[str, str],
+    binary_name: str,
+    timeout: int,
+) -> tuple[bytes | None, str | None, str | None]:
+    """Download the checksum sidecar when the release publishes one;
+    (None, None, None) otherwise — the caller refuses unverified
+    installs. Returns (bytes, name, error): network failures return
+    (None, name, message) to keep the (success, message) contract."""
+    if not checksum_template:
+        return None, None, None
+    checksum_name = checksum_template.format(**fmt)
+    checksum_url = assets.get(checksum_name)
+    if not checksum_url:
+        return None, checksum_name, None
+    try:
+        resp = requests.get(checksum_url, timeout=timeout)
+        resp.raise_for_status()
+        return resp.content, checksum_name, None
+    except requests.RequestException as exc:
+        return None, checksum_name, f"{binary_name}: checksum download failed: {exc}"
+
+
 def install_github_release(
     owner_repo: str,
     asset_template: str,
@@ -128,21 +153,11 @@ def install_github_release(
             f"(available: {', '.join(sorted(assets))[:200]})"
         )
 
-    digest = None
-    if checksum_template:
-        checksum_name = checksum_template.format(**fmt)
-        checksum_url = assets.get(checksum_name)
-        if checksum_url:
-            try:
-                resp = requests.get(checksum_url, timeout=timeout)
-                resp.raise_for_status()
-                checksum_bytes = resp.content
-            except requests.RequestException as exc:
-                return False, f"{binary_name}: checksum download failed: {exc}"
-        else:
-            checksum_bytes = None
-    else:
-        checksum_bytes = None
+    checksum_bytes, checksum_name, checksum_error = _fetch_checksum_bytes(
+        checksum_template, fmt, assets, binary_name, timeout
+    )
+    if checksum_error:
+        return False, checksum_error
 
     try:
         asset_resp = requests.get(asset_url, timeout=timeout)
