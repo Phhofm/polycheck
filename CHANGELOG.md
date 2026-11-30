@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.26 (2026-11-30)
+
+Fixed — **sonarless reported a fully analyzed ~100k-line repo as
+"no-findings"** (external live test #9, ionic-vue-new):
+
+  * **Race between the analysis timestamp and issue indexing**: the
+    project's `analysisDate` goes fresh when the scanner UPLOADS the
+    report, but SonarQube's Compute Engine finishes processing later
+    (observed: analysisDate fresh at +2 min, CE SUCCESS 39 s later;
+    the issues query in that window returned 0). The adapter now polls
+    the **CE task status** (`api/ce/activity`): our scan's task SUCCESS
+    = issues indexed; FAILED/CANCELED raises with the task's
+    errorMessage; a pre-scan task never passes for a fresh run; no
+    task at all raises (live test #7 preserved). Verified live: the
+    same repo now returns **1,199 findings** (4 CRITICAL, 345 HIGH,
+    349 MEDIUM, 497 LOW) where it reported zero.
+  * **Issue pagination**: `api/issues/search` caps at 500 per page —
+    the unpaged query silently lost 695 of ionic-vue-new's 1195
+    issues. The query follows the reported total (capped at 20 pages).
+  * Poll timeout raised 120 s → 300 s (CE processing on large repos).
+
 ## 0.3.25 (2026-11-30)
 
 Added — **monorepo / subpackage discovery** (backlog item 1; a live

@@ -1,13 +1,21 @@
-"""sonarless failure-detection tests (external live test #7).
+"""sonarless failure-detection tests (external live tests #7 and #9).
 
-The field failure: `sonarless scan` printed "SonarQube scanning
+Live test #7 field failure: `sonarless scan` printed "SonarQube scanning
 failed!" and exited 0 (the SonarQube Java analyzer aborted on
 Capacitor's uncompiled .java files). polycheck saw rc 0, queried the
 issues API, got zero issues and reported **no-findings** — a failed
 scan reading as a clean bill of health (the D1 failure mode).
 
-Rule after this block: a sonarless run that did not produce a fresh
-analysis on the SonarQube server raises instead of reporting clean.
+Live test #9 field failure (2026-11-30, ionic-vue-new, ~100k LOC): the
+project's `analysisDate` goes fresh when the scanner UPLOADS the report,
+but the Compute Engine finishes indexing later (analysisDate fresh at
++2 min, CE SUCCESS 39 s later). The issues query in that window
+returned 0, so a fully analyzed 100k-line repo reported **no-findings**
+— the same D1 failure mode through a different race.
+
+Rule after this block: a sonarless run whose Compute Engine task did
+not finish successfully raises instead of reporting clean, and the
+issue query paginates instead of truncating at 500.
 """
 from __future__ import annotations
 
@@ -34,9 +42,20 @@ def _fake_scan(stdout: str = "SonarQube scanning done", returncode: int = 0):
     return fake_run
 
 
-def _api_with_last_analysis(last: str | None):
-    """Fake the two API calls: components/show (lastAnalysis) and
-    issues/search (payload)."""
+def _task(status: str | None, submitted: str | None = None, error: str = "") -> dict:
+    task: dict = {}
+    if status is not None:
+        task["status"] = status
+    if submitted is not None:
+        task["submittedAt"] = submitted
+    if error:
+        task["errorMessage"] = error
+    return task
+
+
+def _api_with_task(task: dict | None, issues: list | None = None):
+    """Fake the three API calls: ce/activity (task state),
+    navigation/component (analysisDate, legacy signal), issues/search."""
 
     def fake_get(url, **kwargs):
         class _Resp:
@@ -46,9 +65,11 @@ def _api_with_last_analysis(last: str | None):
                 return None
 
             def json(self):
+                if "ce/activity" in url:
+                    return {"tasks": [task] if task else []}
                 if "navigation/component" in url:
-                    return {"analysisDate": last}
-                return {"issues": [], "facets": []}
+                    return {"analysisDate": None}
+                return {"issues": issues or [], "facets": []}
 
         return _Resp()
 
@@ -64,77 +85,81 @@ def test_scan_failure_marker_raises(monkeypatch, tmp_path: Path):
                "SonarQube scanning failed!",
         returncode=0,
     ))
-    monkeypatch.setattr(
-        "requests.get", _api_with_last_analysis(None),
-    )
+    monkeypatch.setattr("requests.get", _api_with_task(None))
 
     with pytest.raises(RuntimeError, match="failed"):
         tool.run(tmp_path)
 
 
-def test_missing_analysis_on_server_raises(monkeypatch, tmp_path: Path):
+def test_no_ce_task_raises(monkeypatch, tmp_path: Path):
     _fast_poll(monkeypatch)
-    """Project exists but lastAnalysis is null — the scan never landed
-    (Loop 5: 'lastAnalysis=undefined and null scan tasks')."""
+    """No Compute Engine task at all — the scan never landed (Loop 5:
+    'lastAnalysis=undefined and null scan tasks')."""
     tool = SonarlessTool()
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    monkeypatch.setattr("requests.get", _api_with_last_analysis(None))
+    monkeypatch.setattr("requests.get", _api_with_task(None))
 
     with pytest.raises(RuntimeError, match="analysis"):
         tool.run(tmp_path)
 
 
-def test_stale_analysis_raises(monkeypatch, tmp_path: Path):
+def test_pre_scan_task_does_not_pass_for_a_fresh_run(monkeypatch, tmp_path: Path):
     _fast_poll(monkeypatch)
-    """A PREVIOUS scan's lastAnalysis must not pass for a fresh run:
-    the timestamp has to be newer than the scan start."""
+    """A PREVIOUS scan's task must not pass for a fresh run: the task
+    has to have been submitted after this scan started."""
     tool = SonarlessTool()
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
     stale = (_NOW - timedelta(hours=2)).isoformat()
-    monkeypatch.setattr("requests.get", _api_with_last_analysis(stale))
+    monkeypatch.setattr(
+        "requests.get", _api_with_task(_task("SUCCESS", stale))
+    )
 
-    with pytest.raises(RuntimeError, match="stale|analysis"):
+    with pytest.raises(RuntimeError, match="analysis"):
         tool.run(tmp_path)
 
 
-def test_fresh_analysis_proceeds_to_issues(monkeypatch, tmp_path: Path):
-    """Happy path: rc 0, fresh lastAnalysis after the scan start, and
-    the issues API returns hits — findings flow as before."""
+def test_failed_ce_task_raises_with_reason(monkeypatch, tmp_path: Path):
+    _fast_poll(monkeypatch)
     tool = SonarlessTool()
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    fresh = (_NOW + timedelta(seconds=10)).isoformat()
+    ours = _NOW.isoformat()
+    monkeypatch.setattr(
+        "requests.get",
+        _api_with_task(_task("FAILED", ours, error="JavaSensor blew up")),
+    )
 
-    def fake_get(url, **kwargs):
-        class _Resp:
-            status_code = 200
+    with pytest.raises(RuntimeError, match="JavaSensor blew up"):
+        tool.run(tmp_path)
 
-            def raise_for_status(self):
-                return None
 
-            def json(self):
-                if "navigation/component" in url:
-                    return {"analysisDate": fresh}
-                return {"issues": [{
-                    "rule": "python:S930",
-                    "severity": "BLOCKER",
-                    "type": "BUG",
-                    "component": "demo:app.py",
-                    "line": 3,
-                    "message": "bug",
-                }]}
-
-        return _Resp()
-
-    monkeypatch.setattr("requests.get", fake_get)
+def test_successful_ce_task_proceeds_to_issues(monkeypatch, tmp_path: Path):
+    _fast_poll(monkeypatch)
+    """Happy path: rc 0, our scan's CE task SUCCESS, and the issues API
+    returns hits — findings flow as before."""
+    tool = SonarlessTool()
+    monkeypatch.setattr(
+        "polycheck.tools.sonarless.subprocess.run",
+        _fake_scan(stdout="SonarQube scanning done"),
+    )
+    ours = _NOW.isoformat()
+    issues = [{
+        "rule": "python:S930",
+        "severity": "BLOCKER",
+        "type": "BUG",
+        "component": "demo:app.py",
+        "line": 3,
+        "message": "bug",
+    }]
+    monkeypatch.setattr("requests.get", _api_with_task(_task("SUCCESS", ours), issues))
 
     findings = tool.run(tmp_path)
 
@@ -142,7 +167,27 @@ def test_fresh_analysis_proceeds_to_issues(monkeypatch, tmp_path: Path):
     assert findings[0].severity.name == "CRITICAL"
 
 
+def test_ce_task_timeout_raises(monkeypatch, tmp_path: Path):
+    _fast_poll(monkeypatch)
+    _fast_poll(monkeypatch)
+    """The task exists and is ours but stays IN_PROGRESS past the
+    deadline — raise, never report clean."""
+    tool = SonarlessTool()
+    monkeypatch.setattr(
+        "polycheck.tools.sonarless.subprocess.run",
+        _fake_scan(stdout="SonarQube scanning done"),
+    )
+    ours = _NOW.isoformat()
+    monkeypatch.setattr(
+        "requests.get", _api_with_task(_task("IN_PROGRESS", ours))
+    )
+
+    with pytest.raises(RuntimeError, match="analysis"):
+        tool.run(tmp_path)
+
+
 def test_issues_api_failure_raises_instead_of_clean(monkeypatch, tmp_path: Path):
+    _fast_poll(monkeypatch)
     """A scan that landed but whose issues API call fails must raise —
     not read as zero findings."""
     tool = SonarlessTool()
@@ -150,12 +195,12 @@ def test_issues_api_failure_raises_instead_of_clean(monkeypatch, tmp_path: Path)
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    fresh = (_NOW + timedelta(seconds=10)).isoformat()
+    ours = _NOW.isoformat()
 
     import requests
 
     def fake_get(url, **kwargs):
-        if "navigation/component" in url:
+        if "ce/activity" in url:
             class _Ok:
                 status_code = 200
 
@@ -163,7 +208,7 @@ def test_issues_api_failure_raises_instead_of_clean(monkeypatch, tmp_path: Path)
                     return None
 
                 def json(self):
-                    return {"analysisDate": fresh}
+                    return {"tasks": [_task("SUCCESS", ours)]}
 
             return _Ok()
         raise requests.RequestException("connection reset")
@@ -186,6 +231,7 @@ def test_nonzero_scan_exit_raises(monkeypatch, tmp_path: Path):
 
 
 def test_scanner_properties_written_and_removed(monkeypatch, tmp_path: Path):
+    _fast_poll(monkeypatch)
     """The SonarScanner reads sonar-project.properties; the adapter
     writes default exclusions (node_modules, capacitor android/ios)
     when the repo has none — and removes the file after the scan."""
@@ -201,8 +247,8 @@ def test_scanner_properties_written_and_removed(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run", fake_run
     )
-    fresh = (_NOW + timedelta(seconds=10)).isoformat()
-    monkeypatch.setattr("requests.get", _api_with_last_analysis(fresh))
+    ours = _NOW.isoformat()
+    monkeypatch.setattr("requests.get", _api_with_task(_task("SUCCESS", ours)))
 
     tool.run(tmp_path)
 
@@ -213,6 +259,7 @@ def test_scanner_properties_written_and_removed(monkeypatch, tmp_path: Path):
 
 
 def test_existing_scanner_properties_left_alone(monkeypatch, tmp_path: Path):
+    _fast_poll(monkeypatch)
     tool = SonarlessTool()
     (tmp_path / "sonar-project.properties").write_text("sonar.exclusions=**/custom/**\n")
     before = (tmp_path / "sonar-project.properties").read_text(encoding="utf-8")
@@ -223,8 +270,8 @@ def test_existing_scanner_properties_left_alone(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run", fake_run
     )
-    fresh = (_NOW + timedelta(seconds=10)).isoformat()
-    monkeypatch.setattr("requests.get", _api_with_last_analysis(fresh))
+    ours = _NOW.isoformat()
+    monkeypatch.setattr("requests.get", _api_with_task(_task("SUCCESS", ours)))
 
     tool.run(tmp_path)
 

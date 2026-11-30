@@ -84,13 +84,48 @@ def test_sonarless_run_invokes_resolved_path(monkeypatch, tmp_path):
 
     monkeypatch.setattr(sonarless.subprocess, "run", fake_run)
     monkeypatch.setattr(
-        SonarlessTool, "_analysis_date",
-        lambda self, name: datetime.now(timezone.utc).isoformat(),
+        SonarlessTool, "_ce_task",
+        lambda self, name: {"status": "SUCCESS",
+                            "submittedAt": datetime.now(timezone.utc).isoformat()},
     )
     monkeypatch.setattr(SonarlessTool, "_query_issues", lambda self, name: [])
     SonarlessTool().run(tmp_path)
 
     assert captured["argv"][0] == str(launcher)
+
+
+def test_query_issues_paginates_past_first_page(monkeypatch):
+    """api/issues/search caps at 500 issues per page (observed live on
+    ionic-vue-new: total 1195 — the unpaged query silently lost 695)."""
+    pages = {
+        "1": {"total": 501, "issues": [
+            {"rule": "python:S930", "severity": "MINOR", "type": "CODE_SMELL",
+             "component": f"demo:file{i}.py", "line": i, "message": "m"}
+            for i in range(500)]},
+        "2": {"total": 501, "issues": [
+            {"rule": "python:S930", "severity": "MINOR", "type": "CODE_SMELL",
+             "component": "demo:last.py", "line": 1, "message": "m"}]},
+    }
+    seen = []
+
+    def fake_get(url, params=None, auth=None, timeout=None):
+        seen.append(params["p"])
+
+        class _R:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return pages[params["p"]]
+
+        return _R()
+
+    monkeypatch.setattr("requests.get", fake_get)
+
+    findings = SonarlessTool()._query_issues("proj")
+
+    assert len(findings) == 501
+    assert seen == ["1", "2"]
 
 
 def test_sonarless_not_installed_without_home_dir(monkeypatch, tmp_path):

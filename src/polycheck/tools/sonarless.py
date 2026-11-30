@@ -23,7 +23,7 @@ from .base import Tool
 # SonarQube runs analyses asynchronously (Compute Engine) — poll for
 # the fresh lastAnalysis instead of checking once.
 _CE_POLL_INTERVAL_S = 5.0
-_CE_POLL_TIMEOUT_S = 120.0
+_CE_POLL_TIMEOUT_S = 300.0
 
 _SEVERITY_MAP = {
     "BLOCKER": Severity.CRITICAL,
@@ -159,28 +159,43 @@ class SonarlessTool(Tool):
             raise RuntimeError(f"sonarless scan failed: {detail}")
 
         # SonarQube runs the analysis asynchronously on its Compute
-        # Engine: lastAnalysis updates only after the CE task finishes,
-        # so poll instead of checking once (external live test #7 —
-        # a one-shot check read a still-running analysis as "no
-        # analysis landed").
+        # Engine. The project's analysisDate updates when the scanner
+        # UPLOADS the report — before CE processing finishes — so it is
+        # not a completion signal (live test #9, 2026-11-30: on a
+        # ~100k-line repo analysisDate went fresh ~2 min in, CE SUCCESS
+        # landed 39 s later, and the issues query in that window
+        # returned 0 — a fully analyzed repo reported no-findings).
+        # Poll the CE task status instead: SUCCESS means the issues are
+        # indexed. Also covers live test #7 (no task at all).
         deadline = datetime.now(timezone.utc) + timedelta(
             seconds=_CE_POLL_TIMEOUT_S
         )
-        last: str | None = None
-        fresh = False
+        task: dict | None = None
         while datetime.now(timezone.utc) < deadline:
-            last = self._analysis_date(repo.name)
-            if last:
-                parsed = datetime.fromisoformat(last.replace("Z", "+00:00"))
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=timezone.utc)
-                if parsed >= scan_started - timedelta(minutes=5):
-                    fresh = True
+            task = self._ce_task(repo.name)
+            if task is not None:
+                submitted = str(task.get("submittedAt", ""))
+                try:
+                    ts = datetime.fromisoformat(submitted.replace("Z", "+00:00"))
+                    if ts.tzinfo is None:
+                        ts = ts.replace(tzinfo=timezone.utc)
+                    ours = ts >= scan_started - timedelta(minutes=5)
+                except ValueError:
+                    ours = True
+                if ours and task.get("status") == "SUCCESS":
                     break
+                if ours and task.get("status") in ("FAILED", "CANCELED"):
+                    detail = str(task.get("errorMessage") or task.get("status") or "unknown")
+                    raise RuntimeError(
+                        "sonarless: the SonarQube analysis task "
+                        f"{task.get('status')} for project '{repo.name}': {detail}"
+                    )
             time.sleep(_CE_POLL_INTERVAL_S)
-
-        if not fresh:
-            state = "no analysis landed" if last is None else f"analysis stale ({last})"
+        else:
+            state = "no analysis landed" if task is None else (
+                f"only a pre-scan task ({task.get('status')}, submitted "
+                f"{task.get('submittedAt', '?')})"
+            )
             raise RuntimeError(
                 "sonarless scan reported success but the SonarQube "
                 f"analysis did not complete within {_CE_POLL_TIMEOUT_S}s "
@@ -191,32 +206,30 @@ class SonarlessTool(Tool):
         findings = self._query_issues(repo.name)
         return findings
 
-    def _analysis_date(self, project_name: str) -> str | None:
-        """The project's analysis timestamp from the SonarQube API.
+    def _ce_task(self, project_name: str) -> dict | None:
+        """The latest Compute Engine REPORT task for the project.
 
-        Field verified against SonarQube Community Build 26.4:
-        `api/navigation/component` returns `analysisDate`, while
-        `components/show.lastAnalysis` and `projects/search.lastAnalysis`
-        are always null on this build (live test #7 — the reviewer hit
-        the same wrong-field trap).
+        Field verified against SonarQube Community Build 26.4: the task
+        carries status/submittedAt/errorMessage, and SUCCESS means the
+        issues are indexed and searchable.
         """
         import requests
         from requests.auth import HTTPBasicAuth
 
-        url = f"http://localhost:{SONAR_PORT}/api/navigation/component"
         try:
             resp = requests.get(
-                url,
-                params={"component": project_name},
+                f"http://localhost:{SONAR_PORT}/api/ce/activity",
+                params={"component": project_name, "type": "REPORT", "ps": "1"},
                 auth=HTTPBasicAuth(SONAR_USER, SONAR_PASS),
                 timeout=30,
             )
             resp.raise_for_status()
-            return resp.json().get("analysisDate")
+            tasks = resp.json().get("tasks", [])
+            return tasks[0] if tasks else None
         except (requests.RequestException, json.JSONDecodeError) as exc:
             raise RuntimeError(
-                f"sonarless: could not read the project's analysis date "
-                f"from the SonarQube API: {exc}"
+                f"sonarless: could not read the Compute Engine task "
+                f"state from the SonarQube API: {exc}"
             ) from exc
 
     def _query_issues(self, project_name: str) -> list[Finding]:
@@ -225,20 +238,33 @@ class SonarlessTool(Tool):
         from requests.auth import HTTPBasicAuth
 
         url = f"http://localhost:{SONAR_PORT}/api/issues/search"  # nosemgrep
-        params = {"componentKeys": project_name, "resolved": "false", "ps": "500"}
-
+        findings: list[Finding] = []
+        page = 1
+        max_pages = 20  # ponytail: 20 x 500 issues; a repo hitting this should tune its SonarQube rules
+        total = None
         try:
-            resp = requests.get(url, params=params, auth=HTTPBasicAuth(SONAR_USER, SONAR_PASS), timeout=30)
-            resp.raise_for_status()
-            data = resp.json()
+            while page <= max_pages:
+                resp = requests.get(
+                    url,
+                    params={
+                        "componentKeys": project_name,
+                        "resolved": "false",
+                        "ps": "500",
+                        "p": str(page),
+                    },
+                    auth=HTTPBasicAuth(SONAR_USER, SONAR_PASS),
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                issues = data.get("issues", [])
+                findings.extend(self._parse_issue(i) for i in issues)
+                total = data.get("total", len(findings))
+                if not issues or len(findings) >= total:
+                    break
+                page += 1
         except (requests.RequestException, json.JSONDecodeError) as exc:
             raise RuntimeError(f"sonarless: issues API failed: {exc}") from exc
-
-        issues = data.get("issues", [])
-        findings: list[Finding] = []
-
-        for issue in issues:
-            findings.append(self._parse_issue(issue))
 
         return findings
 

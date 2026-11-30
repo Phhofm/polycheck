@@ -92,7 +92,7 @@ any other analyzer.
 
 ## Current state (verified 2026-11-28, 0.3.16–0.3.22 block)
 
-0.3.25 is the latest release on PyPI; main carries the 2026-11-30
+0.3.26 is the latest release on PyPI; main carries the 2026-11-30
 block: documentation verifiers (markdownlint-cli2, lychee), knip
 v6-schema + broken-binary fixes, and monorepo subpackage discovery
 (333 tests). Next: the Documentation verifiers backlog items 3–4
@@ -246,6 +246,18 @@ Format: id, date, decision, reason, status. User decisions override anything her
 
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
+
+* **2026-11-30 (evening) — 0.3.26: sonarless read a fully analyzed
+  ~100k-line repo as "no-findings" (external live test #9,
+  ionic-vue-new).** The instrumented timeline reproduction found the
+  race: analysisDate goes fresh at scanner-upload, the Compute Engine
+  finished indexing 39 s later, and the issues query in between
+  returned 0. The adapter now polls the CE task status (SUCCESS /
+  FAILED-with-reason / pre-scan guard), the issues query paginates
+  past the 500-per-page cap (the repo's 1195 issues were silently
+  truncated), and the poll timeout is 300 s. Verified live: 1,199
+  findings (4 CRITICAL, 345 HIGH, 349 MEDIUM, 497 LOW) where the
+  previous run reported zero. Verdict: KEPT.
 
 * **2026-11-30 (later still) — 0.3.25: monorepo / subpackage discovery
   (backlog item 1).** Triggered by Philip asking whether the stack
