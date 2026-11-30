@@ -84,6 +84,26 @@ def write_session_summary(repo: Path, payload: dict[str, Any]) -> dict[str, str]
     }
 
 
+def _md_table(out: list[str], header: str, sep: str, rows: list[tuple[str, str]]) -> None:
+    """Append one markdown table with the exact header/separator strings
+    the callers already emit (cyclomatic-erosion refactor, 2026-11-30)."""
+    out.extend([header, sep])
+    for a, b in rows:
+        out.append(f"| {a} | {b} |")
+    out.append("")
+
+
+def _md_missing(out: list[str], title: str, items: list[dict]) -> None:
+    """Append one '## <title>' section with `- name: install_hint`
+    bullets — shared by missing_tools and missing_system_dependencies."""
+    if not items:
+        return
+    out.extend([f"## {title}", ""])
+    for tool in items:
+        out.append(f"- {tool.get('name', '')}: {tool.get('install_hint', '')}")
+    out.append("")
+
+
 def _render_summary(payload: dict[str, Any]) -> str:
     lines = [
         "# polycheck session",
@@ -103,18 +123,13 @@ def _render_summary(payload: dict[str, Any]) -> str:
 
     by_severity = payload.get("by_severity", {})
     if by_severity:
-        lines.extend(["| Severity | Count |", "|----------|-------|"])
-        for severity, count in by_severity.items():
-            lines.append(f"| {severity} | {count} |")
-        lines.append("")
+        _md_table(lines, "| Severity | Count |", "|----------|-------|",
+                  list(by_severity.items()))
 
     lines.extend(["## Tools run", ""])
     tools_run = payload.get("tools_run", [])
     if tools_run:
-        lines.extend([
-            "| Tool | Status | Findings |",
-            "|------|--------|----------|",
-        ])
+        lines.extend(["| Tool | Status | Findings |", "|------|--------|----------|"])
         for tool in tools_run:
             lines.append(
                 f"| {tool.get('name', '')} | {tool.get('status', '')} | "
@@ -124,19 +139,9 @@ def _render_summary(payload: dict[str, Any]) -> str:
         lines.append("No tools ran.")
     lines.append("")
 
-    missing_tools = payload.get("missing_tools", [])
-    if missing_tools:
-        lines.extend(["## Missing tools", ""])
-        for tool in missing_tools:
-            lines.append(f"- {tool.get('name', '')}: {tool.get('install_hint', '')}")
-        lines.append("")
-
-    missing_system = payload.get("missing_system_dependencies", [])
-    if missing_system:
-        lines.extend(["## Missing system dependencies", ""])
-        for dep in missing_system:
-            lines.append(f"- {dep.get('name', '')}: {dep.get('install_hint', '')}")
-        lines.append("")
+    _md_missing(lines, "Missing tools", payload.get("missing_tools", []))
+    _md_missing(lines, "Missing system dependencies",
+                payload.get("missing_system_dependencies", []))
 
     reports = payload.get("reports", [])
     if reports:
