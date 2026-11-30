@@ -36,4 +36,4 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@61da13deb5f5124fb1536194f82ed3d9bbc7e8f3 # v1.12.0 (peeled commit; the previous pin was a dangling hash and failed every release with "ghcr.io/... not found")
+      - uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0 (peeled commit; v1.12's twine rejects Metadata-Version 2.4, which setuptools 77+ emits)
