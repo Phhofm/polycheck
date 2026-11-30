@@ -540,6 +540,13 @@ def mcp() -> None:
 
 
 @app.command(name="init")
+def _reject_conflicting(a: bool, b: bool, option_a: str, option_b: str) -> None:
+    """Mutually-exclusive init flags share one rejection message."""
+    if a and b:
+        console.print(f"[red]Use either {option_a} or {option_b}, not both.[/red]")
+        raise typer.Exit(2)
+
+
 def init_cmd(
     host: list[str] | None = typer.Option(
         None,
@@ -599,12 +606,8 @@ def init_cmd(
     if selected_scope not in {"global", "project"}:
         console.print("[red]Invalid scope. Use --scope global or --scope project.[/red]")
         raise typer.Exit(2)
-    if no_mcp and mcp_only:
-        console.print("[red]Use either --no-mcp or --mcp-only, not both.[/red]")
-        raise typer.Exit(2)
-    if no_agents and agents_only:
-        console.print("[red]Use either --no-agents or --agents-only, not both.[/red]")
-        raise typer.Exit(2)
+    _reject_conflicting(no_mcp, mcp_only, "--no-mcp", "--mcp-only")
+    _reject_conflicting(no_agents, agents_only, "--no-agents", "--agents-only")
     if git_hook and git_hook not in GIT_HOOKS:
         console.print(
             f"[red]Unknown git hook '{git_hook}'. Supported: {', '.join(GIT_HOOKS)}.[/red]"
