@@ -231,39 +231,51 @@ def annotate_track_status(repo: Path, findings: list[Finding]) -> list[Finding]:
     ``untracked`` = in the working tree, not yet committed (can be added),
     ``None`` = not applicable (no git repo, or the "file" is not a real
     path — e.g. a package name from depcheck).
-
-    One ``git ls-files`` call plus one batched ``git check-ignore`` call;
-    no per-finding process spawns.
     """
     repo = Path(repo)
     if not (repo / ".git").exists() or not findings:
         return findings
+    sets = _track_sets(repo, findings)
+    if sets is None:
+        return findings
+    _apply_tracks(findings, repo, *sets)
+    return findings
 
-    tracked: set[str] = set()
+
+def _track_sets(
+    repo: Path, findings: list[Finding],
+) -> tuple[set[str], set[str]] | None:
+    """One git ls-files plus one batched git check-ignore — no
+    per-finding process spawns. None when git fails or times out (the
+    caller keeps the findings unannotated instead of guessing)."""
     try:
         out = subprocess.run(
             ["git", "ls-files"], cwd=repo, capture_output=True, text=True, timeout=60
         )
         if out.returncode != 0:
-            return findings
+            return None
         tracked = {line for line in out.stdout.splitlines() if line}
-
         candidates = [
             f.file for f in findings
             if f.file and f.file not in tracked and (repo / f.file).exists()
         ]
-        ignored: set[str] = set()
-        if candidates:
-            ci = subprocess.run(
-                ["git", "check-ignore", "--stdin", "-z"],
-                cwd=repo, input="\0".join(candidates) + "\0",
-                capture_output=True, text=True, timeout=60,
-            )
-            if ci.returncode in (0, 1):
-                ignored = {line for line in ci.stdout.split("\0") if line}
+        if not candidates:
+            return tracked, set()
+        ci = subprocess.run(
+            ["git", "check-ignore", "--stdin", "-z"],
+            cwd=repo, input="\0".join(candidates) + "\0",
+            capture_output=True, text=True, timeout=60,
+        )
+        if ci.returncode not in (0, 1):
+            return None
+        return tracked, {line for line in ci.stdout.split("\0") if line}
     except (subprocess.TimeoutExpired, OSError):
-        return findings
+        return None
 
+
+def _apply_tracks(
+    findings: list[Finding], repo: Path, tracked: set[str], ignored: set[str],
+) -> None:
     for f in findings:
         if not f.file:
             continue
@@ -274,7 +286,6 @@ def annotate_track_status(repo: Path, findings: list[Finding]) -> list[Finding]:
         elif (repo / f.file).exists():
             f.track = "untracked"
         # else: pseudo-path (package name etc.) → stays None
-    return findings
 
 
 class Tool(abc.ABC):
