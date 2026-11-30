@@ -539,7 +539,6 @@ def mcp() -> None:
     run_server()
 
 
-@app.command(name="init")
 def _reject_conflicting(a: bool, b: bool, option_a: str, option_b: str) -> None:
     """Mutually-exclusive init flags share one rejection message."""
     if a and b:
@@ -547,6 +546,7 @@ def _reject_conflicting(a: bool, b: bool, option_a: str, option_b: str) -> None:
         raise typer.Exit(2)
 
 
+@app.command(name="init")
 def init_cmd(
     host: list[str] | None = typer.Option(
         None,
