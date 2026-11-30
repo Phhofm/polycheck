@@ -35,6 +35,9 @@ dependencies = [
     # Resource/Tool fields, Server decorators); mcp 2.x renamed these
     # and would break both type-checking and runtime.
     "mcp>=1.0,<2",
+    # The MCP server imports anyio directly (mcp_server.py) — declare
+    # what we import, not only what we transitively get.
+    "anyio>=4",
     "requests>=2.28",
     "tomli>=2.0; python_version < '3.11'",
 ]

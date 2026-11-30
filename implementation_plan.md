@@ -41,7 +41,7 @@ Follow these rules for EVERY task. Do not skip them.
 
 ---
 
-# 1. ARCHITECTURAL DECISIONS
+## 1. ARCHITECTURAL DECISIONS
 
 **D1 — The architecture stays.** Tool adapters → one `Finding` schema →
 Runner → Reporters, with CLI and MCP as thin frontends, is the right shape for
@@ -116,7 +116,7 @@ highest-leverage credibility steps.
 
 ---
 
-# 2. STEP-BY-STEP CHECKLISTS
+## 2. STEP-BY-STEP CHECKLISTS
 
 Milestones are ordered so the repo is never broken between tasks: first make
 the gates real, then fix correctness (each with a regression test), then lock
@@ -866,7 +866,7 @@ docs.
       - Make one commit per task with the given message.
       - Do not refactor, reformat, or fix anything a task does not mention.
       ```
-  2. Tasks ordered by severity (CRITICAL first), then category, then tool.
+   2. Tasks ordered by severity (CRITICAL first), then category, then tool.
      Findings with the same `(tool, rule)` merge into ONE task listing all
      locations.
    3. Each task:
