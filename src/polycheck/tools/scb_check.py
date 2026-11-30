@@ -70,6 +70,39 @@ class ScbCheckTool(Tool):
         except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError, RuntimeError):
             self.scan_metrics = None
 
+    @staticmethod
+    def _slop_pending(m: re.Match[str]) -> dict:
+        return {
+            "rule": m.group("rule"),
+            "message": m.group("msg"),
+            "severity": Severity.LOW,
+            "category": Category.LINT,
+        }
+
+    @staticmethod
+    def _erosion_pending(m: re.Match[str]) -> dict:
+        kind = "cognitive " if m.group("kind") else ""
+        return {
+            "rule": f"{kind.strip()}-erosion" if kind else "cyclomatic-erosion",
+            "message": f"function `{m.group('name')}` exceeds "
+            f"{kind}complexity threshold",
+            "severity": Severity.MEDIUM,
+            "category": Category.COMPLEXITY,
+            "await_metric": True,
+        }
+
+    @staticmethod
+    def _dup_pending(m: re.Match[str]) -> dict:
+        return {
+            "rule": "duplicate-structure",
+            "message": (
+                f"duplicated block ({m.group('lines')} lines, "
+                f"{m.group('n')} instances)"
+            ),
+            "severity": Severity.MEDIUM,
+            "category": Category.DUPLICATION,
+        }
+
     def _parse(self, text: str) -> list[Finding]:
         findings: list[Finding] = []
         pending: dict | None = None
@@ -85,35 +118,13 @@ class ScbCheckTool(Tool):
             # ended every branch in a redundant `continue` (S3626).
             if m := _SLOP.match(raw):
                 flush()
-                pending = {
-                    "rule": m.group("rule"),
-                    "message": m.group("msg"),
-                    "severity": Severity.LOW,
-                    "category": Category.LINT,
-                }
+                pending = self._slop_pending(m)
             elif m := _EROSION.match(raw):
                 flush()
-                pending = {
-                    "rule": (
-                        "cognitive-erosion" if m.group("kind") else "cyclomatic-erosion"
-                    ),
-                    "message": f"function `{m.group('name')}` exceeds "
-                    f"{'cognitive ' if m.group('kind') else ''}complexity threshold",
-                    "severity": Severity.MEDIUM,
-                    "category": Category.COMPLEXITY,
-                    "await_metric": True,
-                }
+                pending = self._erosion_pending(m)
             elif m := _DUP.match(raw):
                 flush()
-                pending = {
-                    "rule": "duplicate-structure",
-                    "message": (
-                        f"duplicated block ({m.group('lines')} lines, "
-                        f"{m.group('n')} instances)"
-                    ),
-                    "severity": Severity.MEDIUM,
-                    "category": Category.DUPLICATION,
-                }
+                pending = self._dup_pending(m)
             elif loc := _LOC.match(raw):
                 # Attach the first location of the pending finding; extra
                 # boxes (secondary duplicate instances) are ignored.
