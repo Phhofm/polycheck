@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.28 (2026-11-30)
+
+Changed — **the self-findings triage iteration** (dogfooding: the
+analyzers cleaned up their own codebase; scb-check MEDIUM+ 84 → 69,
+sonarless 25 → 17, zizmor 1 → 0, deptry 11 → 10):
+
+  * `run_tool` — the shared subprocess exit-code contract in base.py;
+    markdownlint/lychee/knip migrated.
+  * Decompositions: knip dual-schema parsers, ghrelease
+    archive-extraction + checksum fetch, scb-check parser
+    pending-builders, sonarless 3-step pipeline (_ensure_scanner_
+    properties/_run_scanner/_await_analysis), annotate_track_status
+    (_track_sets/_apply_tracks), base Tool.install
+    (_no_installer_message/_run_installer), session summary helpers,
+    runner coverage row builders, mcp_server _install_phase/_scan_phase,
+    initializer _result builder.
+  * Quick wins: anyio declared as a dependency, pypi-publish pinned to
+    the v1.14.3 peeled commit (zizmor known-vulnerability + the
+    aef6c9b6 tag-object-SHA mystery solved), duplicate H1s and list
+    indentation fixed.
+  * Baseline taken over the accepted classes (comprehension data
+    shapers, essential CLI orchestration, race-handling state
+    machines) — each documented in DEVELOPMENT.md.
+
+## 0.3.27 (2026-11-30)
 ## 0.3.27 (2026-11-30)
 
 Fixed — **nested node_modules flooded markdownlint reports** (external
