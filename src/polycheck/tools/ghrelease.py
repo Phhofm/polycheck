@@ -17,6 +17,7 @@ say so explicitly rather than guessing asset names.
 from __future__ import annotations
 
 import hashlib
+import io
 import platform
 import tarfile
 from pathlib import Path
@@ -44,6 +45,35 @@ def _checksum_matches(checksum_bytes: bytes, asset_name: str, digest: str) -> bo
         if len(parts) == 2 and parts[1].strip().lstrip("*") == asset_name:
             return parts[0].strip().lower() == digest
     return False
+
+
+def _extract_binary_from_archive(
+    payload: bytes, asset_name: str, binary_name: str,
+) -> tuple[bytes, str | None]:
+    """Extract binary_name from a tar archive; (b"", message) on
+    failure, (payload, None) when the asset is not an archive."""
+    if not asset_name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2")):
+        return payload, None
+    try:
+        with tarfile.open(fileobj=io.BytesIO(payload)) as tf:
+            member = next(
+                (m for m in tf.getmembers() if Path(m.name).name == binary_name),
+                None,
+            )
+            if member is None:
+                return b"", (
+                    f"{binary_name}: archive '{asset_name}' has no "
+                    f"'{binary_name}' entry"
+                )
+            stream = tf.extractfile(member)
+            if stream is None:
+                return b"", (
+                    f"{binary_name}: archive entry '{binary_name}' is "
+                    "not a regular file"
+                )
+            return stream.read(), None
+    except tarfile.TarError as exc:
+        return b"", f"{binary_name}: archive extraction failed: {exc}"
 
 
 def install_github_release(
@@ -135,28 +165,11 @@ def install_github_release(
             f"from {asset_url}"
         )
 
-    binary = payload
-    if asset_name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2")):
-        try:
-            with tarfile.open(fileobj=__import__("io").BytesIO(payload)) as tf:
-                member = next(
-                    (m for m in tf.getmembers()
-                     if Path(m.name).name == binary_name), None
-                )
-                if member is None:
-                    return False, (
-                        f"{binary_name}: archive '{asset_name}' has no "
-                        f"'{binary_name}' entry"
-                    )
-                stream = tf.extractfile(member)
-                if stream is None:
-                    return False, (
-                        f"{binary_name}: archive entry '{binary_name}' is "
-                        "not a regular file"
-                    )
-                binary = stream.read()
-        except tarfile.TarError as exc:
-            return False, f"{binary_name}: archive extraction failed: {exc}"
+    binary, extract_error = _extract_binary_from_archive(
+        payload, asset_name, binary_name
+    )
+    if extract_error:
+        return False, extract_error
 
     bin_dir.mkdir(parents=True, exist_ok=True)
     target = bin_dir / binary_name
