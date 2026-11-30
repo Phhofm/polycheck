@@ -242,6 +242,24 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-11-30 (later) — 0.3.24: the seeded verifier caught knip drift
+  in the 0.3.23 fresh-pipx E2E — two real adapter bugs behind one red
+  verify row.** (1) knip 6 (the npx fallback floats to latest) replaced
+  the v5 flat-map JSON with a per-file wrapper — the old parser would
+  have emitted "Unused issue: None" garbage with no file attribution;
+  both schemas parse now, and v6's per-item line/col made the findings
+  more precise. (2) The "empty stdout" was NOT a flake — my first two
+  theories (npx --yes semantics, a stdout flush race) were both wrong;
+  the instrumented same-argv bisect found the real cause: a GLOBAL
+  knip at /usr/local/lib/node_modules is broken (oxc-parser native
+  binding missing — the npm optional-dependencies bug) and crashes rc 1
+  + empty stdout, which the adapter read as "no findings". Now: global
+  binary first, fall through to npx (`knip@6`, major-pinned) when a run
+  produces no JSON, raise with the real stderr when both fail; exit
+  contract 0/1/2 pinned by tests. Metric: verify-tools knip row
+  missed-defects/0 → ok/6 (the richer v6 payload); suite 322.
+  Verdict: KEPT.
+
 * **2026-11-30 — 0.3.23: documentation verifiers items 1–2
   (markdownlint-cli2, lychee), agentic batch user-authorized ("improve
   this whole vibecode stack" for coworker recommendability).** Every

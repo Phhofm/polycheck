@@ -1,8 +1,18 @@
 """knip — find unused files, exports, and dependencies in JS/TS.
 
-Knip's JSON output is the cleanest of the JS tools: a list of issue
-objects with a type (``files``, ``exports``, ``dependencies``,
-``devDependencies``…), file path, and a short symbol name.
+Two output schemas are parsed (the npx fallback floats and upstream
+drifted; the seeded verifier caught it on 2026-11-30):
+
+  * knip 5 flat map: ``{"files": [...], "exports": [...], ...}`` with
+    entries ``{"filePath": ..., "symbol": ...}``.
+  * knip 6 per-file wrapper: ``{"issues": [{"file": "app.js",
+    "files": [{"name": ...}], "dependencies": [{"name", "line",
+    "col"}], ...}]}`` — categories carry per-item line/col.
+
+Exit contract (pinned live on 6.49.0): 0 = clean, 1 = issues found,
+2 = run/config error. exit 1 with an empty stdout is a broken run and
+raises — returning "no findings" there would be the silent-nothing
+failure mode the seeded verifier exists to prevent.
 """
 from __future__ import annotations
 
@@ -49,23 +59,73 @@ class KnipTool(Tool):
         return "no package.json"
 
     def run(self, repo: Path) -> list[Finding]:
-        if shutil.which("knip") is None and shutil.which("npx") is None:
-            return []
+        attempts: list[list[str]] = []
         if shutil.which("knip"):
-            cmd = ["knip", "--reporter=json", "--no-progress", *self.extra_args()]
-        else:
-            cmd = [*npx_command(), "knip", "--reporter=json", "--no-progress", *self.extra_args()]
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
+            attempts.append(["knip", "--reporter=json", "--no-progress", *self.extra_args()])
+        if shutil.which("npx"):
+            # Pin the major: npx floats to latest otherwise, and a
+            # breaking upstream release would silently change the
+            # payload the parser below is pinned to.
+            attempts.append(
+                [*npx_command(), "knip@6", "--reporter=json", "--no-progress", *self.extra_args()]
+            )
+        if not attempts:
+            return []
+
+        out = None
+        for cmd in attempts:
+            out = subprocess.run(
+                cmd, cwd=repo, capture_output=True, text=True, timeout=300
+            )
+            if out.returncode not in (0, 1):
+                detail = (out.stderr or out.stdout).strip()[:300]
+                raise RuntimeError(f"knip exited {out.returncode}: {detail}")
+            if out.stdout.strip():
+                break
+            # rc 1 with an empty stdout is a broken binary (observed
+            # live: a global knip crash with a missing oxc-parser
+            # native binding) — fall through to the next attempt and
+            # raise with the stderr detail if none survives.
+        if out is None:  # unreachable: attempts is non-empty here
+            return []
         if not out.stdout.strip():
+            detail = (out.stderr or "").strip()[:300] or "no output"
+            if out.returncode == 1:
+                raise RuntimeError(f"knip exited 1 with no JSON output: {detail}")
             return []
         try:
             data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"knip JSON unparseable: {exc}") from exc
+        return self._findings_from(data)
 
+    def _findings_from(self, data: dict) -> list[Finding]:
         findings: list[Finding] = []
+        if isinstance(data.get("issues"), list):
+            # knip 6 per-file wrapper.
+            for entry in data["issues"]:
+                src = entry.get("file")
+                for issue_type in _TYPE_MAP:
+                    for item in entry.get(issue_type) or []:
+                        name = (
+                            item.get("name") if isinstance(item, dict) else str(item)
+                        )
+                        category, severity = _TYPE_MAP[issue_type]
+                        findings.append(
+                            Finding(
+                                tool=self.name,
+                                rule=issue_type,
+                                severity=severity,
+                                category=category,
+                                message=f"Unused {issue_type.rstrip('s')}: {name}",
+                                file=src,
+                                line=int(item.get("line", 0) or 0) if isinstance(item, dict) else 0,
+                                column=int(item.get("col", 0) or 0) if isinstance(item, dict) else 0,
+                                fixable=False,
+                                raw=item,
+                            )
+                        )
+            return findings
         # Knip v5 schema: {"files": [...], "exports": [...], "dependencies": [...], ...}
         # Each entry is {"filePath": "...", "symbol": "...", "type": "..."}.
         for issue_type, items in data.items():

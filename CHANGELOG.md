@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.24 (2026-11-30)
+
+Fixed — the 0.3.23 fresh-pipx E2E found the verifier table red on
+knip, and the seeded-defect verifier caught real drift twice over:
+
+  * **knip 6 payload schema**: the npx fallback floats to latest knip,
+    and knip 6 replaced the v5 flat map (`{"files": [...]}` with
+    `{filePath, symbol}` entries) by a per-file wrapper
+    (`{"issues": [{"file": "app.js", "files": [{"name": ...}],
+    "dependencies": [{"name", "line", "col"}], ...}]}`). The old parser
+    would have emitted "Unused issue: None" garbage with no file
+    attribution. The parser reads both schemas now; v6 carries
+    per-item line/col, so the findings got more precise.
+  * **A broken global knip binary** on this machine (missing
+    oxc-parser native binding — the notorious npm
+    optional-dependencies bug) crashed with rc 1 and an EMPTY stdout,
+    which the adapter read as "no findings" — the silent-nothing
+    failure mode D1 bans. The adapter now tries the global binary and
+    falls through to the npx fallback (`knip@6`, major-pinned against
+    further drift) when a run produces no JSON, and raises with the
+    real stderr (the crash reason) when both attempts fail.
+  * Exit contract pinned: 0 = clean, 1 = issues found, 2 = run/config
+    error (raises with stderr detail).
+
 ## 0.3.23 (2026-11-30)
 
 Added — **documentation verifiers** (docs-rot backlog, both
