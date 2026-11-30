@@ -437,29 +437,38 @@ class Tool(abc.ABC):
         if self.is_installed():
             return True, f"{self.name} is already installed"
         if not self.can_auto_install():
-            # Check if this is a github-release installer to give a
-            # concrete pointer instead of a generic line.
-            if self.installer and self.installer.startswith(GITHUB_RELEASE_KIND):
-                repo_path = self.installer.removeprefix(GITHUB_RELEASE_KIND)
-                return False, (
-                    f"no automatic installer for {self.name}; install via "
-                    f"your package manager or from https://github.com/{repo_path}/releases"
-                )
-            if self.installer and self.installer.startswith(GITHUB_KIND):
-                repo_path = self.installer[len(GITHUB_KIND):]
-                return False, (
-                    f"no automatic installer for {self.name}; "
-                    f"download from https://github.com/{repo_path}/releases"
-                )
-            return False, f"no automatic installer for {self.name}; see {self.install_hint()}"
+            return False, self._no_installer_message()
         cmd = build_install_command(self.installer, self.name)
         if cmd is None:
-            return False, f"no automatic installer for {self.name}; see {self.install_hint()}"
+            return False, self._no_installer_message()
         # Check if required package manager is available
         if not self._check_package_manager(cmd):
             return False, f"required package manager not found for {self.name}"
-        # shlex.split honours quotes, so "brew install hadolint" stays
-        # as two argv entries and a quoted install is preserved.
+        return self._run_installer(cmd)
+
+    def _no_installer_message(self) -> str:
+        """The refusal message when no auto-install exists — github
+        installers get a concrete releases-page pointer instead of a
+        generic line."""
+        if self.installer and self.installer.startswith(GITHUB_RELEASE_KIND):
+            repo_path = self.installer.removeprefix(GITHUB_RELEASE_KIND)
+            return (
+                f"no automatic installer for {self.name}; install via "
+                f"your package manager or from https://github.com/{repo_path}/releases"
+            )
+        if self.installer and self.installer.startswith(GITHUB_KIND):
+            repo_path = self.installer[len(GITHUB_KIND):]
+            return (
+                f"no automatic installer for {self.name}; "
+                f"download from https://github.com/{repo_path}/releases"
+            )
+        return f"no automatic installer for {self.name}; see {self.install_hint()}"
+
+    def _run_installer(self, cmd: str) -> tuple[bool, str]:
+        """shlex.split honours quotes, so "brew install hadolint" stays
+        as two argv entries and a quoted install is preserved (no
+        shell=True — no injection surface, and semgrep's
+        subprocess-shell-true stays quiet on this file)."""
         import shlex
         argv = shlex.split(cmd)
         try:
