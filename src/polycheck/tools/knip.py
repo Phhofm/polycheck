@@ -111,34 +111,43 @@ class KnipTool(Tool):
         return ""
 
     def _findings_from(self, data: dict) -> list[Finding]:
-        findings: list[Finding] = []
         if isinstance(data.get("issues"), list):
             # knip 6 per-file wrapper.
-            for entry in data["issues"]:
-                src = entry.get("file")
-                for issue_type in _TYPE_MAP:
-                    for item in entry.get(issue_type) or []:
-                        name = (
-                            item.get("name") if isinstance(item, dict) else str(item)
+            return self._findings_v6(data["issues"])
+        return self._findings_v5(data)
+
+    def _findings_v6(self, issues: list) -> list[Finding]:
+        """knip 6 per-file wrapper: {"issues": [{"file": ..., "files":
+        [{"name": ...}], "dependencies": [{"name", "line", "col"}]}]}."""
+        findings: list[Finding] = []
+        for entry in issues:
+            src = entry.get("file")
+            for issue_type in _TYPE_MAP:
+                for item in entry.get(issue_type) or []:
+                    name = (
+                        item.get("name") if isinstance(item, dict) else str(item)
+                    )
+                    category, severity = _TYPE_MAP[issue_type]
+                    findings.append(
+                        Finding(
+                            tool=self.name,
+                            rule=issue_type,
+                            severity=severity,
+                            category=category,
+                            message=f"Unused {_singular(issue_type)}: {name}",
+                            file=src,
+                            line=int(item.get("line", 0) or 0) if isinstance(item, dict) else 0,
+                            column=int(item.get("col", 0) or 0) if isinstance(item, dict) else 0,
+                            fixable=False,
+                            raw=item,
                         )
-                        category, severity = _TYPE_MAP[issue_type]
-                        findings.append(
-                            Finding(
-                                tool=self.name,
-                                rule=issue_type,
-                                severity=severity,
-                                category=category,
-                                message=f"Unused {_singular(issue_type)}: {name}",
-                                file=src,
-                                line=int(item.get("line", 0) or 0) if isinstance(item, dict) else 0,
-                                column=int(item.get("col", 0) or 0) if isinstance(item, dict) else 0,
-                                fixable=False,
-                                raw=item,
-                            )
-                        )
-            return findings
-        # Knip v5 schema: {"files": [...], "exports": [...], "dependencies": [...], ...}
-        # Each entry is {"filePath": "...", "symbol": "...", "type": "..."}.
+                    )
+        return findings
+
+    def _findings_v5(self, data: dict) -> list[Finding]:
+        """Knip v5 schema: {"files": [...], "exports": [...], ...} with
+        entries {"filePath": "...", "symbol": "..."}."""
+        findings: list[Finding] = []
         for issue_type, items in data.items():
             if not isinstance(items, list):
                 continue
