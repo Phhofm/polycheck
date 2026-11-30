@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.23 (2026-11-30)
+
+Added — **documentation verifiers** (docs-rot backlog, both
+seeded-expectation verified live against the real binaries):
+
+  * **`markdownlint-cli2` adapter**: heading structure, duplicates,
+    bare URLs, whitespace with fixed rules. Pinned live facts:
+    findings print to stderr (the parser reads both streams); MD013
+    line-length is enabled by default and floods real repos, so the
+    adapter passes a base `--config` muting it — a repo's own
+    markdownlint config overrides the base (verified live);
+    formatting-preference rules (list indent/style, table column
+    style, blank-line placement) map to LOW — visible, never
+    gate-relevant — while rot rules stay MEDIUM. npm-class install
+    with npx fallback; `markdown` detection added to `detect.py`.
+    Seeded defects (heading jump, duplicate heading, bare URL,
+    trailing whitespace): `ok findings: 4`.
+  * **`lychee` adapter** (deep profile): broken-link verification for
+    markdown/html. Pinned live facts: `error_map` is keyed by source
+    file with line/column spans; exit 0 clean / 2 problems; network
+    failures carry a "Network error:" status prefix — when every
+    external check failed network-class and none succeeded, the scan
+    cannot distinguish a dead site from a dead network, so the adapter
+    re-runs `--offline` (external links excluded, local checks kept)
+    and marks `scan_metrics {"mode": "offline-degraded"}` instead of
+    flooding noise or hard-failing the scan. Fragment (anchor)
+    checking stays opt-in-off in v1. Checksum-verified GitHub-release
+    install on Linux (x86_64/aarch64, per-asset `.sha256` sidecars);
+    brew covers macOS. Seeded defect (link to a deleted local file,
+    network-free): `ok findings: 1`.
+  * Fixed the 11 gate-relevant findings in this repo's own markdown
+    (MD012 double blanks, MD040 language-less fences, MD038 spaces in
+    code spans) so the self-scan stays clean under the new analyzer.
+
 ## 0.3.22 (2026-11-28)
 
 Fixed — the gitleaks adapter now passes its x64 arch map to the verified
