@@ -20,6 +20,7 @@ Example ``.polycheck.yml``:
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -92,24 +93,29 @@ class Config:
         return tomllib.loads(text)
 
     def _apply_dict(self, data: dict[str, Any]) -> None:
-        """Apply config values from a parsed dictionary."""
-        if "enable" in data:
-            self.enable = list(data["enable"])
-        if "disable" in data:
-            self.disable = list(data["disable"])
-        if "suppress" in data:
-            self.suppress = [str(x) for x in data["suppress"]]
-        if "severity_threshold" in data:
-            self.severity_threshold = str(data["severity_threshold"]).upper()
-        if "timeout" in data:
-            self.timeout = int(data["timeout"])
-        if "extra_args" in data and isinstance(data["extra_args"], dict):
-            self.extra_args = {
-                str(k): list(v) if isinstance(v, list) else [str(v)]
-                for k, v in data["extra_args"].items()
-            }
-        if "output" in data and isinstance(data["output"], dict):
-            self._apply_output(data["output"])
+        """Apply config values from a parsed dictionary — one table
+        entry per key instead of a branch ladder (cyclomatic-erosion
+        fix, 2026-11-30)."""
+        handlers: dict[str, Callable[[Any], None]] = {
+            "enable": lambda v: setattr(self, "enable", list(v)),
+            "disable": lambda v: setattr(self, "disable", list(v)),
+            "suppress": lambda v: setattr(self, "suppress", [str(x) for x in v]),
+            "severity_threshold": lambda v: setattr(
+                self, "severity_threshold", str(v).upper()
+            ),
+            "timeout": lambda v: setattr(self, "timeout", int(v)),
+            "extra_args": self._apply_extra_args,
+            "output": self._apply_output,
+        }
+        for key, apply in handlers.items():
+            if key in data:
+                apply(data[key])
+
+    def _apply_extra_args(self, value: Any) -> None:
+        self.extra_args = {
+            str(k): list(v) if isinstance(v, list) else [str(v)]
+            for k, v in value.items()
+        }
 
     def _apply_output(self, out: dict[str, Any]) -> None:
         """Apply output configuration from a dictionary."""
