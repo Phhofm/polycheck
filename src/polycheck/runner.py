@@ -184,6 +184,42 @@ class Runner:
                 not_applicable.append((cls, reason))
         return applicable, not_applicable
 
+    @staticmethod
+    def _ran_row_status(result: ToolResult) -> tuple[str, int]:
+        """(status, ran-delta) for one tool that produced a result."""
+        if result.status in ("ok", "no-findings"):
+            return "ran", 1
+        if result.status in ("error", "timeout"):
+            return "failed", 0
+        return "not-applicable", 0
+
+    def _not_ran_row(self, cls: type[Tool], profile: ProfileSpec | None) -> dict:
+        """The coverage row for a candidate that produced no result."""
+        if is_skipped(cls, profile):
+            return {
+                "name": cls.name,
+                "status": "skipped:profile",
+                "reason": (
+                    f"outside the "
+                    f"'{profile.name if profile else 'default'}' "
+                    "tool selection"
+                ),
+            }
+        inst = cls(config=self.config)
+        if not inst.is_installed():
+            return {
+                "name": cls.name,
+                "status": "missing",
+                "reason": "not installed",
+                "executor": "agent" if inst.can_auto_install() else "human",
+                "install_hint": inst.install_hint(),
+            }
+        return {
+            "name": cls.name,
+            "status": "skipped",
+            "reason": "did not produce a result",
+        }
+
     def _coverage(
         self,
         candidates: list[type[Tool]],
@@ -199,41 +235,14 @@ class Runner:
         for cls in candidates:
             result = by_tool.get(cls.name)
             if result is not None:
-                if result.status in ("ok", "no-findings"):
-                    status = "ran"
-                    ran += 1
-                elif result.status in ("error", "timeout"):
-                    status = "failed"
-                else:
-                    status = "not-applicable"
+                status, ran_delta = self._ran_row_status(result)
                 row: dict = {"name": cls.name, "status": status}
+                ran += ran_delta
                 reason = result.error or result.message
                 if reason:
                     row["reason"] = reason
-            elif is_skipped(cls, profile):
-                row = {
-                    "name": cls.name,
-                    "status": "skipped:profile",
-                    "reason": (
-                        f"outside the "
-                        f"'{profile.name if profile else 'default'}' "
-                        "tool selection"
-                    ),
-                }
-            elif not cls(config=self.config).is_installed():
-                row = {
-                    "name": cls.name,
-                    "status": "missing",
-                    "reason": "not installed",
-                    "executor": "agent" if cls(config=self.config).can_auto_install() else "human",
-                    "install_hint": cls(config=self.config).install_hint(),
-                }
             else:
-                row = {
-                    "name": cls.name,
-                    "status": "skipped",
-                    "reason": "did not produce a result",
-                }
+                row = self._not_ran_row(cls, profile)
             if row["status"] in ("missing", "failed"):
                 complete = False
             rows.append(row)
