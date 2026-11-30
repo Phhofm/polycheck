@@ -6,14 +6,14 @@ Single log for progress, decisions, and experiments. Task checklists live in
 
 ## Next session start here
 
-0.3.22 is released (zizmor CI/CD security adapter, coverage adapter,
-checksum-verified GitHub-release installs, MCP readiness surface). The
-external live tests (#3–#7) ran and produced meta-findings #6–#10 —
-all fixed. **Next block: the Documentation verifiers backlog below**
-(markdownlint-cli2, lychee, docstrings, docs-drift), one per iteration,
-D1, seeded expectation required. Rust (clippy/cargo-audit) only when a
-Rust project actually appears; osv-scanner/golangci-lint rejected for
-now (they duplicate existing coverage on Philip's JS/Python repos).
+0.3.23 is released (documentation verifiers: markdownlint-cli2 +
+lychee). The external live tests (#3–#7) ran and produced
+meta-findings #6–#10 — all fixed. **Next block: the Documentation
+verifiers backlog below, items 3–4** (darglint/interrogate docstrings,
+docs-drift checks), one per iteration, D1, seeded expectation required.
+Rust (clippy/cargo-audit) only when a Rust project actually appears;
+osv-scanner/golangci-lint rejected for now (they duplicate existing
+coverage on Philip's JS/Python repos).
 
 Working agreement (Philip, 2026-11-25): **everything is verified in this
 repo first** — local gates green, live run on a scratch/synthetic repo,
@@ -89,15 +89,10 @@ any other analyzer.
 
 ## Current state (verified 2026-11-28, 0.3.16–0.3.22 block)
 
-0.3.22 is the latest release on PyPI; main additionally carries an
-unreleased refactor batch (deep self-scan triage per the
-no-suppress-to-zero rule: real fixes for the cheap families, one shared
-gcc-like parser for the shellcheck/hadolint/actionlint output family,
-every CI action pinned to a full 40-char SHA, protocol-level MCP
-roundtrip test, README/DOCS split — 301 tests). Adapter inventory: 22
-bundled analyzers incl. the two newest, zizmor (CI/CD security) and
-coverage (test-coverage, deep-only). Next: the Documentation verifiers
-backlog (2026-11-30) — markdownlint-cli2 first, then lychee.
+0.3.23 is the latest release on PyPI; main carries the 2026-11-30
+block: two new adapters (markdownlint-cli2, lychee), markdown language
+detection, 318 tests. Next: the Documentation verifiers backlog
+items 3–4 (darglint/interrogate, docs-drift).
 
 Environment updates (2026-11-30): the langsmith pytest-plugin breakage
 is fixed (declared dep installed user-level), so plain `pytest -q` is
@@ -246,6 +241,51 @@ Format: id, date, decision, reason, status. User decisions override anything her
 
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
+
+* **2026-11-30 — 0.3.23: documentation verifiers items 1–2
+  (markdownlint-cli2, lychee), agentic batch user-authorized ("improve
+  this whole vibecode stack" for coworker recommendability).** Every
+  parser written against facts captured live from the real binaries
+  first. (1) **markdownlint-cli2**: findings print to STDERR
+  (banner/summary on stdout) — two early greps discarded stderr and
+  briefly "proved" MD013 off; the full-stream capture corrected it
+  (MD013 IS default-on, 117 findings on this repo alone). The adapter
+  passes a base `--config {"MD013": false}` and a repo-config override
+  test proved the base is overridable (repo `line_length: 120` beat
+  the base). Formatting-preference rules map to LOW (measured style
+  histogram: MD007 x120, MD031 x71, MD032 x68, MD004 x68, MD060 x32) —
+  visible, never gate-relevant; rot rules stay MEDIUM. Seeded defects
+  (heading jump, duplicate heading, bare URL, one trailing space): `ok
+  findings: 4` in 1.1 s. `markdown` language detection added to
+  detect.py (.md/.markdown anywhere, walker-based). The 11
+  gate-relevant findings on this repo's own markdown were fixed in the
+  files (MD012 x5, MD040 x4, MD038 x2) — the interesting one:
+  implementation_plan.md's fence at line 868 was flagged as an OPENING
+  fence because its closing fence sat one space lower than the opening
+  (5 vs 6 spaces of pre-existing indentation slop inside a nested
+  list) — whitespace is semantics in markdown, which is exactly the
+  doc-rot class the tool hunts. (2) **lychee** (deep-only,
+  DEEP_ONLY_TOOLS like coverage — external-link checking is
+  network-bound): schema pinned live (error_map keyed by SOURCE file
+  with span line/col; exit 0 clean / 2 problems; status.text carries
+  the discriminator — "Network error:" prefix = connectivity class,
+  "Rejected status code: 404" = verified rot). Two fixture lessons:
+  RFC-2606 URLs (.example, example.com) are silently default-excluded
+  (my first dead link never got checked), and `--offline` excludes all
+  external links while keeping local checks (exit 0). Offline degrade:
+  when every external check failed network-class and none succeeded,
+  the scan cannot distinguish a dead site from a dead network — the
+  adapter re-runs `--offline` and marks scan_metrics
+  {"mode": "offline-degraded"} instead of flooding noise or
+  hard-failing; pinned by a monkeypatched-payload unit test per the
+  cross-model-audit pattern. Fragment (anchor) checking deliberately
+  off in v1 (--include-fragments is opt-in upstream). Verified install
+  exercised live: per-asset .sha256 sidecar, `lychee-v0.24.2 installed
+  to ~/.local/bin (sha256 verified)`. Seeded defect (link to a deleted
+  local file, deliberately network-free): `ok findings: 1` in 0.0 s.
+  (3) Release: chained ruff && mypy && 318 tests && commit && push &&
+  tag v0.3.23 && push tag; local pipx refreshed (0.3.23 on PATH).
+  Verdict: KEPT.
 
 * **2026-11-28 — 0.3.16–0.3.22 block (backfilled 2026-11-30; the block
   shipped via CHANGELOG + commits only, this entry corrects the log
