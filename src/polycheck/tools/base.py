@@ -123,6 +123,31 @@ ESLINT_MARKERS = (
     ".eslintrc.cjs", ".eslintrc.yml", ".eslintrc.yaml",
 )
 
+def run_tool(
+    cmd: list[str],
+    cwd: Path,
+    *,
+    tool: str,
+    ok_codes: tuple[int, ...] = (0,),
+    timeout: int = 300,
+) -> subprocess.CompletedProcess:
+    """Run one analyzer subprocess and enforce its exit-code contract.
+
+    The shape every adapter had hand-rolled: capture both streams,
+    raise on unexpected exit codes with a short detail — never parse
+    failure as silence. ok_codes lists the codes that mean "ran as
+    expected" (lint tools commonly 0 = clean, 1 = findings). Timeout
+    expiry propagates so the runner reports it as its own status.
+    """
+    out = subprocess.run(
+        cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout
+    )
+    if out.returncode not in ok_codes:
+        detail = (out.stderr or out.stdout).strip()[:300]
+        raise RuntimeError(f"{tool} exited {out.returncode}: {detail}")
+    return out
+
+
 def discover_subpackages(
     repo: Path, markers: tuple[str, ...]
 ) -> list[Path]:

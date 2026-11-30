@@ -36,11 +36,10 @@ from __future__ import annotations
 import json
 import platform
 import shutil
-import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, iter_source_files
+from .base import Tool, iter_source_files, run_tool
 from .ghrelease import install_github_release
 
 _DOC_PATTERNS = ("*.md", "*.markdown", "*.html", "*.htm")
@@ -174,12 +173,9 @@ class LycheeTool(Tool):
         ]
         if offline:
             cmd.append("--offline")
-        out = subprocess.run(
-            [*cmd, *paths], cwd=repo, capture_output=True, text=True, timeout=600
+        out = run_tool(
+            [*cmd, *paths], cwd=repo, tool=self.name, ok_codes=(0, 1, 2), timeout=600
         )
-        if out.returncode not in (0, 1, 2):
-            detail = (out.stderr or out.stdout).strip()[:300]
-            raise RuntimeError(f"lychee exited {out.returncode}: {detail}")
         if not out.stdout.strip():
             raise RuntimeError(
                 f"lychee produced no JSON (exit {out.returncode}): "

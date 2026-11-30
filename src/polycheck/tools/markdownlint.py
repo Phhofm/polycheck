@@ -29,12 +29,11 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import EXCLUDED_DIRS, Tool, iter_source_files, npx_command
+from .base import EXCLUDED_DIRS, Tool, iter_source_files, npx_command, run_tool
 
 _LINE = re.compile(
     r"^(?P<file>[^:]+):(?P<line>\d+)(?::(?P<col>\d+))?\s+"
@@ -125,16 +124,13 @@ class MarkdownlintTool(Tool):
             ) as fh:
                 json.dump(_BASE_CONFIG, fh)
                 config_path = fh.name
-            out = subprocess.run(
+            out = run_tool(
                 [*base, *globs, "--config", config_path, *self.extra_args()],
-                cwd=repo, capture_output=True, text=True, timeout=300,
+                cwd=repo, tool=self.name, ok_codes=(0, 1), timeout=300,
             )
         finally:
             if config_path:
                 Path(config_path).unlink(missing_ok=True)
-        if out.returncode not in (0, 1):
-            detail = (out.stderr or out.stdout).strip()[:300]
-            raise RuntimeError(f"markdownlint-cli2 exited {out.returncode}: {detail}")
         # Findings live on stderr in v0.24.2; parse both streams so a
         # version that moves them still parses.
         return parse_markdownlint_output(f"{out.stdout}\n{out.stderr}", tool=self.name)

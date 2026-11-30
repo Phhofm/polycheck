@@ -18,11 +18,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command, prefix_subpackage
+from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command, prefix_subpackage, run_tool
 
 
 def _singular(category: str) -> str:
@@ -97,12 +96,9 @@ class KnipTool(Tool):
             return ""
         out = None
         for cmd in attempts:
-            out = subprocess.run(
-                cmd, cwd=cwd, capture_output=True, text=True, timeout=300
+            out = run_tool(
+                cmd, cwd=cwd, tool=self.name, ok_codes=(0, 1), timeout=300
             )
-            if out.returncode not in (0, 1):
-                detail = (out.stderr or out.stdout).strip()[:300]
-                raise RuntimeError(f"knip exited {out.returncode}: {detail}")
             if out.stdout.strip():
                 return out.stdout
         # rc 1 with an empty stdout is a broken binary (observed live: a
