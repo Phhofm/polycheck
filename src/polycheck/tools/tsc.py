@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, npx_command
+from .base import Tool, discover_subpackages, npx_command, prefix_subpackage
 
 _TSC_LINE = re.compile(
     r"^(?P<file>[^:(][^:]*?)\((?P<line>\d+),(?P<col>\d+)\):\s*"
@@ -31,24 +31,28 @@ class TscTool(Tool):
     installer = "npm:typescript"
 
     def is_applicable(self, repo: Path) -> bool:
-        return (repo / "tsconfig.json").exists()
+        return any(True for _ in discover_subpackages(repo, ("tsconfig.json",)))
     def not_applicable_reason(self, repo: Path) -> str | None:
-        return "no tsconfig.json"
+        return "no tsconfig.json (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which("tsc") is None and shutil.which("npx") is None:
             return []
         # Prefer the local binary if it exists; fall back to npx (which
         # needs the module name as its first argument).
-        if shutil.which("tsc"):
-            cmd = ["tsc", "--noEmit", "--pretty", "false", *self.extra_args()]
-        else:
-            cmd = [*npx_command(), "tsc", "--noEmit", "--pretty", "false", *self.extra_args()]
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        text = out.stdout + "\n" + out.stderr
-        return self._parse(text)
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, ("tsconfig.json",)):
+            if shutil.which("tsc"):
+                cmd = ["tsc", "--noEmit", "--pretty", "false", *self.extra_args()]
+            else:
+                cmd = [*npx_command(), "tsc", "--noEmit", "--pretty", "false", *self.extra_args()]
+            out = subprocess.run(
+                cmd, cwd=repo / sub, capture_output=True, text=True, timeout=300
+            )
+            batch = self._parse(out.stdout + "\n" + out.stderr)
+            prefix_subpackage(batch, sub)
+            findings.extend(batch)
+        return findings
 
     @staticmethod
     def _parse(text: str) -> list[Finding]:

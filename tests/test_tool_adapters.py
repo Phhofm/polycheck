@@ -27,6 +27,7 @@ from polycheck.tools.shellcheck import ShellcheckTool
 
 def test_eslint_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     (tmp_path / "app.js").write_text("const x = 1;\n")
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.eslint.shutil.which",
         lambda name: "/usr/local/bin/eslint" if name == "eslint" else None,
@@ -46,6 +47,7 @@ def test_eslint_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
 
 def test_eslint_falls_back_to_npx_with_eslint_arg(monkeypatch, tmp_path: Path):
     (tmp_path / "app.js").write_text("const x = 1;\n")
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.eslint.shutil.which",
         lambda name: "/usr/local/bin/npx" if name == "npx" else None,
@@ -295,6 +297,7 @@ def test_vulture_parses_output_despite_finding_count_exit_code(
 def test_tsc_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     from polycheck.tools.tsc import TscTool
 
+    (tmp_path / "tsconfig.json").write_text("{}")
     monkeypatch.setattr(
         "polycheck.tools.tsc.shutil.which",
         lambda name: "/usr/local/bin/tsc" if name == "tsc" else None,
@@ -315,6 +318,7 @@ def test_tsc_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
 def test_tsc_parses_real_output_format(monkeypatch, tmp_path: Path):
     from polycheck.tools.tsc import TscTool
 
+    (tmp_path / "tsconfig.json").write_text("{}")
     monkeypatch.setattr(
         "polycheck.tools.tsc.shutil.which",
         lambda name: "/usr/local/bin/tsc" if name == "tsc" else None,
@@ -344,6 +348,7 @@ def test_tsc_parses_real_output_format(monkeypatch, tmp_path: Path):
 def test_depcheck_parses_heading_and_bullet_format(monkeypatch, tmp_path: Path):
     from polycheck.tools.depcheck import DepcheckTool
 
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.depcheck.shutil.which",
         lambda name: "/usr/local/bin/depcheck" if name == "depcheck" else None,
@@ -369,6 +374,7 @@ def test_depcheck_parses_heading_and_bullet_format(monkeypatch, tmp_path: Path):
 def test_deptry_reads_stderr_findings(monkeypatch, tmp_path: Path):
     from polycheck.tools.deptry import DeptryTool
 
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n')
     monkeypatch.setattr(
         "polycheck.tools.deptry.shutil.which",
         lambda name: "/usr/local/bin/deptry" if name == "deptry" else None,
@@ -391,6 +397,7 @@ def test_deptry_reads_stderr_findings(monkeypatch, tmp_path: Path):
 def test_knip_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     from polycheck.tools.knip import KnipTool
 
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/local/bin/knip" if name == "knip" else None,
@@ -441,6 +448,8 @@ def test_knip_parses_v6_per_file_payload(monkeypatch, tmp_path: Path):
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
 
     def fake_run(argv, **kwargs):
         assert any("knip" in a for a in argv)
@@ -461,6 +470,10 @@ def test_knip_parses_v6_per_file_payload(monkeypatch, tmp_path: Path):
     assert ("dependencies", "package.json") in rules
     leftpad = next(f for f in findings if f.rule == "dependencies")
     assert leftpad.message.endswith("left-pad")
+    assert "Unused dependency: left-pad" in leftpad.message, (
+        "categories singularize correctly (dependencies -> dependency, "
+        "not 'dependencie')"
+    )
     assert (leftpad.line, leftpad.column) == (6, 21)
     assert leftpad.severity == Severity.MEDIUM
     binaries = [f for f in findings if f.rule == "binaries"]
@@ -476,6 +489,7 @@ def test_knip_falls_back_to_npx_when_global_binary_is_broken(monkeypatch, tmp_pa
     'no findings' or raising."""
     from polycheck.tools.knip import KnipTool
 
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/local/bin/knip" if name == "knip" else "/usr/bin/npx" if name == "npx" else None,
@@ -516,6 +530,7 @@ def test_knip_all_attempts_broken_raises_with_stderr_detail(monkeypatch, tmp_pat
     'no findings'."""
     from polycheck.tools.knip import KnipTool
 
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/local/bin/knip" if name == "knip" else "/usr/bin/npx" if name == "npx" else None,
@@ -542,6 +557,7 @@ def test_knip_rc2_config_error_raises_with_detail(monkeypatch, tmp_path: Path):
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
 
     def fake_run(argv, **kwargs):
         class _Out:
@@ -560,6 +576,7 @@ def test_knip_rc2_config_error_raises_with_detail(monkeypatch, tmp_path: Path):
 def test_depcheck_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     from polycheck.tools.depcheck import DepcheckTool
 
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.depcheck.shutil.which",
         lambda name: "/usr/local/bin/depcheck" if name == "depcheck" else None,
@@ -580,6 +597,7 @@ def test_depcheck_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path
 def test_deptry_parses_file_level_findings(monkeypatch, tmp_path: Path):
     from polycheck.tools.deptry import DeptryTool
 
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n')
     monkeypatch.setattr(
         "polycheck.tools.deptry.shutil.which",
         lambda name: "/usr/local/bin/deptry" if name == "deptry" else None,
@@ -608,6 +626,7 @@ def test_deptry_parses_file_level_findings(monkeypatch, tmp_path: Path):
 
 
 def _seed_noisy_repo(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     (tmp_path / "app.py").write_text("import os\n")
     (tmp_path / "app.js").write_text("const x = 1;\n")
     (tmp_path / "script.sh").write_text("echo hi\n")

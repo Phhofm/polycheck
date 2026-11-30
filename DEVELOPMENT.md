@@ -38,7 +38,10 @@ Currently `detect.py` (`_detect_by_file_extension`) already walks subdirectories
 
 Proposed work items (one per iteration, with seeded-defect tests):
 
-1. **Monorepo / Subpackage Discovery (`src/polycheck/tools/base.py`):**
+1. **Monorepo / Subpackage Discovery (`src/polycheck/tools/base.py`)** —
+   **done in 0.3.25** (discover_subpackages + per-subpackage runs for
+   knip/depcheck/deptry/pip-audit/eslint/tsc/npm-audit + runner-level
+   path normalization):
    - Add a pruned helper (e.g. `discover_subpackages(repo)` skipping `node_modules`, `dist`, `.git`, etc.) that finds all directories containing `tsconfig.json`, `package.json`, or `eslint.config.*` regardless of folder names (`client/`, `server/`, `frontend/`, `backend/`, `apps/*`, `packages/*`).
    - Update `tsc`, `eslint`, `npm_audit`, `knip`, and `depcheck` to run per subpackage and normalize reported file paths relative to the repo root (e.g. `client/src/...`, `server/src/...`).
 2. **Vue.js Type-Checking & SFC Support:**
@@ -241,6 +244,26 @@ Format: id, date, decision, reason, status. User decisions override anything her
 
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
+
+* **2026-11-30 (later still) — 0.3.25: monorepo / subpackage discovery
+  (backlog item 1).** Triggered by Philip asking whether the stack
+  handles server/client monorepos; a live root-less fixture (server/
+  pyproject.toml + client/package.json, no root manifests) confirmed
+  the documented gap: 7 of 19 candidate tools ran — depcheck/knip/
+  npm-audit/deptry/pip-audit/eslint/tsc all bailed with "no
+  package.json"-class reasons while the file-glob tools (ruff, mypy,
+  vulture, sonarless — which found real defects in both subfolders
+  against the real SonarQube server) worked fine. Fix:
+  `discover_subpackages` (pruned walk, root as ".") + per-subpackage
+  runs with cwd=subpackage and repo-relative prefixes for the seven
+  manifest-anchored adapters, runner-level absolute-path
+  normalization (ruff leaked /tmp/... when the repo sat outside the
+  invoking cwd), eslint's npx-aware is_installed, knip message
+  singularization. Metric: same fixture 7/19 tools → all applicable
+  tools ran; 12 findings across both subfolders with `client/
+  package.json:5` line attribution; suite 333. Remaining backlog
+  items (vue-tsc SFC support, JS test coverage) stay queued.
+  Verdict: KEPT.
 
 * **2026-11-30 (later) — 0.3.24: the seeded verifier caught knip drift
   in the 0.3.23 fresh-pipx E2E — two real adapter bugs behind one red

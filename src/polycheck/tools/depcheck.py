@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, npx_command
+from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command
 
 
 class DepcheckTool(Tool):
@@ -24,9 +24,9 @@ class DepcheckTool(Tool):
     installer = "npm:depcheck"
 
     def is_applicable(self, repo: Path) -> bool:
-        return (repo / "package.json").exists()
+        return any(True for _ in discover_subpackages(repo, PKG_MARKERS))
     def not_applicable_reason(self, repo: Path) -> str | None:
-        return "no package.json"
+        return "no package.json (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which("depcheck") is None and shutil.which("npx") is None:
@@ -34,14 +34,18 @@ class DepcheckTool(Tool):
         # depcheck's JSON output is unstable across versions, so we
         # use text. -q makes it print only findings. Prefer the local
         # binary; npx needs the module name as its first argument.
-        if shutil.which("depcheck"):
-            cmd = ["depcheck", ".", "-q", "--no-dev", *self.extra_args()]
-        else:
-            cmd = [*npx_command(), "depcheck", ".", "-q", "--no-dev", *self.extra_args()]
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        return self._parse(out.stdout + "\n" + out.stderr)
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, PKG_MARKERS):
+            if shutil.which("depcheck"):
+                cmd = ["depcheck", ".", "-q", "--no-dev", *self.extra_args()]
+            else:
+                cmd = [*npx_command(), "depcheck", ".", "-q", "--no-dev", *self.extra_args()]
+            out = subprocess.run(
+                cmd, cwd=repo / sub, capture_output=True, text=True, timeout=300
+            )
+            # depcheck reports package names, not paths - no prefixing.
+            findings.extend(self._parse(out.stdout + "\n" + out.stderr))
+        return findings
 
     @staticmethod
     def _parse(text: str) -> list[Finding]:

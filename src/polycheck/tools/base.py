@@ -113,6 +113,45 @@ def parse_gcc_like(
         )
     return findings
 
+# Markers for the manifest-anchored adapters (monorepo discovery).
+PKG_MARKERS = ("package.json",)
+PY_MARKERS = ("pyproject.toml", "requirements.txt", "Pipfile", "poetry.lock",
+              "uv.lock")
+ESLINT_MARKERS = (
+    "package.json", "eslint.config.js", "eslint.config.mjs",
+    "eslint.config.cjs", ".eslintrc", ".eslintrc.js", ".eslintrc.json",
+    ".eslintrc.cjs", ".eslintrc.yml", ".eslintrc.yaml",
+)
+
+def discover_subpackages(
+    repo: Path, markers: tuple[str, ...]
+) -> list[Path]:
+    """Directories holding any marker file, for the manifest-anchored
+    adapters in a monorepo (client/, server/, apps/*, packages/* —
+    folder names don't matter). The repo root is reported as ``.`` when
+    it carries a marker, so single-package repos keep root-scoped
+    behavior. Vendored/generated/hidden trees are never subpackages."""
+    found: list[Path] = []
+    for dirpath, dirnames, _filenames in os.walk(repo):
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in EXCLUDED_DIRS and not d.startswith(".")
+        ]
+        rel = Path(dirpath).relative_to(repo)
+        if any((Path(dirpath) / m).is_file() for m in markers):
+            found.append(Path(".") if str(rel) == "." else rel)
+    return sorted(found, key=str)
+
+def prefix_subpackage(findings: list, sub: Path) -> None:
+    """Prefix finding file paths with the subpackage dir (no-op at the
+    root). Adapters whose file field is not a path (depcheck reports the
+    package name) skip this."""
+    if str(sub) == ".":
+        return
+    for f in findings:
+        if f.file and not Path(f.file).is_absolute():
+            f.file = str(sub / f.file)
+
 def iter_source_files(
     repo: Path, patterns: Iterable[str]
 ) -> Iterator[Path]:

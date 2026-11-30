@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, discover_subpackages, prefix_subpackage
 
 # File-level findings (e.g. DEP002) print "file: DEPxxx 'name' ...";
 # code-level findings (e.g. DEP001) print "file:line:col: DEPxxx ...".
@@ -35,20 +35,26 @@ class DeptryTool(Tool):
     installer = "pipx:deptry"
 
     def is_applicable(self, repo: Path) -> bool:
-        return (repo / "pyproject.toml").exists()
+        return any(True for _ in discover_subpackages(repo, ("pyproject.toml",)))
 
     def not_applicable_reason(self, repo: Path) -> str | None:
-        return "no pyproject.toml"
+        return "no pyproject.toml (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which("deptry") is None:
             return []
-        out = subprocess.run(
-            ["deptry", *self.extra_args(), "."], cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        # deptry exits non-zero when findings exist and prints them to
-        # stderr (stdout carries progress notes only).
-        return self._parse(out.stdout + "\n" + out.stderr)
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, ("pyproject.toml",)):
+            out = subprocess.run(
+                ["deptry", *self.extra_args(), "."], cwd=repo / sub,
+                capture_output=True, text=True, timeout=300,
+            )
+            # deptry exits non-zero when findings exist and prints them to
+            # stderr (stdout carries progress notes only).
+            batch = self._parse(out.stdout + "\n" + out.stderr)
+            prefix_subpackage(batch, sub)
+            findings.extend(batch)
+        return findings
 
     @staticmethod
     def _parse(text: str) -> list[Finding]:

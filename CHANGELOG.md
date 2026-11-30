@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.25 (2026-11-30)
+
+Added — **monorepo / subpackage discovery** (backlog item 1; a live
+root-less fixture — `client/` + `server/`, no root manifests — confirmed
+the documented gap: 7 of 19 candidate tools ran, leaving the dependency
+tools blind):
+
+  * `discover_subpackages(repo, markers)` in `base.py`: walks the repo
+    (pruned at the excluded/vendor/hidden trees), collects every
+    directory holding a marker file, and reports the root as "." when
+    IT carries a marker — single-package repos keep root-scoped
+    behavior exactly.
+  * The manifest-anchored adapters now run per subpackage with
+    cwd=subpackage and repo-relative path prefixes: `knip`,
+    `depcheck`, `deptry`, `pip-audit`, `eslint`, `tsc`, `npm-audit`.
+    depcheck and npm-audit findings carry package names, not paths —
+    no prefixing there.
+  * `normalize_finding_paths` in the runner: any tool leaking absolute
+    paths under the scanned repo (observed live: ruff when the repo
+    sits outside the invoking cwd) is normalized repo-relative at
+    collection time — one place, every adapter.
+  * `eslint` gained the npx-aware `is_installed` the other npm-class
+    adapters already had (it was invisible to scans on machines where
+    only npx exists).
+  * knip message fix: naive `rstrip('s')` produced "Unused
+    dependencie"; categories singularize correctly now.
+  * Live fixture after the fix: 12 findings across both subfolders
+    from 7 tools, with `client/package.json:5` line attribution from
+    knip v6. Suite: 333 tests.
+
 ## 0.3.24 (2026-11-30)
 
 Fixed — the 0.3.23 fresh-pipx E2E found the verifier table red on

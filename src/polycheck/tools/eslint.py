@@ -13,7 +13,14 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, iter_source_files, npx_command
+from .base import (
+    ESLINT_MARKERS,
+    Tool,
+    discover_subpackages,
+    iter_source_files,
+    npx_command,
+    prefix_subpackage,
+)
 
 
 class EslintTool(Tool):
@@ -23,22 +30,17 @@ class EslintTool(Tool):
     installer = "npm:eslint"
 
     def is_applicable(self, repo: Path) -> bool:
-        # Any of: eslint.config.* (flat config), .eslintrc.*, or the
-        # eslint dep in package.json.
-        flat = list(repo.glob("eslint.config.*"))
-        old = list(repo.glob(".eslintrc*"))
-        pkg = repo / "package.json"
-        has_dep = False
-        if pkg.exists():
-            try:
-                import json as _j
-                data = _j.loads(pkg.read_text(encoding="utf-8"))
-                for k in ("devDependencies", "dependencies"):
-                    if "eslint" in data.get(k, {}):
-                        has_dep = True
-            except (OSError, ValueError):
-                has_dep = False
-        return bool(flat or old or has_dep)
+        # Any subpackage with an eslint config or a package.json
+        # (monorepo discovery, 2026-11-30) - the per-subpackage run
+        # resolves configs from the package directory upward.
+        return any(True for _ in discover_subpackages(repo, ESLINT_MARKERS))
+
+    def is_installed(self) -> bool:
+        # Usable without a global install: run() falls back to npx.
+        return (
+            shutil.which("eslint") is not None
+            or shutil.which("npx") is not None
+        )
 
     def not_applicable_reason(self, repo: Path) -> str | None:
         return ("no eslint config (eslint.config.*, .eslintrc*, or "
@@ -47,33 +49,41 @@ class EslintTool(Tool):
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which("eslint") is None and shutil.which("npx") is None:
             return []
-        # Explicit project file list: eslint's default ignores cover
-        # node_modules but not .venv/dist, so linting "." reports
-        # vendored code.
-        files = [
-            str(p)
-            for p in iter_source_files(
-                repo, ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx")
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, ESLINT_MARKERS):
+            pkg_dir = repo / sub
+            # Explicit project file list per subpackage: eslint's default
+            # ignores cover node_modules but not .venv/dist, so linting
+            # "." reports vendored code.
+            files = [
+                str(p)
+                for p in iter_source_files(
+                    pkg_dir, ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx")
+                )
+            ]
+            if not files:
+                continue
+            # Prefer the local binary if it exists; fall back to npx
+            # (which needs the module name as its first argument).
+            if shutil.which("eslint"):
+                cmd = ["eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
+            else:
+                cmd = [*npx_command(), "eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
+            out = subprocess.run(
+                cmd, cwd=pkg_dir, capture_output=True, text=True, timeout=300
             )
-        ]
-        if not files:
-            return []
-        # Prefer the local binary if it exists; fall back to npx (which
-        # needs the module name as its first argument).
-        if shutil.which("eslint"):
-            cmd = ["eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
-        else:
-            cmd = [*npx_command(), "eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        if not out.stdout.strip():
-            return []
-        try:
-            data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return []
+            if not out.stdout.strip():
+                continue
+            try:
+                data = json.loads(out.stdout)
+            except json.JSONDecodeError:
+                continue
+            batch = self._parse(data)
+            prefix_subpackage(batch, sub)
+            findings.extend(batch)
+        return findings
 
+    def _parse(self, data: list) -> list[Finding]:
         findings: list[Finding] = []
         for file_result in data:
             for msg in file_result.get("messages", []):

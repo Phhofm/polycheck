@@ -22,7 +22,15 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, npx_command
+from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command, prefix_subpackage
+
+
+def _singular(category: str) -> str:
+    """dependencies -> dependency (naive rstrip('s') gives 'dependencie')."""
+    if category.endswith("ies"):
+        return category[:-3] + "y"
+    return category.rstrip("s")
+
 
 # Knip issue type → polycheck (category, severity)
 _TYPE_MAP = {
@@ -54,50 +62,57 @@ class KnipTool(Tool):
         return shutil.which("knip") is not None or shutil.which("npx") is not None
 
     def is_applicable(self, repo: Path) -> bool:
-        return (repo / "package.json").exists()
+        return any(True for _ in discover_subpackages(repo, PKG_MARKERS))
     def not_applicable_reason(self, repo: Path) -> str | None:
-        return "no package.json"
+        return "no package.json (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
+        if shutil.which("knip") is None and shutil.which("npx") is None:
+            return []
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, PKG_MARKERS):
+            stdout = self._knip_stdout(repo / sub)
+            if not stdout:
+                continue
+            batch = self._findings_from(json.loads(stdout))
+            prefix_subpackage(batch, sub)
+            findings.extend(batch)
+        return findings
+
+    def _knip_stdout(self, cwd: Path) -> str:
+        """One knip invocation set in cwd (global binary first, then the
+        major-pinned npx fallback); raises on hopeless runs, "" when the
+        run is legitimately empty."""
         attempts: list[list[str]] = []
         if shutil.which("knip"):
             attempts.append(["knip", "--reporter=json", "--no-progress", *self.extra_args()])
         if shutil.which("npx"):
             # Pin the major: npx floats to latest otherwise, and a
             # breaking upstream release would silently change the
-            # payload the parser below is pinned to.
+            # payload the parser is pinned to.
             attempts.append(
                 [*npx_command(), "knip@6", "--reporter=json", "--no-progress", *self.extra_args()]
             )
         if not attempts:
-            return []
-
+            return ""
         out = None
         for cmd in attempts:
             out = subprocess.run(
-                cmd, cwd=repo, capture_output=True, text=True, timeout=300
+                cmd, cwd=cwd, capture_output=True, text=True, timeout=300
             )
             if out.returncode not in (0, 1):
                 detail = (out.stderr or out.stdout).strip()[:300]
                 raise RuntimeError(f"knip exited {out.returncode}: {detail}")
             if out.stdout.strip():
-                break
-            # rc 1 with an empty stdout is a broken binary (observed
-            # live: a global knip crash with a missing oxc-parser
-            # native binding) — fall through to the next attempt and
-            # raise with the stderr detail if none survives.
-        if out is None:  # unreachable: attempts is non-empty here
-            return []
-        if not out.stdout.strip():
-            detail = (out.stderr or "").strip()[:300] or "no output"
-            if out.returncode == 1:
-                raise RuntimeError(f"knip exited 1 with no JSON output: {detail}")
-            return []
-        try:
-            data = json.loads(out.stdout)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"knip JSON unparseable: {exc}") from exc
-        return self._findings_from(data)
+                return out.stdout
+        # rc 1 with an empty stdout is a broken binary (observed live: a
+        # global knip crash with a missing oxc-parser native binding) —
+        # fall through to the next attempt; if none survives, raise with
+        # the real stderr instead of reporting a silent zero.
+        detail = (out.stderr or "").strip()[:300] if out else "no output"
+        if out is not None and out.returncode == 1:
+            raise RuntimeError(f"knip exited 1 with no JSON output: {detail}")
+        return ""
 
     def _findings_from(self, data: dict) -> list[Finding]:
         findings: list[Finding] = []
@@ -117,7 +132,7 @@ class KnipTool(Tool):
                                 rule=issue_type,
                                 severity=severity,
                                 category=category,
-                                message=f"Unused {issue_type.rstrip('s')}: {name}",
+                                message=f"Unused {_singular(issue_type)}: {name}",
                                 file=src,
                                 line=int(item.get("line", 0) or 0) if isinstance(item, dict) else 0,
                                 column=int(item.get("col", 0) or 0) if isinstance(item, dict) else 0,
@@ -139,7 +154,7 @@ class KnipTool(Tool):
                         rule=issue_type,
                         severity=severity,
                         category=category,
-                        message=f"Unused {issue_type.rstrip('s')}: {item.get('symbol') or item.get('filePath')}",
+                        message=f"Unused {_singular(issue_type)}: {item.get('symbol') or item.get('filePath')}",
                         file=item.get("filePath"),
                         line=item.get("line", 0),
                         column=item.get("col", 0),

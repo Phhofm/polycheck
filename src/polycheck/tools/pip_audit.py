@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import PY_MARKERS, Tool, discover_subpackages
 
 # Canonical name for the requirements file used by pip-audit.
 _REQUIREMENTS_TXT = "requirements.txt"
@@ -30,11 +30,9 @@ class PipAuditTool(Tool):
 
     def is_applicable(self, repo: Path) -> bool:
         # pip-audit is applicable to any Python project that has a
-        # lockable dependency manifest.
-        return any(
-            (repo / name).exists()
-            for name in ("pyproject.toml", _REQUIREMENTS_TXT, "Pipfile", "poetry.lock", "uv.lock")
-        )
+        # lockable dependency manifest - in the repo root or any
+        # subpackage (monorepo discovery, 2026-11-30).
+        return any(True for _ in discover_subpackages(repo, PY_MARKERS))
     def not_applicable_reason(self, repo: Path) -> str | None:
         return ("no dependency manifest (pyproject.toml, requirements.txt, "
                 "Pipfile, poetry.lock, uv.lock)")
@@ -46,24 +44,28 @@ class PipAuditTool(Tool):
         # The temp requirements file (pyproject fallback) lives outside
         # the repo and is removed after the run — writing it into the
         # repo polluted the tree (cross-model audit, 0.3.4) and left it
-        # for gitleaks to scan on the next run.
-        with tempfile.TemporaryDirectory(prefix="polycheck-pip-audit-") as tmp_name:
-            cmd = self._build_command(repo, Path(tmp_name))
-            if cmd is None:
-                return []
+        # for gitleaks to scan on the next run. One run per manifest
+        # subpackage (monorepo discovery); findings carry no paths.
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, PY_MARKERS):
+            with tempfile.TemporaryDirectory(prefix="polycheck-pip-audit-") as tmp_name:
+                cmd = self._build_command(repo / sub, Path(tmp_name))
+                if cmd is None:
+                    continue
 
-            out = subprocess.run(
-                cmd, cwd=repo, capture_output=True, text=True, timeout=300
-            )
-        if not out.stdout.strip():
-            return []
+                out = subprocess.run(
+                    cmd, cwd=repo / sub, capture_output=True, text=True, timeout=300
+                )
+            if not out.stdout.strip():
+                continue
 
-        try:
-            data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return []
+            try:
+                data = json.loads(out.stdout)
+            except json.JSONDecodeError:
+                continue
 
-        return self._parse_findings(data)
+            findings.extend(self._parse_findings(data))
+        return findings
 
     def _build_command(self, repo: Path, tmp_dir: Path) -> list[str] | None:
         """Build the pip-audit command."""

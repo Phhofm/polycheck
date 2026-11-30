@@ -46,7 +46,25 @@ class ToolResult:
     metrics: dict = field(default_factory=dict)  # scan-level metrics (e.g. SlopCodeBench composites)
 
 
+def normalize_finding_paths(findings: list[Finding], repo: Path) -> None:
+    """Tools that print absolute paths under the scanned repo (observed
+    live: ruff when the repo sits outside the invoking cwd) get
+    normalized repo-relative; paths outside the repo are left alone."""
+    base = repo.resolve()
+    for f in findings:
+        if not f.file:
+            continue
+        p = Path(f.file)
+        if not p.is_absolute():
+            continue
+        try:
+            f.file = str(p.resolve().relative_to(base))
+        except ValueError:
+            pass
+
+
 class Runner:
+
     """Run a set of tools against a repo and collect findings."""
 
     def __init__(
@@ -238,6 +256,7 @@ class Runner:
         start = time.monotonic()
         try:
             findings = inst.run(self.repo)
+            normalize_finding_paths(findings, self.repo)
             duration = time.monotonic() - start
             status = "ok" if findings else "no-findings"
             metrics = getattr(inst, "scan_metrics", None)

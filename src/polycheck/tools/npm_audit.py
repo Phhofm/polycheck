@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, npm_command
+from .base import PKG_MARKERS, Tool, discover_subpackages, npm_command
 
 # npm's severity string → our Severity
 _NPM_SEV = {
@@ -35,25 +35,30 @@ class NpmAuditTool(Tool):
     # (live test #7: the tool reported installed=False forever).
 
     def is_applicable(self, repo: Path) -> bool:
-        return (repo / "package.json").exists()
+        return any(True for _ in discover_subpackages(repo, PKG_MARKERS))
     def not_applicable_reason(self, repo: Path) -> str | None:
-        return "no package.json"
+        return "no package.json (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which("npm") is None:
             return []
-        out = subprocess.run(
-            [*npm_command(), "audit", "--json"],
-            cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        # npm audit exits non-zero on findings; we ignore that.
-        if not out.stdout.strip():
-            return []
-        try:
-            data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return []
+        findings: list[Finding] = []
+        for sub in discover_subpackages(repo, PKG_MARKERS):
+            out = subprocess.run(
+                [*npm_command(), "audit", "--json"],
+                cwd=repo / sub, capture_output=True, text=True, timeout=300
+            )
+            # npm audit exits non-zero on findings; we ignore that.
+            if not out.stdout.strip():
+                continue
+            try:
+                data = json.loads(out.stdout)
+            except json.JSONDecodeError:
+                continue
+            findings.extend(self._parse_audit(data))
+        return findings
 
+    def _parse_audit(self, data: dict) -> list[Finding]:
         findings: list[Finding] = []
         for pkg_name, info in data.get("vulnerabilities", {}).items():
             severity = _NPM_SEV.get(info.get("severity"), Severity.MEDIUM)
