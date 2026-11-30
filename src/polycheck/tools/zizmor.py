@@ -34,6 +34,27 @@ class ZizmorTool(Tool):
         wf = repo / ".github" / "workflows"
         return wf.exists() and (any(wf.glob("*.yml")) or any(wf.glob("*.yaml")))
 
+    @staticmethod
+    def _locate(issue: dict) -> tuple[str, int | None, str]:
+        """The first concrete location (feature + row) and the first
+        symbolic verbatim path — two passes over the same locations
+        list, extracted from run() (cyclomatic-erosion, 2026-11-30)."""
+        location = ""
+        row = None
+        for loc in issue.get("locations", []):
+            concrete = loc.get("concrete", {})
+            if concrete:
+                location = concrete.get("location", {}).get("feature", "")
+                row = concrete.get("location", {}).get("start_point", {}).get("row")
+                break
+        verbatim = ""
+        for loc in issue.get("locations", []):
+            key = loc.get("symbolic", {}).get("key", {})
+            verbatim = key.get("Local", {}).get("verbatim_path", "")
+            if verbatim:
+                break
+        return location, row, verbatim
+
     def run(self, repo: Path) -> list[Finding]:
         # config may be None when instantiated directly (verify-tools)
         timeout = getattr(self.config, "timeout", None) or 300
@@ -66,22 +87,7 @@ class ZizmorTool(Tool):
             if issue.get("ignored"):
                 continue
             det = issue.get("determinations", {})
-            location = ""
-            row = None
-            for loc in issue.get("locations", []):
-                concrete = loc.get("concrete", {})
-                if concrete:
-                    location = concrete.get("location", {}).get(
-                        "feature", ""
-                    )
-                    row = concrete.get("location", {}).get("start_point", {}).get("row")
-                    break
-            verbatim = ""
-            for loc in issue.get("locations", []):
-                key = loc.get("symbolic", {}).get("key", {})
-                verbatim = key.get("Local", {}).get("verbatim_path", "")
-                if verbatim:
-                    break
+            location, row, verbatim = self._locate(issue)
             findings.append(
                 Finding(
                     tool=self.name,
