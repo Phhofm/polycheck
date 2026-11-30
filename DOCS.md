@@ -1,0 +1,343 @@
+# polycheck Documentation
+
+Complete reference for `polycheck` CLI, profiles, configuration, analyzers, MCP server, and extending the pipeline.
+
+**Tested with Kilo Code VS Code Extension using GLM 5.3 Flash on Ubuntu Budgie.**
+
+---
+
+## Contents
+
+1. [Host Initialization & `/polycheck` Workflow](#host-initialization--polycheck-workflow)
+2. [Report Outputs & Schema](#report-outputs--schema)
+3. [Anti AI-Slop Metrics (`scb-check`)](#anti-ai-slop-metrics-scb-check)
+4. [Scan Profiles](#scan-profiles)
+5. [CLI Reference](#cli-reference)
+6. [The Daily Loop (Baseline, Suppressions, Pre-Push, Reviewer)](#the-daily-loop)
+7. [Configuration (`.polycheck.yml`)](#configuration)
+8. [Tool Matrix (22 Analyzers)](#tool-matrix)
+9. [Architecture & `sonarless` (Docker)](#architecture--sonarless-docker)
+10. [MCP Server Reference & Manual Setup](#mcp-server-reference)
+11. [Standalone LLM Skill](#use-polycheck-from-an-llm-skill)
+12. [Verifying Analyzers & Adding Tools](#verifying-analyzers--adding-tools)
+13. [Origin, Philosophy & Acknowledgments](#origin--philosophy)
+
+---
+
+## Host Initialization & `/polycheck` Workflow
+
+Initialize slash commands, reviewer subagents, and MCP config globally or per project:
+
+```bash
+polycheck init --host all --scope global            # all projects
+polycheck init --host all --scope global --dry-run  # preview first
+polycheck init --host all --scope project           # single repo only
+polycheck init --host kilo,opencode --scope global --yes
+polycheck init --host claude --scope project --force
+polycheck init --host all --scope global --no-mcp
+polycheck init --host all --scope global --mcp-only
+```
+
+| Host | Project files | Global files |
+| --- | --- | --- |
+| Kilo Code | `.kilo/commands/polycheck.md` and `kilo.jsonc` | `~/.config/kilo/commands/polycheck.md` and `~/.config/kilo/kilo.jsonc` |
+| OpenCode | `.opencode/commands/polycheck.md` and `opencode.jsonc` | `~/.config/opencode/commands/polycheck.md` and `~/.config/opencode/opencode.jsonc` |
+| Claude Code | `.claude/skills/polycheck/SKILL.md` and `.mcp.json` | `~/.claude/skills/polycheck/SKILL.md` and `~/.claude.json` |
+
+Restart your assistant after `polycheck init`, then run `/polycheck` (or ask it to `run polycheck`):
+1. Calls `polycheck.run`, checks dependencies, and asks before installing missing tools.
+2. Runs applicable analyzers and writes reports to `polycheck-reports/`.
+3. Groups findings by tool and severity, asks before applying fixes, and reruns to verify.
+4. Suggests `polycheck baseline` for accepted state and `.polycheck.yml` `suppress:` for false positives.
+5. Falls back to `polycheck run . --severity MEDIUM` if MCP is unavailable. Session summaries live under `.polycheck/`.
+
+---
+
+## Report Outputs & Schema
+
+`polycheck run <repo>` writes `<repo>/polycheck-reports/`:
+- `polycheck-report.md` — human- and LLM-friendly triage report
+- `polycheck-report.json` — canonical machine-readable findings
+- `polycheck-report.sarif` — IDE / GitHub code-scanning integration
+
+Stable `Finding` schema:
+
+```json
+{
+  "tool": "sonarless",
+  "rule": "sonar:bug:S3776",
+  "severity": "HIGH",
+  "category": "security",
+  "message": "Complexity of this function is too high",
+  "file": "src/parser.py",
+  "line": 42,
+  "fixable": false
+}
+```
+
+---
+
+## Anti AI-Slop Metrics (`scb-check`)
+
+`scb-check` runs on every scan with zero extra install, derived from [SlopCodeBench](https://www.scbench.ai):
+
+| Metric | Category | What it catches |
+|--------|----------|-----------------|
+| Duplicated AST blocks | `duplication` | Copy-paste-variant functions that drifted apart |
+| Slop patterns | `lint` | `range(len(x))` instead of `enumerate`, `dict.get(k, None)`, trivial pass-through wrappers |
+| Complexity-mass concentration | `complexity` | Erosion: total complexity piling up in single functions while file count grows |
+
+- **Language coverage:** Python slop rules + `ts-slop` (ast-grep TypeScript rules: index loops, `as any`/`as unknown as`, `@ts-ignore`, empty catch, `!!` casts). Duplication and erosion metrics are cross-language. Module boundaries/circular imports are covered by `tach` (Python) and `dependency-cruiser` (JS/TS) in `deep`. Vue SFCs (`.vue`) are not covered yet.
+- **Trendable composites:** `polycheck-report.json` includes `verbosity`, `erosion`, and `cog_erosion` under top-level `metrics`. Read all three together — a sprawling `if/elif` ladder can show `0.0` on `erosion` while `verbosity` and `cog_erosion` spike.
+
+---
+
+## Scan Profiles
+
+| Profile | Tools | Scope | Gate |
+|---------|-------|-------|------|
+| *(default)* | All installed + applicable, fast pass | Whole repo | `MEDIUM` |
+| `--profile pr` | Fast tools only (no Docker/network-heavy, no structural) | Changed tracked files (`git diff` vs `HEAD` / merge-base) | `HIGH` |
+| `--profile deep` | Everything incl. `sonarless`, `semgrep`, `pip-audit`, `npm-audit`, structural adapters | Whole repo | None (feeds triage → `polycheck baseline`) |
+
+Before your first `--profile deep` run, check `polycheck doctor --json` for missing analyzers and Docker/`sonarless` status.
+
+---
+
+## CLI Reference
+
+```bash
+polycheck run [PATH]                      # run all applicable tools (exits 1 at >= --fail-on, default MEDIUM)
+polycheck run . --tool ruff --tool mypy    # restrict to specific tools
+polycheck run . --severity MEDIUM          # drop INFO / LOW findings
+polycheck run . --fail-on HIGH             # exit 1 if any HIGH/CRITICAL (CI)
+polycheck run . --install                  # install missing tools, then run
+polycheck run . --parallel                 # run tools concurrently
+polycheck run . --profile pr               # fast tools, changed-file scope, HIGH gate
+polycheck run . --profile deep             # every tool incl. heavy ones, no gate
+polycheck run . --output markdown          # markdown only (no JSON / sarif)
+polycheck baseline .                       # snapshot current findings
+polycheck run . --diff                     # only findings NEW since the baseline
+polycheck init --host all --scope global   # initialize /polycheck workflows
+polycheck init --dry-run --host all        # preview initialization
+polycheck init --host all --agents-only    # write only the reviewer subagent
+polycheck init --scope project --git-hook pre-push   # dev-cycle quality gate
+polycheck doctor                           # show installed/missing tools, exit 0 by default
+polycheck doctor --json                    # machine-readable readiness: tools, prerequisites, profiles, install policy
+polycheck doctor --fail-on-missing         # exit 1 when tools are missing
+polycheck install                          # install every missing tool
+polycheck install ruff mypy                # install specific tools
+polycheck list-tools                       # list every available analyzer
+polycheck verify-tools                     # verify supported analyzers on synthetic repos
+polycheck verify-tools --install --yes     # install missing auto-installable tools, then verify
+polycheck verify-tools --include-heavy     # include Docker/network-heavy tools
+polycheck prompt --plain                   # print the triage prompt
+polycheck mcp                              # start the MCP server
+```
+
+---
+
+## The Daily Loop
+
+### Baseline & Durable Suppressions
+
+```bash
+polycheck baseline .        # snapshot accepted findings to polycheck-reports/polycheck-baseline.json
+polycheck run . --diff      # report only NEW findings
+```
+
+Persist `FALSE POSITIVE` or mitigated verdicts in `.polycheck.yml` so they are never re-argued:
+
+```yaml
+suppress:
+  - F401                       # suppress rule everywhere
+  - SC2086@scripts/legacy.sh   # suppress rule in one file only
+```
+
+### Pre-Push Gate
+
+```bash
+polycheck init --scope project --git-hook pre-push
+```
+
+Installs `.git/hooks/pre-push` (never overwrites an existing hook) running `polycheck run . --parallel --profile pr` to block pushes on `HIGH+` findings in changed tracked files.
+
+### Reviewer Subagent (`polycheck-reviewer`)
+
+`polycheck init` writes a `polycheck-reviewer` subagent (Kilo: `.kilo/agent/`, OpenCode: `.opencode/agent/`, Claude: `.claude/agents/`). Delegating reviews keeps the main chat clean: the subagent writes `polycheck-reports/polycheck-review-checklist.md` and returns only counts + top actions. Use `--no-agents` to skip or `--agents-only` to write only the subagent.
+
+### Triage Prompt
+
+```bash
+polycheck prompt --plain
+```
+
+---
+
+## Configuration
+
+Drop `.polycheck.yml` (or `.polycheck.toml`) at the repo root:
+
+```yaml
+enable:                 # only run these tools (default: all applicable)
+  - ruff
+  - mypy
+  - gitleaks
+  - sonarless
+disable:                # never run these tools
+  - pylint
+severity_threshold: MEDIUM
+timeout: 600            # per-tool seconds
+output:
+  formats: [markdown, json, sarif]
+  report_dir: polycheck-reports
+extra_args:             # per-tool extra CLI args
+  ruff: ["--select", "E,F"]
+  eslint: ["--max-warnings", "0"]
+```
+
+To disable `sonarless` even when Docker is running:
+
+```yaml
+disable:
+  - sonarless
+```
+
+---
+
+## Tool Matrix
+
+| Language / Surface | Tool | What it does |
+|--------------------|------|--------------|
+| Python | `ruff` | Fast linter + import sort |
+| Python | `mypy` | Static type checker |
+| Python | `vulture` | Dead code (with whitelist support) |
+| Python | `pip-audit` | CVE scan in dependencies |
+| Python | `deptry` | Missing / unused dependencies |
+| Python | `tach` | Module boundaries + circular imports (`tach.toml`, `deep` profile) |
+| JS / TS | `eslint` | Linter (ESLint v9 flat config + legacy) |
+| JS / TS | `tsc` | TypeScript type checker |
+| JS / TS | `knip` | Unused files, exports, dependencies |
+| JS / TS | `npm-audit` | CVE scan in dependencies |
+| JS / TS | `depcheck` | Missing / unused dependencies |
+| JS / TS | `dependency-cruiser` | Module boundaries + circular deps (`.dependency-cruiser.*`, `deep` profile) |
+| TypeScript | `ts-slop` | Polycheck-authored TS slop rules (`ast-grep`) |
+| Universal | `gitleaks` | Secrets in the working tree |
+| Universal | `scb-check` | Built-in AI-slop metrics (duplication, slop patterns, erosion) |
+| Universal | `semgrep` | Pattern-based multi-language security |
+| Universal | `sonarless` | **SonarQube: bugs, vulns, code smells (30+ languages, requires Docker)** |
+| GitHub Actions | `actionlint` | Workflow file linter |
+| GitHub Actions | `zizmor` | CI/CD security semantics (template injection, permissions) |
+| Shell | `shellcheck` | Shell script linter |
+| Tests | `coverage` | Runs `pytest` suite, reports untested modules (`deep` profile) |
+| Docker | `hadolint` | Dockerfile linter |
+
+Run `polycheck explain <tool>` for install hints.
+
+---
+
+## Architecture & `sonarless` (Docker)
+
+Every analyzer is wrapped by a `Tool` adapter in `src/polycheck/tools/` that runs the subprocess, parses output, and emits deduplicated `Finding` objects keyed by `(tool, rule, file, line, column)`.
+
+### `sonarless` Setup
+
+`sonarless` runs a local SonarQube container in Docker and queries its API for 30+ language analysis:
+- Requires **Docker** installed and running.
+- Install manually (polycheck never pipes remote scripts itself):
+  ```bash
+  curl -sSL https://raw.githubusercontent.com/gitricko/sonarless/main/install.sh | bash
+  export PATH="$HOME/.sonarless:$PATH"
+  ```
+- Web UI: `http://localhost:9234` (`admin` / `Son@rless123`) · Cleanup: `sonarless docker-clean`.
+- **OpenCode snap note:** If using OpenCode in a sandboxed environment, install Docker via `sudo apt install docker.io` instead of snap so Docker is accessible.
+
+---
+
+## MCP Server Reference
+
+`polycheck` exposes a deliberately slim MCP surface (two tools + five resources) following [Code Mode](https://blog.cloudflare.com/code-mode/) guidance:
+
+| Tool | Description |
+|------|-------------|
+| `polycheck.run` | Guided workflow: dependency check, optional install approval, scan, reports, coverage metadata, optional `diff: true`, and next action. Emits MCP progress notifications. |
+| `polycheck.audit_run` | Low-level scan primitive: report paths, dependency context, and one-line summary. |
+
+| Resource | Description |
+|----------|-------------|
+| `polycheck://session/latest` | Latest `polycheck.run` workflow summary |
+| `polycheck://triage/prompt` | Interactive LLM triage prompt |
+| `polycheck://setup` | Setup & operations guide for LLM agents |
+| `polycheck://findings/markdown` | Last run's markdown report |
+| `polycheck://findings/json` | Last run's JSON report |
+
+### Manual MCP Setup
+
+**Claude Code** (`.mcp.json`, `~/.claude/settings.json`, or `~/.claude.json`) / **Generic MCP JSON**:
+
+```json
+{
+  "mcpServers": {
+    "polycheck": {
+      "command": "polycheck",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+**Kilo Code** (`kilo.jsonc` / `~/.config/kilo/kilo.jsonc`) & **OpenCode** (`opencode.jsonc` / `~/.config/opencode/opencode.jsonc`):
+
+```json
+{
+  "mcp": {
+    "polycheck": {
+      "type": "local",
+      "command": ["polycheck", "mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+---
+
+## Use `polycheck` from an LLM Skill
+
+For hosts without `polycheck init` support, install [polycheck-skill.md](polycheck-skill.md) directly:
+
+```bash
+mkdir -p ~/.kilo/skills/polycheck
+curl -fsSL https://raw.githubusercontent.com/Phhofm/polycheck/main/polycheck-skill.md \
+  -o ~/.kilo/skills/polycheck/SKILL.md
+```
+
+---
+
+## Verifying Analyzers & Adding Tools
+
+```bash
+polycheck verify-tools                        # test installed analyzers against seeded defects
+polycheck verify-tools --install --yes        # auto-install supported tools first
+polycheck verify-tools --include-heavy        # include sonarless, semgrep, pip-audit, npm-audit
+pytest -m heavy                               # heavy suite verification
+```
+
+System binaries (`gitleaks`, `actionlint`, `hadolint`, `shellcheck`) are never downloaded automatically; `polycheck doctor` shows package-manager hints.
+
+**Adding a tool:** Drop a `Tool` subclass in `src/polycheck/tools/<name>.py` — `ToolRegistry.discover()` auto-registers it. To add a new language, add its marker to `LANGUAGES` in `src/polycheck/detect.py`.
+
+---
+
+## Origin & Philosophy
+
+`polycheck` started when a coworker spent massive tokens asking an LLM to *"go bug hunting"* across two projects — the LLM was re-reading code that linters and type-checkers already analyze faster and deterministically.
+
+- **Static analyzers are cheap; reading code is expensive.**
+- **One schema, many backends.** Every analyzer maps to `Finding`.
+- **LLMs are a second pass, not a substitute.**
+- **No magic.** Thin subprocess wrapper; reports (`polycheck-reports/`) are plain text and diffable.
+
+Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 22 analyzers listed above.
+
+**License:** MIT

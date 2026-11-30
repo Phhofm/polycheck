@@ -2,6 +2,7 @@
 (zizmor is pipx-installed on this machine and in CI's tool job)."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,11 @@ import pytest
 from polycheck.config import Config
 from polycheck.finding import Severity
 from polycheck.tools.zizmor import ZizmorTool
+
+_requires_zizmor = pytest.mark.skipif(
+    shutil.which("zizmor") is None,
+    reason="zizmor not installed",
+)
 
 
 def _seed(tmp_path: Path) -> Path:
@@ -31,10 +37,7 @@ def test_zizmor_not_applicable_without_workflows(tmp_path: Path):
     assert ZizmorTool(config=Config()).is_applicable(tmp_path) is False
 
 
-@pytest.mark.skipif(
-    __import__("shutil").which("zizmor") is None,
-    reason="zizmor not installed",
-)
+@_requires_zizmor
 def test_zizmor_flags_unpinned_action_ref(tmp_path: Path):
     findings = ZizmorTool(config=Config()).run(_seed(tmp_path))
 
@@ -47,6 +50,7 @@ def test_zizmor_flags_unpinned_action_ref(tmp_path: Path):
     assert severities <= {Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO}
 
 
+@_requires_zizmor
 def test_zizmor_survives_empty_gh_token_env(tmp_path: Path, monkeypatch):
     """GH runners export an EMPTY GH_TOKEN when a job references an unset
     secret - zizmor exits 2 ('invalid value '' for --gh-token') unless the
