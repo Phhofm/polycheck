@@ -43,7 +43,7 @@ def test_discover_subpackages_includes_root_marker(tmp_path: Path):
     _make_pkg(tmp_path, ".", pkg=True)
     _make_pkg(tmp_path, "packages/app", pkg=True)
 
-    found = {str(p) for p in discover_subpackages(tmp_path, ("package.json",))}
+    found = {p.as_posix() for p in discover_subpackages(tmp_path, ("package.json",))}
     assert found == {".", "packages/app"}, "root package.json keeps root-scoped behavior"
 
 
