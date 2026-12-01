@@ -30,13 +30,17 @@ Also read before starting: the *Experiments* log (live-test history and
 the external live tests that produced meta-findings #1–#10, all fixed
 or logged), the *Decisions* section, and the *Backlog* section.
 
-## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, candidate)
+## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, REJECTED — spiked)
 
-googlechrome/modern-web-guidance (stewarded by Chrome/Edge/Firefox/MDN)
-ships `npx modern-web-guidance@latest legacy-scan .` — scans a codebase
-for legacy web patterns to modernize. Adapter candidate like test-slop
-(an npx tool, JSON output to verify in a spike). Serves the web-app
-stack (ionic-vue-new) the same way ts-slop does. Not started.
+googlechrome/modern-web-guidance ships `legacy-scan .` — spiked
+2026-12-01: it scanned 2 seeded files (52 active rules, 38 guides,
+--json) and returned 0 findings on textbook legacy patterns — JS
+(var, document.write, innerHTML, eval, setInterval) and CSS
+(-webkit- prefixes, float layouts, px media queries, centering hacks).
+A fleet verifier must catch its own seeded defects deterministically;
+this tool cannot — adapter REJECTED. The tool's real value stays in
+`search`/`retrieve` (277 guides), which the vibecode skill references
+since v2.26.
 
 ## Backlog: self-findings triage + test-quality verifier (2026-11-30, user-authorized)
 
