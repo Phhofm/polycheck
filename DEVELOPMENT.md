@@ -30,6 +30,14 @@ Also read before starting: the *Experiments* log (live-test history and
 the external live tests that produced meta-findings #1–#10, all fixed
 or logged), the *Decisions* section, and the *Backlog* section.
 
+## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, candidate)
+
+googlechrome/modern-web-guidance (stewarded by Chrome/Edge/Firefox/MDN)
+ships `npx modern-web-guidance@latest legacy-scan .` — scans a codebase
+for legacy web patterns to modernize. Adapter candidate like test-slop
+(an npx tool, JSON output to verify in a spike). Serves the web-app
+stack (ionic-vue-new) the same way ts-slop does. Not started.
+
 ## Backlog: self-findings triage + test-quality verifier (2026-11-30, user-authorized)
 
 From the 0.3.24 deep self-scan (sonarless verified complete against the
