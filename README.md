@@ -8,6 +8,8 @@ A polyglot static-analysis pipeline and MCP server that lets deterministic analy
 
 ## Why
 
+polycheck started when a teammate's *"Bug Hunting with Claude Code"* post concluded: massive tokens burned, barely anything usable came out. The counter-proposal was simple — don't let the LLM spray-and-pray at your codebase; let deterministic analyzers do the cheap exhaustive pass and hand the LLM only verified findings to triage.
+
 AI coding agents degrade codebases over iterative tasks: *SlopCodeBench* ([arXiv:2603.24755](https://arxiv.org/abs/2603.24755)) measured structural erosion rising in **77%** of trajectories and verbosity in **75.5%** — even while tests stay green. Prompting the agent to write cleaner code does not stop the degradation rate.
 
 Static analyzers catch what prompts miss, and handing an LLM a structured findings list costs a fraction of having it re-read your whole repo.
@@ -15,7 +17,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 ## How It Works
 
 ```text
-  repo ──▶ 22 deterministic analyzers + scb-check ──▶ polycheck-report.{md,json,sarif}
+  repo ──▶ 25 deterministic analyzers ──▶ polycheck-report.{md,json,sarif}
                                                                │
                                                                ▼
                                           LLM triages findings + baseline / suppress
@@ -28,7 +30,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 
 ## What It Is / Best Used For
 
-- **Analyzer fleet:** runs 25 bundled analyzers across Python (`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `tach`), JS/TS (`eslint`, `tsc`, `knip`, `npm-audit`, `depcheck`, `dependency-cruiser`, `ts-slop`), Security/Universal (`gitleaks`, `semgrep`, `scb-check`, **SonarQube via `sonarless`**), Shell/CI/Docker (`shellcheck`, `actionlint`, `zizmor`, `hadolint`), Docs (`markdownlint-cli2`, `lychee`), plus `coverage`.
+- **Analyzer fleet:** runs 25 bundled analyzers across Python (`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `tach`), JS/TS (`eslint`, `tsc`, `knip`, `npm-audit`, `depcheck`, `dependency-cruiser`, `ts-slop`), Security/Universal (`gitleaks`, `semgrep`, `scb-check`, **SonarQube via `sonarless`**), Shell/CI/Docker (`shellcheck`, `actionlint`, `zizmor`, `hadolint`), Docs (`markdownlint-cli2`, `lychee`), Tests (`test-slop` — flags assertion-less Python tests), plus `coverage`.
 - **Profiles for every stage:** `--profile deep` for repo onboarding, `--profile pr` for fast changed-file pre-push gates.
 - **Want the full coding harness?** **[vibecode-harness](https://github.com/Phhofm/vibecode-harness)** installs `polycheck` + `vibecode-skill` together in one command.
 

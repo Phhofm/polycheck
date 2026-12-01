@@ -231,7 +231,14 @@ disable:
 | Shell | `shellcheck` | Shell script linter |
 | Markdown | `markdownlint-cli2` | Markdown linter — docs rot: heading structure, duplicates, bare URLs, whitespace |
 | Markdown | `lychee` | Broken-link verifier for markdown/html (`deep` profile; offline degrades to local-link checks) |
+| Tests | `test-slop` | Flags assertion-less Python tests — a test that cannot fail proves nothing |
 | Tests | `coverage` | Runs `pytest` suite, reports untested modules (`deep` profile) |
+
+The JSON report's `summary.severity_by_tool` carries the per-tool
+C/H/M/L/I breakdown computed from the report's own post-dedupe
+findings; every `tools[]` entry carries `finding_count` (what the tool
+rawly reported) beside `final_count` (the post-dedupe truth) — both
+are the report's numbers, at their respective stages.
 | Docker | `hadolint` | Dockerfile linter |
 
 Run `polycheck explain <tool>` for install hints.
