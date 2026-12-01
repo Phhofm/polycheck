@@ -274,6 +274,15 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-12-01 — 0.3.30: per-tool severity reporting.** Philip
+  reviewed the ionic-vue-new scan graphic and caught the raw-vs-final
+  mismatch (tool table 1205, findings array 1182). Fix: the JSON
+  summary carries `severity_by_tool` (post-dedupe), every tools[]
+  entry carries `final_count` beside `finding_count`, and the
+  markdown tool table shows C/H/M/L columns from the same truth. The
+  scan-report graphic workflow (vibecode skill v2.21) consumes this.
+  Metric: reporter tests 13, suite 340. Verdict: KEPT.
+
 * **2026-11-30 (evening) — 0.3.29: the assertion-less test verifier
   (test-slop adapter).** Triggered by Philip's question about test
   patterns neutralizing the checks. ast-grep rule (function_definition

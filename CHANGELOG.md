@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.30 (2026-12-01)
+
+Added — **per-tool severity breakdown in the reports** (triggered by
+the ionic-vue-new scan-report review: the tool table said 1.205
+sonarless findings while the findings array carried 1.182 — raw vs
+post-dedupe, silently mixed):
+
+  * JSON report: `summary.severity_by_tool` — C/H/M/L/I per tool,
+    computed from the report's own (post-dedupe) findings.
+  * JSON report: every `tools[]` entry now carries `final_count`
+    beside `finding_count` — raw vs post-dedupe, explicit, never
+    ambiguous again.
+  * Markdown report: the tool-execution table gained C/H/M/L columns
+    and counts from the post-dedupe truth.
+
+## 0.3.29 (2026-11-30)
 ## 0.3.29 (2026-11-30)
 
 Added — **`test-slop` adapter: the assertion-less test verifier**
