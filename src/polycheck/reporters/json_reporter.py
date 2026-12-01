@@ -29,6 +29,10 @@ def render(
     by_sev = Counter(f.severity.name for f in findings)
     by_cat = Counter(f.category.value for f in findings)
     by_tool = Counter(f.tool for f in findings)
+    severity_by_tool = {
+        tool: dict(Counter(f.severity.name for f in findings if f.tool == tool))
+        for tool in by_tool
+    }
 
     payload = {
         "schema_version": 1,
@@ -39,6 +43,7 @@ def render(
             "by_severity": dict(by_sev),
             "by_category": dict(by_cat),
             "by_tool": dict(by_tool),
+            "severity_by_tool": severity_by_tool,
             "tools_run": len(results),
             "tools_failed": [r.tool for r in results if r.status in ("error", "timeout")],
         },
@@ -48,6 +53,7 @@ def render(
                 "status": r.status,
                 "duration_sec": round(r.duration_sec, 2),
                 "finding_count": len(r.findings),
+                "final_count": by_tool.get(r.tool, 0),
                 "error": r.error,
             }
             for r in results

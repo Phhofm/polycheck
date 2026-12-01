@@ -43,7 +43,7 @@ def render(
     lines.extend(_track_section(findings))
     if coverage is not None:
         lines.extend(_coverage_section(coverage))
-    lines.extend(_tool_execution_section(results))
+    lines.extend(_tool_execution_section(results, findings))
     lines.extend(_metrics_section(results))
     lines.extend(_findings_sections(findings))
 
@@ -174,17 +174,28 @@ def _category_section(findings: list) -> list[str]:
     return lines
 
 
-def _tool_execution_section(results: list) -> list[str]:
-    """Generate the tool execution table."""
+def _tool_execution_section(results: list, findings: list) -> list[str]:
+    """Generate the tool execution table — with the per-tool severity
+    breakdown and the post-dedupe finding counts (the report's own
+    truth), not the raw tool-reported counts."""
+    by_tool: dict[str, int] = {}
+    sev_by_tool: dict[str, dict[str, int]] = {}
+    for f in findings:
+        by_tool[f.tool] = by_tool.get(f.tool, 0) + 1
+        sev = sev_by_tool.setdefault(f.tool, {})
+        sev[f.severity.name] = sev.get(f.severity.name, 0) + 1
     lines = [
         "## Tool execution",
         "",
-        "| Tool | Status | Duration (s) | Findings |",
-        "|------|--------|--------------|----------|",
+        "| Tool | Status | C | H | M | L | Findings |",
+        "|------|--------|---|---|---|---|----------|",
     ]
     for r in results:
+        sev = sev_by_tool.get(r.tool, {})
         lines.append(
-            f"| `{r.tool}` | {r.status} | {r.duration_sec:.1f} | {len(r.findings)} |"
+            f"| `{r.tool}` | {r.status} | {sev.get('CRITICAL', '–')} "
+            f"| {sev.get('HIGH', '–')} | {sev.get('MEDIUM', '–')} "
+            f"| {sev.get('LOW', '–')} | {by_tool.get(r.tool, 0)} |"
         )
     if any(r.error for r in results):
         lines.extend(["", "### Tool errors", ""])

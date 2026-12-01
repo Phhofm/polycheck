@@ -189,3 +189,57 @@ def test_reporters_unchanged_without_coverage(tmp_path: Path):
 
     assert "Coverage" not in md[0].read_text(encoding="utf-8")
     assert "coverage" not in payload
+
+
+def test_json_report_has_severity_by_tool(tmp_path: Path):
+    """The per-tool severity breakdown — the data the scan-report
+    graphic renders (C/H/M/L columns per tool, post-dedupe)."""
+    findings = [
+        Finding(tool="ruff", rule="I001", severity=Severity.LOW,
+                category=Category.LINT, message="m", file="a.py", line=1),
+        Finding(tool="ruff", rule="E501", severity=Severity.LOW,
+                category=Category.LINT, message="m", file="b.py", line=2),
+        Finding(tool="mypy", rule="attr-defined", severity=Severity.HIGH,
+                category=Category.TYPE, message="m", file="c.py", line=3),
+    ]
+    results = [
+        ToolResult(tool="ruff", status="ok", findings=findings[:2], duration_sec=0.1),
+        ToolResult(tool="mypy", status="ok", findings=findings[2:], duration_sec=0.2),
+    ]
+    written = render("json", tmp_path, findings, results, report_dir=tmp_path / "out")
+    payload = json.loads(written[0].read_text(encoding="utf-8"))
+    assert payload["summary"]["severity_by_tool"]["ruff"] == {"LOW": 2}
+    assert payload["summary"]["severity_by_tool"]["mypy"] == {"HIGH": 1}
+
+
+def test_json_report_tools_carry_final_count(tmp_path: Path):
+    """finding_count is what the tool reported (raw); final_count is
+    the post-dedupe truth the report's findings array carries. Both,
+    explicitly — the sonarless 1205-vs-1182 mismatch (live test #10)
+    must never be ambiguous again."""
+    findings = [
+        Finding(tool="ruff", rule="I001", severity=Severity.LOW,
+                category=Category.LINT, message="m", file="a.py", line=1),
+        Finding(tool="ruff", rule="E501", severity=Severity.LOW,
+                category=Category.LINT, message="m", file="b.py", line=2),
+    ]
+    raw_extra = Finding(tool="ruff", rule="E501", severity=Severity.LOW,
+                        category=Category.LINT, message="dupe", file="b.py", line=2)
+    results = [ToolResult(tool="ruff", status="ok",
+                          findings=[*findings, raw_extra], duration_sec=0.1)]
+    written = render("json", tmp_path, findings, results, report_dir=tmp_path / "out")
+    payload = json.loads(written[0].read_text(encoding="utf-8"))
+    tool = payload["tools"][0]
+    assert tool["finding_count"] == 3, "raw: what the tool reported"
+    assert tool["final_count"] == 2, "final: the post-dedupe report truth"
+
+
+def test_markdown_tool_table_has_severity_columns(tmp_path: Path):
+    findings = _findings()
+    results = _results()
+    written = render("markdown", tmp_path, findings, results,
+                     report_dir=tmp_path / "out")
+    md = written[0].read_text(encoding="utf-8")
+    assert "| Tool | Status | C | H | M | L | Findings |" in md
+    assert "| `ruff` |" in md and "| 1 |" in md, "ruff: 1 LOW finding"
+    assert "| `mypy` |" in md and "| 1 |" in md, "mypy: 1 HIGH finding"
