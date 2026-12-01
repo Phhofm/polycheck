@@ -65,6 +65,8 @@ LANGUAGES: tuple[Language, ...] = (
              ()),  # matched by file extension elsewhere
     Language("markdown", "Markdown",
              ()),  # matched by file extension elsewhere
+    Language("vue", "Vue",
+             ()),  # matched by file extension elsewhere
 )
 
 
@@ -133,6 +135,7 @@ _EXT_TO_LANG: dict[str, str] = {
     ".bash": "shell",
     ".md": "markdown",
     ".markdown": "markdown",
+    ".vue": "vue",
 }
 
 

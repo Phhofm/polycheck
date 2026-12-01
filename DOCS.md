@@ -232,6 +232,7 @@ disable:
 | Markdown | `markdownlint-cli2` | Markdown linter — docs rot: heading structure, duplicates, bare URLs, whitespace |
 | Markdown | `lychee` | Broken-link verifier for markdown/html (`deep` profile; offline degrades to local-link checks) |
 | Tests | `test-slop` | Flags assertion-less Python tests — a test that cannot fail proves nothing |
+| Vue | `vue-tsc` | TypeScript type checking including .vue SFCs — tsc defers where the project type-checks with it |
 | Tests | `coverage` | Runs `pytest` suite, reports untested modules (`deep` profile) |
 
 The JSON report's `summary.severity_by_tool` carries the per-tool

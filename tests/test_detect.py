@@ -102,6 +102,15 @@ def test_detect_ignores_vendored_extensions(tmp_path: Path):
     assert "python" not in slugs
 
 
+def test_detect_vue_from_nested_sfc(tmp_path: Path):
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "App.vue").write_text("<template><div/></template>\n")
+
+    slugs = {lang.slug for lang in detect(tmp_path)}
+
+    assert "vue" in slugs
+
+
 def test_detect_markdown_from_nested_doc(tmp_path: Path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "guide.md").write_text("# guide\n")

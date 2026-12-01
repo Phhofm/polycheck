@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.31 (2026-12-01)
+
+Added — **`vue-tsc` adapter: TypeScript type checking including .vue
+SFCs** (the biggest blind spot of Philip's own stack — the whole Ionic
+client's SFCs were invisible to the fleet):
+
+  * vue-tsc is the project's own type-checker (Ionic's build script
+    runs `vue-tsc && vite build`); the adapter runs it per subpackage
+    (tsconfig + a vue-tsc dependency + at least one .vue file).
+  * **tsc defers per subpackage** where the project type-checks with
+    vue-tsc — the superset covers the same .ts errors plus the SFCs,
+    so double-reporting is avoided by construction.
+  * Output format verified live: identical to tsc's
+    (`broken.vue(2,7): error TS2322: ...`) — the parser is shared with
+    TscTool. Seeded defect: a number assigned a string inside
+    `<script setup lang="ts">` — `ok findings: 1`.
+  * `vue` language detection added to `detect.py` (.vue anywhere).
+
+## 0.3.30 (2026-12-01)
 ## 0.3.30 (2026-12-01)
 
 Added — **per-tool severity breakdown in the reports** (triggered by

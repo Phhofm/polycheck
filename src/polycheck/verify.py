@@ -39,6 +39,7 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     "dependency-cruiser": 1,  # cycleA.js <-> cycleB.js, no-circular rule
     "ts-slop": 3,     # index-for-push + as-unknown-as + `: any` param in sloppy.ts
     "test-slop": 1,   # the unassertive test (a test that cannot fail proves nothing)
+    "vue-tsc": 1,     # the SFC type error (number assigned a string, inside <script setup lang="ts">)
     "markdownlint-cli2": 4,  # heading jump + duplicate heading + bare URL + trailing space
     "lychee": 1,      # README links to a deleted local file (network-free defect)
 }
@@ -413,6 +414,28 @@ jobs:
             "\n"
             "Link: https://example.com\n"
             "Trailing space \n",
+            encoding="utf-8",
+        )
+
+    if tool_name == "vue-tsc":
+        # vue-tsc seed: package.json declares the dep, tsconfig includes
+        # the SFC, and the SFC carries the type error. No vue import —
+        # the seeded repo has no node_modules to resolve against.
+        (repo / "package.json").write_text(
+            '{\n  "name": "v-verify",\n  "private": true,\n'
+            '  "devDependencies": {"vue-tsc": "^2.0.0"}\n}\n',
+            encoding="utf-8",
+        )
+        (repo / "tsconfig.json").write_text(
+            '{\n  "compilerOptions": {"target": "ES2022", "module": "ESNext", '
+            '"moduleResolution": "bundler", "strict": true, "noEmit": true},\n'
+            '  "include": ["*.vue", "*.ts"]\n}\n',
+            encoding="utf-8",
+        )
+        (repo / "broken.vue").write_text(
+            '<script setup lang="ts">\n'
+            'const count: number = "not a number";\n'
+            "</script>\n\n<template>\n  <div>{{ count }}</div>\n</template>\n",
             encoding="utf-8",
         )
 
