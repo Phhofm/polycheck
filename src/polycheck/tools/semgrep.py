@@ -37,11 +37,15 @@ class SemgrepTool(Tool):
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which("semgrep") is None:
             return []
-        # The "auto" config covers most common patterns without
+        # Pinned to the registry's p/default ruleset — measured live
+        # (2026-12-02): --config=auto's cold registry fetch took 9+
+        # minutes once; p/default is 4 s cold AND warm, and the seeded
+        # defect is still caught. Deterministic > adaptive.
+        # The pinned config covers most common patterns without
         # requiring users to download the full ruleset.
         cmd = [
             "semgrep", "scan",
-            "--config=auto",
+            "--config", "p/default",
             "--json",
             "--quiet",
             "--error",    # exit non-zero on findings so we can ignore the code
