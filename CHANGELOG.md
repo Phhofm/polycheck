@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.32 (2026-12-02)
+
+Added — **`docs-drift` adapter: README/DOCS claims verified against
+the repository** (mechanizes the doc-drift fixes Philip did by hand
+three times in one session):
+
+  * Every backtick-quoted repo path in README.md / DOCS.md must exist
+    (missing referenced file → MEDIUM) — paths are only considered
+    when they contain a slash, end in a known file extension, and are
+    not under a generated/vendored directory.
+  * A version badge (`version-X.Y.Z`) must match the version declared
+    in pyproject.toml / package.json (stale badge → MEDIUM).
+  * No external tool — pure Python, deterministic. The seed: a README
+    referencing a deleted file + a stale badge → 2 findings.
+  * Fleet: 28 bundled analyzers.
+
 ## 0.3.31 (2026-12-01)
 
 Added — **`vue-tsc` adapter: TypeScript type checking including .vue
