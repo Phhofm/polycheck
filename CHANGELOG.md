@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.34 (2026-12-02)
+
+Fixed — **the SonarQube server degraded under repeated scans** (ES
+request failures on the embedded Elasticsearch after a day of large
+scans — the server accumulated every scanned project's indexes):
+
+  * **The server is disposable infrastructure**: sonarless now deletes
+    the scan's project via the admin API after the issues are fetched —
+    the embedded ES never accumulates indexes, so repeated scans can't
+    exhaust it. The findings are already local before the cleanup.
+  * Cleanup failure is non-fatal: the fetched findings survive,
+    surfaced as a warning.
+  * The one-time server reset (restart + stale-project cleanup) stays
+    with the operator — the adapter prevents the accumulation going
+    forward, for every user.
+
+## 0.3.33 (2026-12-02)
+
+Fixed — **semgrep's `--config=auto` had a 9+ minute cold registry
+fetch** (found by a 20-minute-hanging self-scan; live-measured):
+pinned to the registry's `p/default` ruleset — 4 s cold AND warm, and
+the seeded defect stays detected under it. Deterministic latency beats
+adaptive fetches.
+
+## 0.3.32 (2026-12-02)
 ## 0.3.32 (2026-12-02)
 
 Added — **`docs-drift` adapter: README/DOCS claims verified against

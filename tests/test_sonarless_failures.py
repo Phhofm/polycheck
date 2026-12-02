@@ -276,3 +276,95 @@ def test_existing_scanner_properties_left_alone(monkeypatch, tmp_path: Path):
     tool.run(tmp_path)
 
     assert (tmp_path / "sonar-project.properties").read_text(encoding="utf-8") == before
+
+
+def test_project_is_deleted_after_the_issues_are_fetched(monkeypatch, tmp_path: Path):
+    """The SonarQube server is disposable infrastructure: after the
+    issues are fetched, the scan's project is deleted via the admin
+    API — the server never accumulates indexes (the ES failures under
+    repeated big scans, live 2026-12-02)."""
+    deleted: list[str] = []
+
+    def fake_get(url, **kwargs):
+        class _R:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                if "ce/activity" in url:
+                    from datetime import datetime, timezone
+                    now = datetime.now(timezone.utc).isoformat()
+                    return {"tasks": [{"status": "SUCCESS", "submittedAt": now}]}
+                return {"issues": [], "facets": [], "total": 0}
+
+        return _R()
+
+    def fake_delete(url, **kwargs):
+        deleted.append(url)
+        class _R:
+            status_code = 204
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {}
+        return _R()
+
+    monkeypatch.setattr("polycheck.tools.sonarless.subprocess.run",
+                        lambda cmd, **kw: type("P", (), {"returncode": 0,
+                                                         "stdout": "SonarQube scanning done",
+                                                         "stderr": ""})())
+    monkeypatch.setattr("requests.get", fake_get)
+    monkeypatch.setattr("requests.delete", fake_delete)
+    monkeypatch.setattr(sonarless, "_CE_POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(sonarless, "_CE_POLL_TIMEOUT_S", 1.0)
+
+    findings = SonarlessTool().run(tmp_path)
+
+    assert findings == []
+    assert any("/api/projects/delete" in u for u in deleted), (
+        "the scan's project must be cleaned up — the server stays pristine"
+    )
+
+
+def test_project_deletion_failure_is_non_fatal(monkeypatch, tmp_path: Path):
+    """The findings are already fetched — a failed cleanup must not
+    lose them; it surfaces as a warning, not an exception."""
+    import requests as _requests
+
+    def fake_get(url, **kwargs):
+        class _R:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                if "ce/activity" in url:
+                    from datetime import datetime, timezone
+                    now = datetime.now(timezone.utc).isoformat()
+                    return {"tasks": [{"status": "SUCCESS", "submittedAt": now}]}
+                return {"issues": [{"rule": "python:S930", "severity": "BLOCKER",
+                                    "type": "BUG", "component": "p:app.py",
+                                    "line": 3, "message": "bug"}], "total": 1}
+
+        return _R()
+
+    def fake_delete(url, **kwargs):
+        raise _requests.RequestException("es busy")
+
+    monkeypatch.setattr("polycheck.tools.sonarless.subprocess.run",
+                        lambda cmd, **kw: type("P", (), {"returncode": 0,
+                                                         "stdout": "SonarQube scanning done",
+                                                         "stderr": ""})())
+    monkeypatch.setattr("requests.get", fake_get)
+    monkeypatch.setattr("requests.delete", fake_delete)
+    monkeypatch.setattr(sonarless, "_CE_POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(sonarless, "_CE_POLL_TIMEOUT_S", 1.0)
+
+    findings = SonarlessTool().run(tmp_path)
+
+    assert len(findings) == 1, "the fetched findings survive the failed cleanup"

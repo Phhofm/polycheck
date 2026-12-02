@@ -130,7 +130,28 @@ class SonarlessTool(Tool):
             if created:
                 (repo / "sonar-project.properties").unlink(missing_ok=True)
         self._await_analysis(repo.name, scan_started)
-        return self._query_issues(repo.name)
+        findings = self._query_issues(repo.name)
+        # The server is disposable infrastructure: after the issues are
+        # fetched the project is deleted, so the embedded ES never
+        # accumulates indexes across scans (the ES failures under
+        # repeated big scans, live 2026-12-02). Cleanup failure is
+        # non-fatal — the findings are already local.
+        try:
+            import requests as _requests
+            from requests.auth import HTTPBasicAuth
+
+            _requests.delete(
+                f"http://localhost:{SONAR_PORT}/api/projects/delete",
+                params={"project": repo.name},
+                auth=HTTPBasicAuth(SONAR_USER, SONAR_PASS),
+                timeout=30,
+            ).raise_for_status()
+        except _requests.RequestException as exc:
+            self._last_warning = (
+                f"sonarless: the scan project '{repo.name}' could not be "
+                f"cleaned up: {exc}"
+            )
+        return findings
 
     def _ensure_scanner_properties(self, repo: Path) -> bool:
         """Write the default sonar-project.properties when the repo has

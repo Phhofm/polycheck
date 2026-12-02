@@ -17,7 +17,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 ## How It Works
 
 ```text
-  repo ──▶ 25 deterministic analyzers ──▶ polycheck-report.{md,json,sarif}
+  repo ──▶ 28 bundled analyzers ──▶ polycheck-report.{md,json,sarif}
                                                                │
                                                                ▼
                                           LLM triages findings + baseline / suppress
