@@ -38,7 +38,7 @@ def test_eslint_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.eslint.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     EslintTool().run(tmp_path)
 
@@ -58,7 +58,7 @@ def test_eslint_falls_back_to_npx_with_eslint_arg(monkeypatch, tmp_path: Path):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.eslint.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     EslintTool().run(tmp_path)
 
@@ -179,7 +179,7 @@ def test_gitleaks_surfaces_real_failures_as_errors(monkeypatch, tmp_path: Path):
 
 def _fake_ruff(monkeypatch, tmp_path: Path, items: list):
     monkeypatch.setattr(
-        "polycheck.tools.ruff.subprocess.run",
+        "polycheck.tools.base.subprocess.run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(
             cmd, 0, stdout=json.dumps(items), stderr="",
         ),
@@ -221,7 +221,7 @@ def test_mypy_parses_show_column_output(monkeypatch, tmp_path: Path):
         lambda name: "/usr/local/bin/mypy" if name == "mypy" else None,
     )
     monkeypatch.setattr(
-        "polycheck.tools.mypy.subprocess.run",
+        "polycheck.tools.base.subprocess.run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(
             cmd, 1,
             stdout="app.py:3:10: error: Incompatible types in assignment "
@@ -670,7 +670,7 @@ def test_mypy_scans_only_project_files(tmp_path: Path, monkeypatch):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.mypy.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     MypyTool().run(tmp_path)
 
@@ -691,7 +691,7 @@ def test_eslint_scans_only_project_files(tmp_path: Path, monkeypatch):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.eslint.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     EslintTool().run(tmp_path)
 
@@ -917,7 +917,7 @@ def test_mypy_receives_extra_args_from_config(tmp_path: Path, monkeypatch):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.mypy.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     MypyTool(config=cfg).run(tmp_path)
 

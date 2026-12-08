@@ -7,11 +7,10 @@ ruff emits JSON when given ``--output-format=json``. Each item has
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, run_tool
 
 # Bug-shaped rules that survive the default MEDIUM severity filter:
 # F821 undefined name and F811 redefinition break at runtime.
@@ -42,16 +41,15 @@ class RuffTool(Tool):
 
     def run(self, repo: Path) -> list[Finding]:
         cmd = ["ruff", "check", "--output-format=json", "--no-fix", *self.extra_args(), "."]
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        # ruff returns non-zero when findings exist; that's normal.
+        # ruff: 0 = clean, 1 = findings, anything else = crashed or a
+        # broken config - surface it, never parse failure as silence.
+        out = run_tool(cmd, repo, tool=self.name, ok_codes=(0, 1), timeout=300)
         if not out.stdout.strip():
             return []
         try:
             items = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as e:
+            raise RuntimeError(f"{self.name}: invalid JSON output: {e}") from e
 
         findings: list[Finding] = []
         for item in items:

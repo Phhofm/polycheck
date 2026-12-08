@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.35 - 2026-12-08
+
+### Changed
+
+  * Adapter failure surfacing: ruff, semgrep, mypy and eslint now route
+    through ``run_tool`` with their real exit-code contracts (0 = clean,
+    1 = findings, anything else raises) — a crashed or misconfigured
+    analyzer surfaces as a tool error instead of silently parsing as a
+    clean run. Invalid JSON output raises too.
+  * vulture: an empty stdout with a traceback in stderr raises instead
+    of passing as clean (vulture's exit code is the finding count and
+    carries no error signal).
+  * depcheck: findings parse from stdout only; stderr error text can no
+    longer become phantom dependency findings.
+  * finding.fingerprint docstring now states the real dedup semantics
+    (per-tool; cross-tool merging would need rule normalization).
+
+Validation:
+  * 363 unit tests pass (8 new crash-surfacing tests with stubbed
+    analyzers; the false-clean path is covered for five adapters)
+  * Self-lints clean (ruff + mypy)
 ## 0.3.34 (2026-12-02)
 
 Fixed — **the SonarQube server degraded under repeated scans** (ES

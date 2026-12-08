@@ -96,8 +96,11 @@ class Finding:
         return loc
 
     def fingerprint(self) -> str:
-        """Stable identity for cross-tool deduplication. Two findings with
-        the same fingerprint are likely the same defect seen by two tools.
+        """Stable identity for deduplication, scoped per tool: identical
+        findings from repeated or overlapping runs of the same tool
+        collapse. Cross-tool merging would need rule normalization
+        (ruff F401 vs pylint W0611 never share a rule id) and is out of
+        scope by design.
         """
         return f"{self.tool}|{self.rule}|{self.file or ''}|{self.line or 0}|{self.column or 0}"
 

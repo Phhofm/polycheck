@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, run_tool
 
 _SEVERITY_MAP = {
     "INFO": Severity.INFO,
@@ -58,15 +57,15 @@ class SemgrepTool(Tool):
             "--exclude=dist/**",
             "--exclude=vendor/**",
         ]
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=600
-        )
+        # semgrep: 0 = clean, 1 = findings, anything else = crashed or a
+        # broken config - surface it, never parse failure as silence.
+        out = run_tool(cmd, repo, tool=self.name, ok_codes=(0, 1), timeout=600)
         if not out.stdout.strip():
             return []
         try:
             data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return []
+        except json.JSONDecodeError as e:
+            raise RuntimeError(f"{self.name}: invalid JSON output: {e}") from e
 
         findings: list[Finding] = []
         for r in data.get("results", []):

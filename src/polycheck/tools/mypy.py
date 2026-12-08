@@ -11,11 +11,10 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, iter_source_files
+from .base import Tool, iter_source_files, run_tool
 
 # mypy's "file:line[:col]: severity: message" line. The optional error
 # code in brackets is parsed separately. The column is optional because
@@ -52,10 +51,9 @@ class MypyTool(Tool):
         cmd = ["mypy", "--no-error-summary", "--show-column", *self.extra_args(), *files]
         if shutil.which("mypy") is None:
             return []
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        # mypy exits non-zero on findings; we ignore the exit code.
+        # mypy: 0 = clean, 1 = findings, 2 = fatal error - surface the
+        # fatal case, never parse failure as silence.
+        out = run_tool(cmd, repo, tool=self.name, ok_codes=(0, 1), timeout=300)
         text = out.stdout + "\n" + out.stderr
         return self._parse(text)
 

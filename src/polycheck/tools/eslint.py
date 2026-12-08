@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
@@ -20,6 +19,7 @@ from .base import (
     iter_source_files,
     npx_command,
     prefix_subpackage,
+    run_tool,
 )
 
 
@@ -69,15 +69,15 @@ class EslintTool(Tool):
                 cmd = ["eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
             else:
                 cmd = [*npx_command(), "eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
-            out = subprocess.run(
-                cmd, cwd=pkg_dir, capture_output=True, text=True, timeout=300
-            )
+            # eslint: 0 = clean, 1 = lint errors, 2 = fatal (bad config,
+            # crash) - surface the fatal case per subpackage.
+            out = run_tool(cmd, pkg_dir, tool=self.name, ok_codes=(0, 1), timeout=300)
             if not out.stdout.strip():
                 continue
             try:
                 data = json.loads(out.stdout)
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as e:
+                raise RuntimeError(f"{self.name}: invalid JSON output: {e}") from e
             batch = self._parse(data)
             prefix_subpackage(batch, sub)
             findings.extend(batch)

@@ -59,8 +59,12 @@ class VultureTool(Tool):
         )
         # vulture exits with the *number of findings* (capped), so 0 means
         # clean, >=1 means findings exist — the exit code carries no error
-        # signal. Parse stdout whenever there is any.
+        # signal. Empty stdout is only silence if there is no traceback;
+        # a crash prints one and must surface, not pass as clean.
         if not out.stdout.strip():
+            if "Traceback (most recent call last)" in out.stderr:
+                detail = out.stderr.strip().splitlines()[-1][:300]
+                raise RuntimeError(f"{self.name} crashed: {detail}")
             return []
         return self._parse(out.stdout)
 

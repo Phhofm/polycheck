@@ -44,7 +44,9 @@ class DepcheckTool(Tool):
                 cmd, cwd=repo / sub, capture_output=True, text=True, timeout=300
             )
             # depcheck reports package names, not paths - no prefixing.
-            findings.extend(self._parse(out.stdout + "\n" + out.stderr))
+            # Findings go to stdout; stderr is error text and must not be
+            # mis-parsed into phantom dependency findings.
+            findings.extend(self._parse(out.stdout))
         return findings
 
     @staticmethod

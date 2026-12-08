@@ -238,7 +238,7 @@ def test_semgrep_reads_start_from_result_level(monkeypatch, tmp_path: Path):
         lambda name: "/usr/bin/semgrep" if name == "semgrep" else None,
     )
     monkeypatch.setattr(
-        "polycheck.tools.semgrep.subprocess.run",
+        "polycheck.tools.base.subprocess.run",
         lambda cmd, **kw: subprocess.CompletedProcess(
             cmd, 0, stdout=json.dumps(payload), stderr="",
         ),
