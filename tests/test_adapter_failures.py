@@ -17,6 +17,13 @@ from polycheck.tools.ruff import RuffTool
 from polycheck.tools.semgrep import SemgrepTool
 from polycheck.tools.vulture import VultureTool
 
+# The stubs are POSIX shell scripts (#/bin/sh shebangs) - Windows cannot
+# exec them. The failure-surfacing code under test (run_tool's exit-code
+# contract) is platform-neutral; only the stub mechanism is POSIX.
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX shell-script stubs"
+)
+
 
 def stub_bin(home: Path, name: str, body: str) -> None:
     d = home / "bin"
