@@ -10,7 +10,7 @@ A polyglot static-analysis pipeline and MCP server that lets deterministic analy
 
 polycheck started when a teammate's *"Bug Hunting with Claude Code"* post concluded: massive tokens burned, barely anything usable came out. The counter-proposal was simple — don't let the LLM spray-and-pray at your codebase; let deterministic analyzers do the cheap exhaustive pass and hand the LLM only verified findings to triage.
 
-AI coding agents degrade codebases over iterative tasks: *SlopCodeBench* ([arXiv:2603.24755](https://arxiv.org/abs/2603.24755)) measured structural erosion rising in **77%** of trajectories and verbosity in **75.5%** — even while tests stay green. Prompting the agent to write cleaner code does not stop the degradation rate.
+AI coding agents degrade codebases over iterative tasks: *SlopCodeBench* ([arXiv:2603.24755](https://arxiv.org/abs/2603.24755)) measured structural erosion rising in **80%** of trajectories and verbosity in **89.8%**. Prompting the agent to write cleaner code improves the initial quality but does not stop the degradation rate.
 
 Static analyzers catch what prompts miss, and handing an LLM a structured findings list costs a fraction of having it re-read your whole repo.
 
