@@ -1,0 +1,575 @@
+"""Scan history + the static dashboard.
+
+Every run appends a snapshot to ``<report-dir>/history/<ts>.json`` and
+updates ``<report-dir>/scan-index.json``. The dashboard generator turns
+the latest snapshot + the index into a static ``dashboard.html`` (the
+Signal design, data embedded — no server, no CORS, and the embedded
+``window.__PC_DATA__`` blob is what scripts and LLMs read directly; the
+visual page is for humans, the data is for machines).
+
+Deltas are fingerprint-based (``tool|rule|file|line|column``, the same
+identity the dedupe uses) and computed at snapshot time against the
+previous entry, so the index is self-contained.
+"""
+from __future__ import annotations
+
+import html as html_mod
+import json
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .finding import fingerprint as _finding_fingerprint
+
+SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+SEV_SHORT = {"CRITICAL": "CRIT", "HIGH": "HIGH", "MEDIUM": "MED", "LOW": "LOW", "INFO": "INFO"}
+
+
+# --------------------------------------------------------------------------
+# history
+
+def _tool_row(r) -> dict:
+    """Normalize the two result shapes: ToolResult (real runs — `tool`
+    is the name string, `findings` is the finding list) and
+    ToolVerification (verify-tools — `findings` is a count)."""
+    name = r.tool if isinstance(r.tool, str) else getattr(r.tool, "name", "?")
+    findings = getattr(r, "findings", 0)
+    count = len(findings) if isinstance(findings, list) else (findings or 0)
+    return {
+        "name": name,
+        "status": getattr(r, "status", ""),
+        "findings": count,
+        "duration_sec": round(getattr(r, "duration_sec", 0.0) or 0.0, 2),
+    }
+
+
+def snapshot_history(
+    report_dir: Path,
+    findings: list,
+    results: list,
+    coverage: dict | None,
+    profile: str | None = None,
+    repo: str = "",
+) -> dict:
+    """Append a snapshot + index entry; returns the index entry."""
+    report_dir = Path(report_dir)
+    history_dir = report_dir / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = ts
+    n = 1
+    while (history_dir / f"{ts}.json").exists():
+        n += 1
+        ts = f"{base}-{n}"
+
+    by_sev: Counter = Counter(f.severity.name for f in findings)
+    snap: dict[str, Any] = {
+        "ts": ts,
+        "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M"),
+        "profile": profile or "default",
+        "repo": repo,
+        "total": len(findings),
+        "by_severity": dict(by_sev),
+        "tools": [_tool_row(r) for r in results],
+        "coverage": coverage,
+        # full findings with fingerprints — the delta and the dashboard
+        # read from here; JSON reports stay untouched.
+        "findings": [
+            {
+                "tool": f.tool,
+                "rule": f.rule,
+                "severity": f.severity.name,
+                "file": f.file,
+                "line": f.line,
+                "fingerprint": f.fingerprint(),
+                "message": f.message,
+            }
+            for f in findings
+        ],
+    }
+    (history_dir / f"{ts}.json").write_text(
+        json.dumps(snap, ensure_ascii=False), encoding="utf-8"
+    )
+
+    index = load_index(report_dir)
+    prev_total = index[-1]["total"] if index else 0
+    prev_fps = _entry_fingerprints(report_dir, index[-1]) if index else []
+    snap_findings: list[dict[str, Any]] = snap["findings"]
+    new, fixed = delta_fingerprints(
+        [f["fingerprint"] for f in snap_findings], prev_fps
+    )
+    entry = {
+        "ts": ts,
+        "ts_display": snap["ts_display"],
+        "file": f"history/{ts}.json",
+        "profile": snap["profile"],
+        "repo": repo,
+        "total": len(findings),
+        "by_severity": dict(by_sev),
+        "tools": snap["tools"],
+        "new": new,
+        "fixed": fixed,
+        "prev_total": prev_total,
+    }
+    index.append(entry)
+    (report_dir / "scan-index.json").write_text(
+        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return entry
+
+
+def load_index(report_dir: Path) -> list[dict]:
+    idx = Path(report_dir) / "scan-index.json"
+    if not idx.exists():
+        return []
+    return json.loads(idx.read_text(encoding="utf-8"))
+
+
+def _entry_fingerprints(report_dir: Path, entry: dict) -> list[str]:
+    snap_file = Path(report_dir) / entry["file"]
+    if not snap_file.exists():
+        return []
+    snap = json.loads(snap_file.read_text(encoding="utf-8"))
+    return [f["fingerprint"] for f in snap.get("findings", [])]
+
+
+def delta_fingerprints(current: list[str], previous: list[str]) -> tuple[int, int]:
+    """(new, fixed) between two fingerprint sets — new = only in current,
+    fixed = only in previous."""
+    cur, prev = set(current), set(previous)
+    return len(cur - prev), len(prev - cur)
+
+
+# --------------------------------------------------------------------------
+# dashboard
+
+def _esc(s: Any) -> str:
+    return html_mod.escape(str(s), quote=True)
+
+
+def _js(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+
+
+def generate_dashboard(report_dir: Path, project: str = "") -> Path:
+    """Generate dashboard.html from the latest snapshot + index."""
+    report_dir = Path(report_dir)
+    index = load_index(report_dir)
+    if not index:
+        raise FileNotFoundError(f"no scan history under {report_dir}")
+    latest = json.loads((report_dir / index[-1]["file"]).read_text(encoding="utf-8"))
+    return _write_dashboard(report_dir, latest, index, project or latest.get("repo", ""))
+
+
+def _next_action(total: int, has_history: bool) -> tuple[str, str]:
+    if total == 0 and has_history:
+        label = "ESCALATION WINDOW"
+        text = (
+            "Deterministic layer clean — logic and auth-flow issues are outside "
+            "static templates. Next rung: LLM-assisted code review, then dynamic "
+            "testing against a local instance."
+        )
+        return label, text
+    if total == 0:
+        return (
+            "NOTHING PENDING",
+            "Clean scan. Re-scan after changes — polycheck --diff reports only "
+            "new findings against the baseline.",
+        )
+    return (
+        "TRIAGE",
+        "Triage with your LLM — work the CRITICAL findings first, then HIGH by "
+        "cluster. The LOW tail is baseline material, not homework.",
+    )
+
+
+def _findings_rows(snapshot: dict, cap: int = 600) -> list[dict]:
+    """Embedded findings: CRITICAL/HIGH in full, then MEDIUM up to the cap."""
+    rows = [f for f in snapshot["findings"] if f["severity"] in ("CRITICAL", "HIGH")]
+    rest = [f for f in snapshot["findings"] if f["severity"] not in ("CRITICAL", "HIGH")]
+    rest.sort(key=lambda f: (SEV_ORDER.get(f["severity"], 9), f["tool"], f["file"] or ""))
+    return (rows + rest)[:cap]
+
+
+def _write_dashboard(
+    report_dir: Path, snap: dict, index: list[dict], project: str
+) -> Path:
+    total = snap["total"]
+    sev = snap.get("by_severity", {})
+    has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
+    label, action = _next_action(total, has_history)
+    rows = _findings_rows(snap)
+    counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
+    tools = snap.get("tools", [])
+    ok_n = sum(1 for t in tools if t["status"] == "ok")
+    err_n = sum(1 for t in tools if t["status"] in ("error", "timeout"))
+    na_n = sum(1 for t in tools if t["status"] == "not-applicable")
+    hist_rows = list(reversed(index[-12:]))
+
+    parts: list[str] = []
+    for f in rows:
+        short = SEV_SHORT.get(f["severity"], "?")
+        parts.append(
+            f'<tr data-sev="{f["severity"]}"><td><span class="chip {f["severity"].lower()}">{short}</span></td>'
+            f'<td class="mono">{_esc(f["tool"])} · {_esc(f["rule"])}</td>'
+            f'<td class="mono">{_esc(f["file"] or "")}{(":" + str(f["line"])) if f["line"] else ""}</td>'
+            f'<td class="msg">{_esc(f["message"][:160])}</td></tr>'
+        )
+    finding_rows = "\n".join(parts) or '<tr><td colspan="4" class="dim">no findings</td></tr>'
+
+    tool_rows = "\n".join(
+        f'<tr><td class="mono">{_esc(t["name"])}</td>'
+        f'<td><span class="chip t-{_esc(t["status"])}">{_esc(t["status"].upper())}</span></td>'
+        f'<td class="num">{t["findings"]}</td><td class="num">{t["duration_sec"]} s</td></tr>'
+        for t in tools
+    ) or '<tr><td colspan="4" class="dim">no tool results in this snapshot</td></tr>'
+
+    hist_html = "\n".join(
+        f'<tr><td class="mono">{_esc(e["ts_display"])}</td><td class="mono">{_esc(e["profile"])}</td>'
+        f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
+        f'<td class="num">{e.get("by_severity", {}).get("HIGH", 0)}</td>'
+        f'<td class="num"><span class="f">{e.get("new", 0)}</span> new / <span class="g">{e.get("fixed", 0)}</span> fixed</td></tr>'
+        for e in hist_rows
+    )
+
+    sev_counts = ", ".join(f"{k} {v:,}" for k, v in counts.items())
+    filter_chips = f'<button class="fchip" data-sev="ALL">ALL {total:,}</button>' + "".join(
+        f'<button class="fchip" data-sev="{k}">{SEV_SHORT[k]} {counts[k]:,}</button>'
+        for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+        if counts.get(k)
+    )
+
+    data = {
+        "project": project,
+        "ts": snap["ts"],
+        "ts_display": snap["ts_display"],
+        "profile": snap["profile"],
+        "total": total,
+        "by_severity": counts,
+        "tools": tools,
+        "history": hist_rows,
+        "findings_embedded": len(rows),
+        "findings_total": total,
+    }
+
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>polycheck — {_esc(project or "scan")}</title>
+<style>
+  :root{{
+    --bg:#0c0c0e; --line:#232328; --line-soft:#1b1b1f;
+    --text:#e8e6e1; --muted:#8f8d86; --dim:#5c5a55;
+    --amber:#f0b429; --crit:#ff5d5d; --high:#ff9440; --low:#8f8d86;
+    --ok:#58a66b;
+    --mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;
+    --sans:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
+  }}
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  body{{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.5}}
+  .wrap{{max-width:1180px;margin:0 auto;padding:0 28px 60px}}
+  header{{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;border-bottom:1px solid var(--line)}}
+  .wordmark{{font-weight:800;font-size:20px;letter-spacing:-.02em}}
+  .wordmark::after{{content:"";display:inline-block;width:9px;height:9px;background:var(--amber);margin-left:3px}}
+  .ver{{font-family:var(--mono);font-size:12px;color:var(--muted)}}
+  .proj{{margin-left:auto;font-family:var(--mono);font-size:13px;color:var(--muted)}}
+  .proj b{{color:var(--text);font-weight:600}}
+  .state{{display:flex;border:1px solid var(--line);border-top:none;font-family:var(--mono);font-size:11px;overflow-x:auto}}
+  .state span{{padding:7px 14px;color:var(--dim);white-space:nowrap;border-right:1px solid var(--line-soft)}}
+  .state .here{{color:var(--amber);background:#17130a}}
+  .hero{{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);border-bottom:1px solid var(--line)}}
+  .hero-left{{padding:30px 34px 30px 0}}
+  .total{{font-family:var(--mono);font-weight:700;font-size:84px;line-height:1;color:var(--amber);letter-spacing:-.03em}}
+  .total small{{font-size:20px;color:var(--muted);font-weight:400;letter-spacing:0}}
+  .stateline{{margin-top:10px;color:var(--muted)}}
+  .stateline b{{color:var(--text)}}
+  .next{{margin-top:16px;border-left:3px solid var(--amber);padding:8px 0 8px 14px}}
+  .next .label{{font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:.08em}}
+  .next p{{margin-top:3px}}
+  .hero-right{{padding:30px 0 30px 34px;border-left:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--muted);line-height:1.9}}
+  .hero-right b{{color:var(--text)}}
+  .kpis{{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}}
+  .kpi{{padding:18px 18px 16px;border-right:1px solid var(--line-soft)}}
+  .kpi:last-child{{border-right:none}}
+  .kpi .n{{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:-.02em}}
+  .kpi .l{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--muted);margin-top:2px}}
+  .kpi.crit .n{{color:var(--crit)}} .kpi.high .n{{color:var(--high)}}
+  .kpi.med .n{{color:var(--amber)}} .kpi.low .n{{color:var(--low)}}
+  h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
+  table{{width:100%;border-collapse:collapse;font-size:13.5px}}
+  th{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:left;font-weight:400;padding:0 10px 8px 0}}
+  td{{padding:7px 10px 7px 0;border-top:1px solid var(--line-soft);vertical-align:top}}
+  td.mono,.mono{{font-family:var(--mono);font-size:12.5px}}
+  td.msg{{font-size:13px}}
+  .num{{text-align:right;font-family:var(--mono)}} th.num{{text-align:right}}
+  .chip{{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.08em;padding:2px 7px;border:1px solid}}
+  .chip.critical{{color:var(--crit);border-color:#4a2424}}
+  .chip.high{{color:var(--high);border-color:#4a3320}}
+  .chip.medium{{color:var(--amber);border-color:#4a3d1a}}
+  .chip.low{{color:var(--low);border-color:#33333a}}
+  .chip.info{{color:#6e7681;border-color:#26303a}}
+  .chip.t-ok{{color:var(--ok);border-color:#2c4a36}}
+  .chip.t-error,.chip.t-timeout{{color:var(--crit);border-color:#4a2424}}
+  .chip.t-no-findings,.chip.t-not-installed{{color:#6e7681;border-color:#26303a}}
+  .chip.t-not-applicable,.chip.t-skipped{{color:var(--dim);border-color:#232328}}
+  .f{{color:var(--crit)}} .g{{color:var(--ok)}}
+  .cols{{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:36px}}
+  .start .head{{display:flex;gap:8px;align-items:baseline}}
+  .start .loc{{font-family:var(--mono);font-size:11px;color:var(--dim)}}
+  .start .msg{{font-size:13px;color:var(--text);margin-top:2px}}
+  .start>div{{padding:9px 0;border-top:1px solid var(--line-soft)}}
+  .start>div:first-of-type{{border-top:none}}
+  .filters{{display:flex;gap:8px;margin:10px 0 12px;flex-wrap:wrap}}
+  .fchip{{font-family:var(--mono);font-size:11px;padding:3px 10px;border:1px solid var(--line);color:var(--muted);cursor:pointer;background:none}}
+  .fchip.on{{color:var(--amber);border-color:#8a6d1f;background:#17130a}}
+  .dim{{color:var(--dim)}}
+  footer{{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11px;color:var(--dim);line-height:1.8}}
+  @media (max-width:900px){{.hero,.cols{{grid-template-columns:1fr}}.hero-right{{border-left:none;padding-left:0}}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="wordmark">polycheck</span>
+  <span class="ver">v{_esc(snap.get("polycheck_version", "0.3.36"))} · {_esc(snap["profile"])} profile</span>
+  <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
+</header>
+<div class="state">
+  <span>never scanned</span><span>▸</span>
+  <span class="here">{"escalation window" if label == "ESCALATION WINDOW" else ("clean" if total == 0 else "scanned · findings open")}</span><span>▸</span>
+  <span>triaged / baselined</span><span>▸</span>
+  <span>fixed</span><span>▸</span>
+  <span>rescan clean</span><span>▸</span>
+  <span>escalation window</span>
+</div>
+<div class="hero">
+  <div class="hero-left">
+    <div class="total">{total:,} <small>findings</small></div>
+    <p class="stateline">Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
+    <div class="next">
+      <div class="label">{_esc(label)}</div>
+      <p>{_esc(action)}</p>
+    </div>
+  </div>
+  <div class="hero-right">
+    <div><b>Severity</b> {sev_counts}</div>
+    <div><b>Tools</b> {ok_n} ok · {err_n} error · {na_n} not applicable</div>
+    <div><b>Data</b> polycheck-report.json · scan-index.json · history/</div>
+    <div><b>For LLMs</b> window.__PC_DATA__ (embedded) or the JSON report</div>
+  </div>
+</div>
+<div class="kpis">
+  <div class="kpi crit"><div class="n">{counts["CRITICAL"]:,}</div><div class="l">CRITICAL</div></div>
+  <div class="kpi high"><div class="n">{counts["HIGH"]:,}</div><div class="l">HIGH</div></div>
+  <div class="kpi med"><div class="n">{counts["MEDIUM"]:,}</div><div class="l">MEDIUM</div></div>
+  <div class="kpi low"><div class="n">{counts["LOW"]:,}</div><div class="l">LOW</div></div>
+  <div class="kpi"><div class="n">{counts["INFO"]:,}</div><div class="l">INFO</div></div>
+</div>
+<div class="cols">
+  <div>
+    <h2>Tools</h2>
+    <table>
+      <tr><th>tool</th><th>status</th><th class="num">findings</th><th class="num">time</th></tr>
+      {tool_rows}
+    </table>
+  </div>
+  <div>
+    <h2>Start here</h2>
+    <div class="start">
+      {"".join(
+        f'<div><div class="head"><span class="chip {f["severity"].lower()}">{SEV_SHORT[f["severity"]]}</span>'
+        f'<span class="loc">{_esc(f["tool"])} · {_esc(f["rule"])}</span></div>'
+        f'<div class="msg">{_esc(f["file"] or "")}{(":" + str(f["line"])) if f["line"] else ""} — {_esc(f["message"][:140])}</div></div>'
+        for f in _findings_rows(snap)[:6]
+      ) or '<div class="dim">no findings — nothing to start with</div>'}
+    </div>
+    <h2>Scan history (latest {len(hist_rows)})</h2>
+    <table>
+      <tr><th>when</th><th>profile</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
+      {hist_html or '<tr><td colspan="6" class="dim">first scan — history starts here</td></tr>'}
+    </table>
+  </div>
+</div>
+<h2>Findings ({len(rows):,} of {total:,} embedded — CRITICAL/HIGH in full, full list in polycheck-report.json)</h2>
+<div class="filters">{filter_chips}</div>
+<table id="ftable">
+  <tr><th>sev</th><th>tool · rule</th><th>location</th><th>message</th></tr>
+  {finding_rows}
+</table>
+<footer>
+  generated from scan history · static page, no server · open findings = not baselined ·
+  for LLMs and scripts: window.__PC_DATA__ or polycheck-report.json
+</footer>
+</div>
+<script>window.__PC_DATA__ = {_js(data)};</script>
+<script>
+document.querySelectorAll('.fchip').forEach(function(b){{
+  b.addEventListener('click', function(){{
+    document.querySelectorAll('.fchip').forEach(function(x){{x.classList.remove('on')}});
+    b.classList.add('on');
+    var sev = b.dataset.sev;
+    document.querySelectorAll('#ftable tr[data-sev]').forEach(function(tr){{
+      tr.style.display = (sev === 'ALL' || tr.dataset.sev === sev) ? '' : 'none';
+    }});
+  }});
+}});
+document.querySelector('.fchip').classList.add('on');
+</script>
+</body>
+</html>
+"""
+    out = report_dir / "dashboard.html"
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
+def generate_projects_index(root: Path) -> Path | None:
+    """Write index.html listing every subdirectory that has scan history."""
+    root = Path(root)
+    projects = []
+    for sub in sorted(p for p in root.iterdir() if p.is_dir()):
+        index = load_index(sub)
+        if not index:
+            continue
+        latest = index[-1]
+        projects.append(
+            {
+                "name": sub.name,
+                "last": latest.get("ts_display", ""),
+                "total": latest.get("total", 0),
+                "crit": latest.get("by_severity", {}).get("CRITICAL", 0),
+                "high": latest.get("by_severity", {}).get("HIGH", 0),
+                "dashboard": f"{sub.name}/dashboard.html",
+            }
+        )
+    if not projects:
+        return None
+    cards = "\n".join(
+        f'<a class="card" href="{_esc(p["dashboard"])}">'
+        f'<div class="pname">{_esc(p["name"])}</div>'
+        f'<div class="pmeta">last scan {_esc(p["last"])}</div>'
+        f'<div class="pnum"><span class="crit">{p["crit"]}</span> crit · <span class="high">{p["high"]}</span> high · {p["total"]:,} total</div>'
+        f'<div class="pnext">open dashboard →</div></a>'
+        for p in projects
+    )
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>polycheck — projects</title>
+<style>
+  :root{{
+    --bg:#0c0c0e; --line:#232328; --text:#e8e6e1; --muted:#8f8d86;
+    --amber:#f0b429; --crit:#ff5d5d; --high:#ff9440;
+    --mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;
+    --sans:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
+  }}
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  body{{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.5;padding:34px 30px 60px}}
+  .wrap{{max-width:1080px;margin:0 auto}}
+  .wordmark{{font-weight:800;font-size:20px}}
+  .wordmark::after{{content:"";display:inline-block;width:9px;height:9px;background:var(--amber);margin-left:3px}}
+  .sub{{color:var(--muted);font-family:var(--mono);font-size:12px;margin:6px 0 26px}}
+  .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}}
+  .card{{display:block;border:1px solid var(--line);padding:18px 20px;text-decoration:none;color:var(--text);background:#131316}}
+  .card:hover{{border-color:var(--amber)}}
+  .pname{{font-weight:700;font-size:16px}}
+  .pmeta{{font-family:var(--mono);font-size:11px;color:var(--muted);margin:4px 0 10px}}
+  .pnum{{font-family:var(--mono);font-size:13px}}
+  .pnum .crit{{color:var(--crit)}} .pnum .high{{color:var(--high)}}
+  .pnext{{font-family:var(--mono);font-size:11px;color:var(--amber);margin-top:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="wordmark">polycheck</div>
+<div class="sub">projects with scan history — open a project dashboard</div>
+<div class="grid">
+{cards}
+</div>
+</div>
+</body>
+</html>
+"""
+    out = root / "index.html"
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
+def ingest_report_json(report_dir: Path, repo: str = "") -> dict:
+    """Turn an existing polycheck-report.json into the first history
+    snapshot — the migration path for report directories created before
+    0.3.37 (e.g. field runs). Fingerprints are recomputed here: the JSON
+    report serializes findings without them."""
+    report_dir = Path(report_dir)
+    report_file = report_dir / "polycheck-report.json"
+    if not report_file.exists():
+        raise FileNotFoundError(f"no polycheck-report.json under {report_dir}")
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+
+    findings: list[dict] = []
+    for f in report.get("findings", []):
+        findings.append(
+            {
+                "tool": f.get("tool", ""),
+                "rule": f.get("rule", ""),
+                "severity": f.get("severity", "INFO"),
+                "file": f.get("file"),
+                "line": f.get("line"),
+                "fingerprint": _finding_fingerprint(
+                    f.get("tool", ""), f.get("rule", ""),
+                    f.get("file"), f.get("line"), f.get("column") or 0,
+                ),
+                "message": f.get("message", ""),
+            }
+        )
+    by_sev = Counter(f["severity"] for f in findings)
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    snap = {
+        "ts": ts,
+        "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M"),
+        "profile": (report.get("coverage") or {}).get("profile", "default"),
+        "repo": repo or report.get("repo", ""),
+        "total": len(findings),
+        "by_severity": dict(by_sev),
+        "tools": [
+            {
+                "name": t.get("name", ""),
+                "status": t.get("status", ""),
+                "findings": t.get("final_count", t.get("finding_count", 0)),
+                "duration_sec": round(t.get("duration_sec", 0.0) or 0.0, 2),
+            }
+            for t in report.get("tools", [])
+        ],
+        "coverage": report.get("coverage"),
+        "findings": findings,
+    }
+    history_dir = report_dir / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / f"{ts}.json").write_text(
+        json.dumps(snap, ensure_ascii=False), encoding="utf-8"
+    )
+    entry = {
+        "ts": ts,
+        "ts_display": snap["ts_display"],
+        "file": f"history/{ts}.json",
+        "profile": snap["profile"],
+        "repo": snap["repo"],
+        "total": len(findings),
+        "by_severity": dict(by_sev),
+        "tools": snap["tools"],
+        "new": len(findings),
+        "fixed": 0,
+        "prev_total": 0,
+    }
+    index = load_index(report_dir)
+    index.append(entry)
+    (report_dir / "scan-index.json").write_text(
+        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return entry

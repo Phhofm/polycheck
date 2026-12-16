@@ -33,6 +33,12 @@ from . import __version__
 from .config import Config
 from .detect import detect
 from .finding import Finding
+from .history import (
+    generate_dashboard,
+    generate_projects_index,
+    ingest_report_json,
+    snapshot_history,
+)
 from .initializer import (
     GIT_HOOKS,
     HOSTS,
@@ -172,6 +178,7 @@ def run(
         findings = _apply_diff_baseline(cfg, repo, findings)
 
     written = _write_reports(cfg, repo, findings, results, coverage=coverage)
+    _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec)
     _print_summary(results, findings, written)
 
     failed = [r for r in results if r.status in ("error", "timeout")]
@@ -188,6 +195,24 @@ def run(
 
     gate = effective_fail_on(profile_spec, fail_on)
     raise typer.Exit(code=_exit_code(findings, gate))
+
+
+def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec):
+    """History snapshot + static dashboard after every run — never breaks
+    the scan over cosmetics (a dashboard failure prints a dim note)."""
+    try:
+        report_dir = repo / cfg.output.report_dir
+        snapshot_history(
+            report_dir,
+            findings,
+            results,
+            coverage,
+            profile=profile_spec.name if profile_spec else None,
+            repo=repo.name,
+        )
+        generate_dashboard(report_dir, project=repo.name)
+    except Exception as exc:  # noqa: BLE001 — cosmetics must not kill the scan
+        console.print(f"[dim]history/dashboard: {exc}[/dim]")
 
 
 def _apply_change_scope(profile_spec, repo: Path, findings: list) -> list:
@@ -665,6 +690,41 @@ def detected(
     """Show the languages polycheck detected in PATH."""
     for lang in detect(path):
         console.print(f"  [cyan]{lang.slug}[/cyan]")
+
+
+@app.command(name="dashboard")
+def dashboard_cmd(
+    path: Path = typer.Argument(
+        Path("polycheck-reports"),
+        help="Report directory of one project, or a projects root "
+        "containing several report directories.",
+    ),
+) -> None:
+    """Generate the static dashboard (no server) from scan history.
+
+    On a report directory with scan history this writes dashboard.html;
+    without history but with a polycheck-report.json it ingests that
+    report first. On a projects root (subdirectories with their own
+    scan history) it writes an index.html with one card per project.
+    """
+    if (path / "scan-index.json").exists():
+        out = generate_dashboard(path, project=path.name)
+        console.print(f"[green]dashboard written:[/green] {out}")
+        return
+    if (path / "polycheck-report.json").exists():
+        ingest_report_json(path, repo=path.name)
+        out = generate_dashboard(path, project=path.name)
+        console.print(f"[green]dashboard written (report ingested):[/green] {out}")
+        return
+    out = generate_projects_index(path)
+    if out is None:
+        console.print(
+            "[red]no scan history here — run polycheck first, or point "
+            "dashboard at a directory containing polycheck-report.json "
+            "or scan-index.json.[/red]"
+        )
+        raise typer.Exit(code=2)
+    console.print(f"[green]projects index written:[/green] {out}")
 
 
 @app.command(name="prompt")

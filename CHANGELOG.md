@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.37 - 2026-12-16
+
+Added — **scan history + the static dashboard**:
+
+  * Every `polycheck run` appends a snapshot to
+    `<report-dir>/history/<ts>.json` (full post-dedupe findings with
+    fingerprints) and updates `scan-index.json`. Deltas are
+    fingerprint-based: the index carries new/fixed vs. the previous
+    scan, so the history is self-contained.
+  * `polycheck dashboard <dir>` generates a static `dashboard.html`
+    (no server, no framework): KPI band, per-tool status table,
+    start-here section, scan history with deltas, severity-filterable
+    findings table. The header carries the project state machine —
+    including the escalation window when the deterministic layer runs
+    clean.
+  * Projects root: `polycheck dashboard <root>` writes an `index.html`
+    with one card per project that has scan history.
+  * Pre-0.3.37 report directories are ingested on the fly (the
+    dashboard command reads `polycheck-report.json` and backfills the
+    first snapshot — fingerprints recomputed).
+  * The embedded `window.__PC_DATA__` blob makes the dashboard file
+    itself machine-readable: scripts and LLMs read the data directly,
+    the visual page is for humans.
+  * Auto-generated after every run; a dashboard failure never breaks
+    the scan (dim console note).
+
+Validation:
+
+  * 406 unit tests pass (11 new: history snapshots, fingerprint
+    deltas, dashboard generation, CLI command, report ingestion)
+  * ruff + mypy clean on the new modules
+
+
 ## 0.3.36 - 2026-12-16
 
 Added — **Rust and Go support** (user request: coworker may bring

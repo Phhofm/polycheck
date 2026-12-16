@@ -1,0 +1,114 @@
+"""Tests for scan history snapshots, deltas, and the dashboard generator."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from polycheck.finding import Category, Finding, Severity
+from polycheck.history import (
+    delta_fingerprints,
+    generate_dashboard,
+    generate_projects_index,
+    load_index,
+    snapshot_history,
+)
+
+
+def _finding(tool: str, rule: str, file: str = "app.py", line: int = 1,
+             severity: Severity = Severity.MEDIUM) -> Finding:
+    return Finding(
+        tool=tool, rule=rule, severity=severity, category=Category.LINT,
+        message=f"{tool}:{rule}", file=file, line=line, column=0,
+        fixable=False, fix_command=None, doc_url=None,
+    )
+
+
+def _fake_result(name: str, status: str = "ok", count: int = 0, duration: float = 1.0):
+    class _R:
+        pass
+
+    r = _R()
+    r.tool = name
+    r.status = status
+    r.finding_count = count
+    r.duration_sec = duration
+    return r
+
+
+def test_snapshot_writes_history_file_and_index(tmp_path: Path):
+    findings = [_finding("ruff", "F401"), _finding("mypy", "misc", severity=Severity.HIGH)]
+    results = [_fake_result("ruff", "ok", 1, 0.2), _fake_result("mypy", "ok", 1, 0.3)]
+    snapshot_history(tmp_path, findings, results, coverage=None, profile="default")
+
+    index = load_index(tmp_path)
+    assert len(index) == 1
+    entry = index[0]
+    assert entry["profile"] == "default"
+    assert entry["total"] == 2
+    assert entry["by_severity"]["HIGH"] == 1
+    assert entry["tools"][0]["name"] == "ruff"
+
+    snap = json.loads((tmp_path / entry["file"]).read_text())
+    assert snap["total"] == 2
+    fps = [f["fingerprint"] for f in snap["findings"]]
+    assert len(fps) == 2 and all(fps)
+
+
+def test_second_snapshot_appends_to_index(tmp_path: Path):
+    findings = [_finding("ruff", "F401")]
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)], None, "default")
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)], None, "default")
+    assert len(load_index(tmp_path)) == 2
+
+
+def test_delta_fingerprints_counts_new_and_fixed():
+    prev = ["ruff|F401|app.py|1|0", "mypy|misc|app.py|2|0"]
+    curr = ["ruff|F401|app.py|1|0", "ruff|E501|b.py|3|0"]
+    new, fixed = delta_fingerprints(curr, prev)
+    assert (new, fixed) == (1, 1)
+
+
+def test_dashboard_generation_embeds_truth_and_state(tmp_path: Path):
+    findings = [
+        _finding("cargo-audit", "RUSTSEC-X", file="Cargo.lock", severity=Severity.CRITICAL),
+        _finding("clippy", "bool_cmp", severity=Severity.MEDIUM),
+    ]
+    results = [
+        _fake_result("cargo-audit", "ok", 1, 3.2),
+        _fake_result("clippy", "ok", 1, 10.4),
+    ]
+    snapshot_history(tmp_path, findings, results, None, "default")
+    out = generate_dashboard(tmp_path, project="impeccable")
+
+    html = out.read_text(encoding="utf-8")
+    assert "TRIAGE" in html  # the state-specific action label, not a generic one
+    assert "Triage with your LLM" in html
+    assert "RUSTSEC-X" in html
+    assert "clippy" in html
+    assert "CRITICAL" in html
+    assert "window.__PC_DATA__" in html  # LLMs and scripts read the embedded data directly
+
+
+def test_dashboard_clean_scan_announces_escalation_window(tmp_path: Path):
+    # first scan with findings, then a clean one → escalation window
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "clean", 0)], None, "default")
+    out = generate_dashboard(tmp_path, project="demo")
+    html = out.read_text(encoding="utf-8")
+    assert "escalation window" in html.lower()
+
+
+def test_projects_index_lists_project_cards(tmp_path: Path):
+    for name in ("impeccable", "fiber"):
+        proj = tmp_path / name
+        proj.mkdir()
+        snapshot_history(proj, [_finding("ruff", "F401")],
+                         [_fake_result("ruff", "ok", 1)], None, "default")
+        generate_dashboard(proj, project=name)
+
+    out = generate_projects_index(tmp_path)
+    html = out.read_text(encoding="utf-8")
+    assert "impeccable" in html and "fiber" in html
+    assert (tmp_path / "impeccable" / "dashboard.html").exists()
+    assert (tmp_path / "fiber" / "dashboard.html").exists()

@@ -357,3 +357,27 @@ System binaries (`gitleaks`, `actionlint`, `hadolint`, `shellcheck`) are never d
 Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 32 analyzers listed above.
 
 **License:** MIT
+
+## Dashboard & Scan History
+
+Every `polycheck run` appends a snapshot to `<report-dir>/history/<ts>.json` (full
+post-dedupe findings with fingerprints) and updates `<report-dir>/scan-index.json`;
+the index entry carries the fingerprint-based delta against the previous scan
+(`new` / `fixed`), so the history is self-contained.
+
+`polycheck dashboard <report-dir>` generates a static `dashboard.html` — the
+Signal design, no server, no framework:
+
+- project state machine in the header (never scanned → findings open → triaged →
+  fixed → rescan clean → escalation window), with the computed next action —
+  including the **escalation window** when the deterministic layer runs clean
+- KPI band, per-tool status table, scan history with per-scan deltas
+- severity-filterable findings table (CRITICAL/HIGH embedded in full; the full
+  list lives in `polycheck-report.json`)
+- the data is embedded as `window.__PC_DATA__`: scripts and LLMs read the
+  dashboard file directly, humans look at it
+
+On a **projects root** (a directory whose subdirectories carry their own scan
+history) it writes an `index.html` with one card per project. Pre-0.3.37 report
+directories are ingested automatically: pointing the command at a directory with
+a `polycheck-report.json` backfills the first snapshot.
