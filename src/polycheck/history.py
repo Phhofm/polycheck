@@ -686,16 +686,29 @@ var activeJobId = null;
 if (rescanbtn) rescanbtn.addEventListener('click', function(){{
   var st = document.getElementById('rescanstatus');
   st.textContent = 'Starting rescan…';
+  rescanbtn.disabled = true;
   fetch('/api/new-scan', {{method:'POST', headers:{{'Content-Type':'application/json'}},
     body: JSON.stringify({{repo_path: PC.repo_path, profile: PC.profile, name: PC.project}})}})
   .then(function(r){{ return r.json(); }}).then(function(d){{
-    if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); return; }}
+    if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); rescanbtn.disabled = false; return; }}
     activeJobId = d.job.id;
     document.getElementById('scanlive').classList.remove('hidden');
     st.textContent = '';
     pollScan(activeJobId);
-  }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+  }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; rescanbtn.disabled = false; }});
 }});
+(function(){{  // resume a scan that is already running when the page loads
+  fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+    var mine = null;
+    d.jobs.forEach(function(x){{ if (x.status === 'running' && x.project === PC.project) mine = x; }});
+    if (!mine) return;
+    activeJobId = mine.id;
+    document.getElementById('rescanbtn').disabled = true;
+    document.getElementById('scanlive').classList.remove('hidden');
+    document.getElementById('rescanstatus').textContent = '';
+    pollScan(activeJobId);
+  }}).catch(function(){{}});
+}})();
 document.getElementById('slstop').addEventListener('click', function(){{
   if (!activeJobId) return;
   fetch('/api/stop', {{method:'POST', headers:{{'Content-Type':'application/json'}},

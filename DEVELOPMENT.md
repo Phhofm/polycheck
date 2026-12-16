@@ -310,6 +310,15 @@ after, verdict, reason.
   Definitionen prüft — und Live-UI-Features werden am laufenden Server
   geklickt, nicht nur am API-Mock. Verdict: KEPT.
 
+* **2026-12-16 — GUI-Nachzug: Rescan-Button sperrt während eines Laufs;
+  Dashboard nimmt laufende Scans beim Laden wieder auf.** Befund aus
+  Philips GUI-Nutzung: zweiter Rescan-Klick während eines Laufs war
+  möglich (JobRunner wirft korrekt 409, aber die UI lud dazu ein). Fix
+  (TDD, Consistency-Test): Button `disabled` ab Klick, Re-Enable bei
+  Fehler; beim Laden prüft das Dashboard `/api/jobs` auf einen
+  `running`-Job des eigenen Projekts und setzt Live-View + Polling
+  fort. Verifikation: ruff/mypy clean, 438 passed. Verdict: KEPT.
+
 * **2026-12-16 — HIGH-Triage-Runde: die 23 HIGH des GUI-Deep-Scans
   gefixt (10 mypy + 13 sonarless).** Gegenstand: der eigene Deep-Scan
   (GUI, 16.12.) flaggte First-Party-Debt aus dem Rapid-Building der
@@ -1175,7 +1184,13 @@ Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
    der Design-Zweck; danach zeigt der Score (93→?) die ehrliche Bewegung.
 4. **sonarless-Runoff** (schon geloggt): sonar-project.properties landet im
    Repo-Root des gescannten Projekts — Adapter-Fix-Kandidat.
-5. Roadmap daneben: DE-Chrome, Live-CLI-Ansicht als Option, Tool-Drilldown,
+5. **Fingerprint-Stabilität**: der Finding-Fingerprint enthält die
+   Zeilennummer — jede Refactor/Bearbeitung erzeugt Fingerprint-Churn, der
+   Delta "new/fixed" überzeichnet (16:32-Rescan: 1081 "new", davon 1066
+   mit gleichem tool+rule+file-Gegenstück unter den "fixed" — reine
+   Zeilenverschiebungen; 96 % der Deltas, Kandidat: zeilenunabhängiger
+   Hash aus tool+rule+file+normalisierter Message).
+6. Roadmap daneben: DE-Chrome, Live-CLI-Ansicht als Option, Tool-Drilldown,
    Eskalations-Prompts für den clean-Zustand (Architecture-Review + DAST),
    Leiter-Regel in den Skill (v2.40), HF-Blogpost-Draft.
 

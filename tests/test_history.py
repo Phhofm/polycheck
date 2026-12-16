@@ -99,6 +99,21 @@ def test_dashboard_rescan_handler_reads_a_defined_pc_global(tmp_path: Path):
     assert 'PC.repo_path' in html  # the handler that needs it is present
 
 
+def test_dashboard_rescan_disabled_while_scan_running(tmp_path: Path):
+    """A second Rescan click while a scan runs must be impossible: the
+    button disables during the scan, and a dashboard loaded mid-scan
+    resumes the live view instead of offering a parallel scan (one job
+    at a time is a JobRunner invariant)."""
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default",
+                     repo_path=str(tmp_path))
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+
+    assert 'rescanbtn.disabled = true' in html
+    assert "x.project === PC.project" in html  # resume filter on load
+    assert "x.status === 'running'" in html
+
+
 def test_dashboard_clean_scan_announces_escalation_window(tmp_path: Path):
     # first scan with findings, then a clean one → escalation window
     snapshot_history(tmp_path, [_finding("ruff", "F401")],
