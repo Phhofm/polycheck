@@ -719,7 +719,7 @@ def dashboard_cmd(
         help="Report directory of one project, or a projects root "
         "containing several report directories.",
     ),
-    serve: bool = typer.Option(
+    serve_gui: bool = typer.Option(
         False, "--serve",
         help="Run the interactive GUI server on 127.0.0.1: add projects, "
         "start scans, open dashboards. Blocks until Ctrl+C.",
@@ -732,13 +732,13 @@ def dashboard_cmd(
     add a project (any local directory or a cloned GitHub repo), start
     a scan, watch the job, open the dashboard. One scan at a time.
     """
-    if serve:
+    if serve_gui:
         from .dashserver import serve
 
         serve(path, port=port)
         return
     if (path / "scan-index.json").exists():
-        out = generate_dashboard(path, project=path.name)
+        out: Path | None = generate_dashboard(path, project=path.name)
         console.print(f"[green]dashboard written:[/green] {out}")
         return
     if (path / "polycheck-report.json").exists():
