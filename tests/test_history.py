@@ -132,3 +132,24 @@ def test_refresh_parent_index_picks_up_new_project(tmp_path: Path):
     out = refresh_parent_index(fresh)
     html = out.read_text(encoding="utf-8")
     assert all(n in html for n in ("alpha", "beta", "gamma"))
+
+
+def test_projects_index_ingests_pre_history_reports(tmp_path: Path):
+    """A report directory from before 0.3.37 (polycheck-report.json, no
+    history) becomes a card automatically."""
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / "polycheck-report.json").write_text(
+        '{"generated_at":"2026-12-01","repo":"legacy",'
+        '"summary":{"by_severity":{"HIGH":2}},'
+        '"tools":[{"name":"ruff","status":"ok","final_count":2,"finding_count":2,"duration_sec":0.1}],'
+        '"findings":[{"tool":"ruff","rule":"F401","severity":"HIGH",'
+        '"file":"a.py","line":1,"column":0,"message":"unused"}],'
+        '"coverage":null}',
+        encoding="utf-8",
+    )
+    out = generate_projects_index(tmp_path)
+    html = out.read_text(encoding="utf-8")
+    assert "legacy" in html
+    assert (legacy / "scan-index.json").exists()
+    assert (legacy / "dashboard.html").exists()

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.41 - 2026-12-16
+
+Fixed — GUI field-test findings from the first real end-to-end use:
+
+  * The folder-picker modal rendered without its panel container (the
+    `.nsmpanel` CSS existed, the wrapper div did not) — the directory
+    list floated unstyled over the page. Panel added, plus a
+    type-to-filter input for large directory listings.
+  * The GUI server now launches scans via `python -m polycheck` with
+    PYTHONPATH pinned to the server's own code — never a stale
+    installed binary (a live scan ran 0.3.36 features under the 0.3.40
+    GUI, silently). New `polycheck.__main__` entry point.
+  * The job child runs with PYTHONUNBUFFERED=1 and the index page's
+    polling loop survives failed fetches — the live progress card went
+    blind and dead on transient errors before.
+  * The projects index ingests pre-0.3.37 report directories
+    automatically and regenerates each project dashboard on view.
+  * Favicon placeholder (the 404 console noise).
+
+Validation:
+
+  * 425 unit tests pass; ruff + mypy clean
+  * verified live with Playwright: browse → navigate → filter →
+    select → scan → per-tool PENDING→✓ progress card
+
+
 ## 0.3.40 - 2026-12-16
 
 Added — **live scan progress** (the xalgorix-style per-tool animation):

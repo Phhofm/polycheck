@@ -25,8 +25,8 @@ is built like one):
 from __future__ import annotations
 
 import json
+import os
 import re
-import shutil
 import subprocess
 import threading
 import uuid
@@ -118,17 +118,30 @@ class JobRunner:
         self.jobs: dict[str, Job] = {}
         self._procs: dict[str, subprocess.Popen] = {}
         self._lock = threading.Lock()
-        resolved = binary or shutil.which("polycheck")
-        if resolved is None:
-            raise RuntimeError("polycheck binary not found on PATH")
-        self.binary: str = resolved
+        self.binary = binary
+        self.child_env = {
+            **os.environ,
+            "PYTHONUNBUFFERED": "1",
+        }
         self._command_builder = command_builder or self._default_command
 
     def _default_command(self, repo: Path, name: str, profile: str) -> list[str]:
-        argv = [self.binary, "run", str(repo),
+        """Run polycheck via `python -m polycheck` with THIS server's own
+        code (PYTHONPATH pinned) — never a stale installed binary: the
+        GUI's scans must use the same feature set the GUI itself has."""
+        import sys
+
+        import polycheck
+
+        pkg_parent = str(Path(polycheck.__file__).parent.parent)
+        self.child_env["PYTHONPATH"] = (
+            pkg_parent + os.pathsep + os.environ.get("PYTHONPATH", "")
+        )
+        argv = [sys.executable, "-m", "polycheck", "run", str(repo),
                 "--report-dir", str(self.root / name)]
         if profile and profile != "default":
             argv += ["--profile", profile]
+        return argv
         return argv
 
     def start(self, repo: Path, name: str, profile: str) -> Job:
@@ -144,13 +157,10 @@ class JobRunner:
             logs.mkdir(parents=True, exist_ok=True)
             log_file = logs / f"{name}-{job_id}.log"
             argv = self._command_builder(repo, name, profile)
-            import os
-
-            env = {**os.environ, "PYTHONUNBUFFERED": "1"}  # the scan child is python: live log lines for the GUI
             proc = subprocess.Popen(
                 argv, cwd=str(repo),
                 stdout=open(log_file, "w"), stderr=subprocess.STDOUT,
-                env=env,
+                env=self.child_env,
             )
             job = Job(
                 id=job_id, project=name, repo=str(repo), profile=profile,

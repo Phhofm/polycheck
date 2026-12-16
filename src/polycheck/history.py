@@ -259,6 +259,7 @@ def _write_dashboard(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>polycheck — {_esc(project or "scan")}</title>
 <style>
   :root{{
@@ -440,8 +441,19 @@ def generate_projects_index(root: Path) -> Path | None:
     projects = []
     for sub in sorted(p for p in root.iterdir() if p.is_dir()):
         index = load_index(sub)
+        if not index and (sub / "polycheck-report.json").exists():
+            # a pre-0.3.37 report dir: ingest it so the card appears
+            try:
+                ingest_report_json(sub, repo=sub.name)
+                index = load_index(sub)
+            except Exception:  # noqa: BLE001 — a broken report must not kill the index
+                pass
         if not index:
             continue
+        try:
+            generate_dashboard(sub, project=sub.name)  # keep each card's dashboard current
+        except Exception:  # noqa: BLE001 — a broken snapshot must not kill the index
+            pass
         latest = index[-1]
         projects.append(
             {
@@ -463,12 +475,12 @@ def generate_projects_index(root: Path) -> Path | None:
         f'<div class="pnext">open dashboard →</div></a>'
         for p in projects
     )
-    root_display = _esc(root.resolve())
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>polycheck — projects</title>
 <style>
   :root{{
@@ -522,7 +534,9 @@ def generate_projects_index(root: Path) -> Path | None:
     font-family:var(--mono);font-size:11px;padding:4px 10px;cursor:pointer}}
   #nsmpath{{font-family:var(--mono);font-size:11px;color:var(--muted);
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
-  #nsmlist{{overflow-y:auto;flex:1;border:1px solid var(--line-soft)}}
+  #nsmfilter{{width:100%;background:#0c0c0e;border:1px solid var(--line);
+    color:var(--text);font-family:var(--mono);font-size:12px;padding:7px 10px;margin-bottom:8px}}
+  #nsmlist{{overflow-y:auto;flex:1;border:1px solid var(--line-soft);min-height:200px}}
   .nsmdir{{font-family:var(--mono);font-size:12.5px;padding:8px 12px;cursor:pointer;
     color:var(--text);border-bottom:1px solid var(--line-soft)}}
   .nsmdir::before{{content:"▸ ";color:var(--amber)}}
@@ -540,9 +554,6 @@ def generate_projects_index(root: Path) -> Path | None:
 <div class="sub">projects with scan history — open a project dashboard</div>
 <div class="newscan">
   <div class="nstitle">New scan</div>
-  <div class="nscmd">$ git clone https://github.com/&lt;owner&gt;/&lt;repo&gt; ~/repos/&lt;repo&gt;</div>
-  <div class="nscmd">$ polycheck run ~/repos/&lt;repo&gt; --report-dir {root_display}/&lt;repo&gt; --profile deep</div>
-  <div class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
   <form id="nsform">
     <input id="nsrepo" type="text" placeholder="pick a folder with the Browse button, or paste a path" autocomplete="off">
     <button type="button" id="nsbrowse">Browse…</button>
@@ -560,14 +571,17 @@ def generate_projects_index(root: Path) -> Path | None:
     <div id="nsprolist"></div>
   </div>
   <div id="nsmodal" class="hidden">
-    <div class="nsmhead">
-      <button type="button" id="nsmup">↑ up</button>
-      <span id="nsmpath" class="mono"></span>
-    </div>
-    <div id="nsmlist"></div>
-    <div class="nsmactions">
-      <button type="button" id="nsmselect">Scan this folder</button>
-      <button type="button" id="nsmcancel">Cancel</button>
+    <div class="nsmpanel">
+      <div class="nsmhead">
+        <button type="button" id="nsmup">↑ up</button>
+        <span id="nsmpath" class="mono"></span>
+      </div>
+      <input id="nsmfilter" type="text" placeholder="filter folders…" autocomplete="off">
+      <div id="nsmlist"></div>
+      <div class="nsmactions">
+        <button type="button" id="nsmselect">Scan this folder</button>
+        <button type="button" id="nsmcancel">Cancel</button>
+      </div>
     </div>
   </div>
 </div>
@@ -581,6 +595,13 @@ def generate_projects_index(root: Path) -> Path | None:
   var status = document.getElementById('nsstatus');
   var modal = document.getElementById('nsmodal');
   var browsePath = null;
+  var filterInput = document.getElementById('nsmfilter');
+  filterInput.addEventListener('input', function(){{
+    var q = filterInput.value.toLowerCase();
+    document.querySelectorAll('#nsmlist .nsmdir').forEach(function(row){{
+      row.style.display = row.textContent.toLowerCase().indexOf(q) === -1 ? 'none' : '';
+    }});
+  }});
   document.getElementById('nsbrowse').addEventListener('click', function(){{
     fetch('/api/browse').then(function(r){{ return r.json(); }}).then(function(d){{
       browsePath = d.path; renderBrowse(d); modal.classList.remove('hidden');
@@ -590,6 +611,7 @@ def generate_projects_index(root: Path) -> Path | None:
   }});
   function renderBrowse(d){{
     document.getElementById('nsmpath').textContent = d.path;
+    document.getElementById('nsmfilter').value = '';
     var list = document.getElementById('nsmlist');
     list.innerHTML = '';
     if (!d.dirs.length) {{
@@ -639,6 +661,7 @@ def generate_projects_index(root: Path) -> Path | None:
       }});
   }});
   function poll(){{
+    setTimeout(poll, 2500);   // always keep polling — a failed fetch never kills the loop
     fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
       var j = d.jobs[d.jobs.length - 1];
       if (!j) return;
@@ -647,7 +670,6 @@ def generate_projects_index(root: Path) -> Path | None:
         fetch('/api/jobs/' + j.id + '/progress').then(function(r){{ return r.json(); }}).then(function(p){{
           renderProgress(p);
         }}).catch(function(){{}});
-        setTimeout(poll, 2000);
       }} else {{
         status.textContent = 'Scan ' + j.status + ' — reloading…';
         setTimeout(function(){{ location.reload(); }}, 1200);
