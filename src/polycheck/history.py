@@ -438,8 +438,9 @@ def _write_dashboard(
         '<span id="rescanstatus" class="dim"></span>'
         if snap.get("repo_path") and not historical else ""
     )
+    nested = ts is not None  # per-scan pages sit one level deeper
     back_html = (
-        f'<a class="back" href="{"../../" if historical else "../"}index.html">← projects</a>'
+        f'<a class="back" href="{"../../" if nested else "../"}index.html">← projects</a>'
         if _is_projects_index(report_dir.parent) else ""
     )
     hist_banner = (
@@ -454,7 +455,7 @@ def _write_dashboard(
     tool_rows = _tool_rows_html(tools)
 
     hist_html = "\n".join(
-        f'<tr><td class="mono"><a class="hlink" href="{"../../" if historical else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}</a></td>'
+        f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}</a></td>'
         f'<td class="mono">{_esc(e["profile"])}</td>'
         f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
         f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'

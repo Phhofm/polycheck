@@ -141,6 +141,29 @@ def test_historical_dashboard_shows_old_scan_with_banner(tmp_path: Path):
     assert 'id="rescanbtn"' in latest_html
 
 
+def test_per_scan_page_of_latest_scan_uses_nested_relative_paths(tmp_path: Path):
+    """A per-scan page lives under history/<ts>/ even when it is the
+    latest scan (rendered as current, no banner) — its relative links
+    must account for the extra directory level, or navigation 404s."""
+    root = tmp_path
+    proj = root / "demo"
+    proj.mkdir()
+    (root / "index.html").write_text("<html>polycheck — projects</html>", encoding="utf-8")
+    snapshot_history(proj, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default",
+                     repo_path=str(tmp_path))
+    snapshot_history(proj, [_finding("ruff", "F401"),
+                            _finding("ruff", "E501")],
+                     [_fake_result("ruff", "ok", 2)], None, "default",
+                     repo_path=str(tmp_path))
+    index = load_index(proj)
+    old_ts, latest_ts = index[0]["ts"], index[-1]["ts"]
+
+    html = generate_dashboard(proj, project="demo", ts=latest_ts).read_text(encoding="utf-8")
+    assert 'href="../../index.html"' in html  # ← projects back link
+    assert f'href="../../history/{old_ts}/dashboard.html"' in html
+
+
 def test_dashboard_rescan_disabled_while_scan_running(tmp_path: Path):
     """A second Rescan click while a scan runs must be impossible: the
     button disables during the scan, and a dashboard loaded mid-scan
