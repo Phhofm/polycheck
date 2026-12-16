@@ -282,14 +282,24 @@ def _js(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 
 
-def generate_dashboard(report_dir: Path, project: str = "") -> Path:
-    """Generate dashboard.html from the latest snapshot + index."""
+def generate_dashboard(report_dir: Path, project: str = "",
+                       ts: str | None = None) -> Path:
+    """Generate a dashboard from the scan history: the project's current
+    dashboard.html (latest snapshot), or — with ts — the per-scan page
+    history/<ts>/dashboard.html for navigating old results."""
     report_dir = Path(report_dir)
     index = load_index(report_dir)
     if not index:
         raise FileNotFoundError(f"no scan history under {report_dir}")
-    latest = json.loads((report_dir / index[-1]["file"]).read_text(encoding="utf-8"))
-    return _write_dashboard(report_dir, latest, index, project or latest.get("repo", ""))
+    entry: dict[str, Any] | None = (
+        index[-1] if ts is None
+        else next((e for e in index if e["ts"] == ts), None)
+    )
+    if entry is None:
+        raise KeyError(f"scan {ts} not in history under {report_dir}")
+    snap = json.loads((report_dir / entry["file"]).read_text(encoding="utf-8"))
+    return _write_dashboard(report_dir, snap, index,
+                            project or snap.get("repo", ""), ts=ts)
 
 
 def _next_action(total: int, has_history: bool) -> tuple[str, str]:
@@ -393,8 +403,10 @@ def _tool_rows_html(tools: list[dict]) -> str:
 
 
 def _write_dashboard(
-    report_dir: Path, snap: dict, index: list[dict], project: str
+    report_dir: Path, snap: dict, index: list[dict], project: str,
+    ts: str | None = None,
 ) -> Path:
+    historical = ts is not None and ts != index[-1]["ts"]
     total = snap["total"]
     sev = snap.get("by_severity", {})
     has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
@@ -424,11 +436,16 @@ def _write_dashboard(
     rescan_html = (
         '<button type="button" id="rescanbtn">Rescan</button>'
         '<span id="rescanstatus" class="dim"></span>'
-        if snap.get("repo_path") else ""
+        if snap.get("repo_path") and not historical else ""
     )
     back_html = (
-        '<a class="back" href="../index.html">← projects</a>'
+        f'<a class="back" href="{"../../" if historical else "../"}index.html">← projects</a>'
         if _is_projects_index(report_dir.parent) else ""
+    )
+    hist_banner = (
+        f'<div class="histbanner">HISTORICAL SCAN — {_esc(snap["ts_display"])} · '
+        f'this is not the current state — <a href="../../dashboard.html">open the current dashboard</a></div>'
+        if historical else ""
     )
     stepper = _stepper_html(state_info)
     ring = _ring_svg(score) if score is not None else ""
@@ -437,7 +454,8 @@ def _write_dashboard(
     tool_rows = _tool_rows_html(tools)
 
     hist_html = "\n".join(
-        f'<tr><td class="mono">{_esc(e["ts_display"])}</td><td class="mono">{_esc(e["profile"])}</td>'
+        f'<tr><td class="mono"><a class="hlink" href="{"../../" if historical else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}</a></td>'
+        f'<td class="mono">{_esc(e["profile"])}</td>'
         f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
         f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
         f'<td class="num">{e.get("by_severity", {}).get("HIGH", 0)}</td>'
@@ -465,6 +483,7 @@ def _write_dashboard(
         "findings_total": total,
         "repo_path": snap.get("repo_path", ""),
         "scan_number": len(index),
+        "historical": historical,
     }
 
     doc = f"""<!DOCTYPE html>
@@ -560,6 +579,9 @@ def _write_dashboard(
   .start>div:first-of-type{{border-top:none}}
   .filters{{display:flex;gap:8px;margin:10px 0 12px;flex-wrap:wrap}}
   .back{{color:var(--amber);text-decoration:none;font-family:var(--mono);font-size:12px;margin-right:10px}}
+  .histbanner{{background:#3a2b12;border:1px solid var(--amber);color:var(--amber);padding:10px 14px;margin:10px 0;font-family:var(--mono);font-size:12.5px}}
+  .histbanner a{{color:var(--amber)}}
+  td .hlink{{color:inherit;text-decoration:none}} td .hlink:hover{{color:var(--amber)}}
   .frow{{cursor:pointer}}
   .frow:hover td{{background:#17130a}}
   .fdetail td{{background:#101013;font-size:12.5px}}
@@ -582,6 +604,7 @@ def _write_dashboard(
 <div class="state">{stepper}</div>
 <div class="hero">
   <div class="hero-left">
+    {hist_banner}
     <div class="total">{total:,} <small>findings</small></div>
     <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
     <div class="next">
@@ -698,6 +721,7 @@ if (rescanbtn) rescanbtn.addEventListener('click', function(){{
   }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; rescanbtn.disabled = false; }});
 }});
 (function(){{  // resume a scan that is already running when the page loads
+  if (PC.historical) return;  // archive pages never show live state
   fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
     var mine = null;
     d.jobs.forEach(function(x){{ if (x.status === 'running' && x.project === PC.project) mine = x; }});
@@ -759,7 +783,9 @@ document.querySelectorAll('.frow').forEach(function(row){{
 </body>
 </html>
 """
-    out = report_dir / "dashboard.html"
+    out = report_dir / ("dashboard.html" if ts is None
+                        else f"history/{ts}/dashboard.html")
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(doc, encoding="utf-8")
     return out
 

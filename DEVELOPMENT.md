@@ -319,6 +319,20 @@ after, verdict, reason.
   `running`-Job des eigenen Projekts und setzt Live-View + Polling
   fort. Verifikation: ruff/mypy clean, 438 passed. Verdict: KEPT.
 
+* **2026-12-16 — GUI-Nachzug: Scan-History ist navigierbar.** Wunsch aus
+  Philips GUI-Nutzung: alte Scans anklickbar, mit klarer Kennzeichnung.
+  Umsetzung (TDD): jede History-Zeile verlinkt
+  `history/<ts>/dashboard.html`; der Server regeneriert Per-Scan-Seiten
+  beim GET aus dem Snapshot (gleiche Fresh-on-View-Policy); historische
+  Seiten tragen ein gelbes Banner („HISTORICAL SCAN — <Datum> · not the
+  current state — Link zum aktuellen Dashboard"), bieten keinen
+  Rescan-Button, überspringen die Live-View-Aufnahme (PC.historical)
+  und korrigieren die relativen Pfade (../../). Der neueste Scan rendert
+  seine Per-Scan-Seite ohne Banner (= aktueller Stand). Live verifiziert
+  (Playwright): Klick auf die 13:59-Zeile → Historien-Seite zeigt 2.353
+  Findings / 23 HIGH / Score 93 exakt wie damals, Banner + Rescan-frei.
+  Suite 441 passed. Verdict: KEPT.
+
 * **2026-12-16 — HIGH-Triage-Runde: die 23 HIGH des GUI-Deep-Scans
   gefixt (10 mypy + 13 sonarless).** Gegenstand: der eigene Deep-Scan
   (GUI, 16.12.) flaggte First-Party-Debt aus dem Rapid-Building der

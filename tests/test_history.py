@@ -99,6 +99,48 @@ def test_dashboard_rescan_handler_reads_a_defined_pc_global(tmp_path: Path):
     assert 'PC.repo_path' in html  # the handler that needs it is present
 
 
+def test_history_rows_link_to_per_scan_pages(tmp_path: Path):
+    """Every history-table row links to a per-scan dashboard so old
+    results stay navigable instead of being overwritten by the next
+    scan."""
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default",
+                     repo_path=str(tmp_path))
+    snapshot_history(tmp_path, [_finding("ruff", "F401"),
+                                _finding("ruff", "E501")],
+                     [_fake_result("ruff", "ok", 2)], None, "default",
+                     repo_path=str(tmp_path))
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+
+    old_ts = load_index(tmp_path)[0]["ts"]
+    assert f'href="history/{old_ts}/dashboard.html"' in html
+
+
+def test_historical_dashboard_shows_old_scan_with_banner(tmp_path: Path):
+    """A per-scan page renders that scan's findings and carries a clear
+    'this is not the current state' banner; it offers no Rescan. The
+    latest scan's per-scan page is the current state — no banner."""
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default",
+                     repo_path=str(tmp_path))
+    snapshot_history(tmp_path, [_finding("ruff", "F401"),
+                                _finding("ruff", "E501")],
+                     [_fake_result("ruff", "ok", 2)], None, "default",
+                     repo_path=str(tmp_path))
+    index = load_index(tmp_path)
+    old_ts, latest_ts = index[0]["ts"], index[-1]["ts"]
+
+    old_html = generate_dashboard(tmp_path, project="demo", ts=old_ts).read_text(encoding="utf-8")
+    assert "HISTORICAL SCAN" in old_html
+    assert 'href="../../dashboard.html"' in old_html  # back to current
+    assert 'id="rescanbtn"' not in old_html  # archives don't rescan
+    assert "PC.historical" in old_html
+
+    latest_html = generate_dashboard(tmp_path, project="demo", ts=latest_ts).read_text(encoding="utf-8")
+    assert "HISTORICAL SCAN" not in latest_html
+    assert 'id="rescanbtn"' in latest_html
+
+
 def test_dashboard_rescan_disabled_while_scan_running(tmp_path: Path):
     """A second Rescan click while a scan runs must be impossible: the
     button disables during the scan, and a dashboard loaded mid-scan

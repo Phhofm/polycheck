@@ -278,16 +278,23 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def _refresh_dashboard(self):
-        """Regenerate the project dashboard before serving it. The static
-        HTML embeds the generator's JavaScript, so a stale file (written
-        by an older polycheck) silently breaks GUI features — same policy
-        as the projects index: fresh on every view."""
-        name = self.path.split("?")[0].strip("/").split("/")[0]
+        """Regenerate a dashboard before serving it — the project's
+        current dashboard.html or a per-scan page under history/. The
+        static HTML embeds the generator's JavaScript, so a stale file
+        (written by an older polycheck) silently breaks GUI features —
+        same policy as the projects index: fresh on every view."""
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) == 2 and parts[1] == "dashboard.html":
+            name, ts = parts[0], None
+        elif len(parts) == 4 and parts[1] == "history" and parts[3] == "dashboard.html":
+            name, ts = parts[0], parts[2]
+        else:
+            return
         report_dir = self.root / name
         if not (report_dir / "scan-index.json").exists():
             return
         try:
-            generate_dashboard(report_dir, project=name)
+            generate_dashboard(report_dir, project=name, ts=ts)
         except Exception:  # noqa: BLE001 — serving must never break on cosmetics
             pass
 
