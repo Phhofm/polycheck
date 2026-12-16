@@ -283,6 +283,46 @@ def test_runner_stop_marks_job_stopped(tmp_path: Path):
     assert "planned: a" in runner.log_tail(job)
 
 
+def test_dashboard_html_regenerated_on_get(tmp_path: Path):
+    """A served dashboard embeds the generator's JS — a stale file (made
+    by an older polycheck) silently breaks GUI features. Like the
+    projects index, the server regenerates dashboard.html from the scan
+    history before serving it."""
+    import threading
+    import urllib.request
+    from types import SimpleNamespace
+
+    from polycheck.dashserver import make_server
+    from polycheck.finding import Category, Finding, Severity
+    from polycheck.history import snapshot_history
+
+    proj = tmp_path / "demo"
+    proj.mkdir()
+    finding = Finding(
+        tool="ruff", rule="F401", severity=Severity.LOW, category=Category.DEAD_CODE,
+        message="unused import", file="a.py", line=1, column=0, fixable=False,
+    )
+    result = SimpleNamespace(tool="ruff", status="ok", finding_count=1,
+                             duration_sec=1.0)
+    snapshot_history(proj, [finding], [result], None, "default",
+                     repo_path=str(tmp_path))
+    stale = proj / "dashboard.html"
+    stale.write_text("<html>STALE-MARKER</html>", encoding="utf-8")
+
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/demo/dashboard.html", timeout=5
+        ) as resp:
+            served = resp.read().decode()
+        assert "STALE-MARKER" not in served
+        assert "window.__PC_DATA__" in served
+    finally:
+        httpd.shutdown()
+
+
 def test_http_stop_endpoint(tmp_path: Path):
     import json as _json
     import threading

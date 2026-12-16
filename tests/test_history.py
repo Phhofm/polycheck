@@ -85,6 +85,20 @@ def test_dashboard_generation_embeds_truth_and_state(tmp_path: Path):
     assert "window.__PC_DATA__" in html  # LLMs and scripts read the embedded data directly
 
 
+def test_dashboard_rescan_handler_reads_a_defined_pc_global(tmp_path: Path):
+    """The rescan button's handler reads PC.repo_path/PC.profile/PC.project
+    — a PC reference without a PC definition made the button dead since
+    0.3.43 (console: 'PC is not defined', status stuck at 'Starting
+    rescan…'). The embedded __PC_DATA__ blob must be bridged to PC."""
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default",
+                     repo_path=str(tmp_path))
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+
+    assert 'var PC = window.__PC_DATA__;' in html
+    assert 'PC.repo_path' in html  # the handler that needs it is present
+
+
 def test_dashboard_clean_scan_announces_escalation_window(tmp_path: Path):
     # first scan with findings, then a clean one → escalation window
     snapshot_history(tmp_path, [_finding("ruff", "F401")],

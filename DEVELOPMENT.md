@@ -286,6 +286,30 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-12-16 — GUI-Rescan-Bug: das Live-View-Feature war seit 0.3.43
+  tot (shipped broken).** Befund: der Rescan-Button setzte nur
+  „Starting rescan…" und nie die Live-Anzeige. Root Cause (Playwright
+  reproduziert): der Click-Handler liest `PC.repo_path/PC.profile/
+  PC.project`, aber `var PC = window.__PC_DATA__` wurde NIE emittiert —
+  ReferenceError bei jedem Klick, in JEDEM Release seit 0.3.43. Der
+  Test-Run (436 grün) hat es nie gemerkt, weil kein Test das
+  Dashboard-JS ausführt; die API-Endpunkte funktionierten alle (probe:
+  new-scan → progress → stop live verifiziert). Zweiter Befund aus
+  derselben Sitzung: dashboard.html wird nur nach Scan-Abschluss neu
+  geschrieben — der Server servierte deshalb 12:17-er Files (Label
+  „v0.3.36", das ist die beim Scan gespeicherte Version, nicht die
+  Serving-Version). Fix (TDD): (1) `var PC = window.__PC_DATA__` im
+  Template (Consistency-Test pinnt den Vertrag), (2) der GUI-Server
+  regeneriert dashboard.html bei jedem GET aus der scan history —
+  gleiche Policy wie der Projects-Index, damit alte Files nie wieder
+  stille Feature-Brüche liefern. Verifikation: ruff/mypy clean,
+  Suite 438 passed; Playwright-Click-Through am echten Server: Klick →
+  Live-View erscheint → 75 % mit ✓/○-Tool-Zeilen → Stop → Job
+  „stopped" (API-geprüft). Lehre: generiertes JS braucht einen Test,
+  der zumindest die referenzierten Globals gegen die emittierten
+  Definitionen prüft — und Live-UI-Features werden am laufenden Server
+  geklickt, nicht nur am API-Mock. Verdict: KEPT.
+
 * **2026-12-16 — HIGH-Triage-Runde: die 23 HIGH des GUI-Deep-Scans
   gefixt (10 mypy + 13 sonarless).** Gegenstand: der eigene Deep-Scan
   (GUI, 16.12.) flaggte First-Party-Debt aus dem Rapid-Building der

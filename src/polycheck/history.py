@@ -657,6 +657,7 @@ def _write_dashboard(
 </div>
 <script>window.__PC_DATA__ = {_js(data)};</script>
 <script>
+var PC = window.__PC_DATA__;
 document.querySelectorAll('.fchip').forEach(function(b){{
   b.addEventListener('click', function(){{
     document.querySelectorAll('.fchip').forEach(function(x){{x.classList.remove('on')}});

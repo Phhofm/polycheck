@@ -36,7 +36,7 @@ from datetime import datetime
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
-from .history import generate_projects_index
+from .history import generate_dashboard, generate_projects_index
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILES = ("default", "deep", "pr")
@@ -267,6 +267,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             generate_projects_index(self.root)  # fresh cards on every view
+        if self.path.endswith("/dashboard.html"):
+            self._refresh_dashboard()
         if self.path.startswith("/api/browse"):
             return self._api_browse()
         if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
@@ -274,6 +276,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if self.path == "/api/jobs":
             return self._api_jobs()
         super().do_GET()
+
+    def _refresh_dashboard(self):
+        """Regenerate the project dashboard before serving it. The static
+        HTML embeds the generator's JavaScript, so a stale file (written
+        by an older polycheck) silently breaks GUI features — same policy
+        as the projects index: fresh on every view."""
+        name = self.path.split("?")[0].strip("/").split("/")[0]
+        report_dir = self.root / name
+        if not (report_dir / "scan-index.json").exists():
+            return
+        try:
+            generate_dashboard(report_dir, project=name)
+        except Exception:  # noqa: BLE001 — serving must never break on cosmetics
+            pass
 
     def _api_browse(self):
         from urllib.parse import parse_qs, urlparse
