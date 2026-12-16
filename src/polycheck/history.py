@@ -41,6 +41,7 @@ def _tool_row(r) -> dict:
         "status": getattr(r, "status", ""),
         "findings": count,
         "duration_sec": round(getattr(r, "duration_sec", 0.0) or 0.0, 2),
+        "message": getattr(r, "message", "") or "",
     }
 
 
@@ -51,6 +52,7 @@ def snapshot_history(
     coverage: dict | None,
     profile: str | None = None,
     repo: str = "",
+    repo_path: str = "",
 ) -> dict:
     """Append a snapshot + index entry; returns the index entry."""
     report_dir = Path(report_dir)
@@ -70,6 +72,7 @@ def snapshot_history(
         "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M"),
         "profile": profile or "default",
         "repo": repo,
+        "repo_path": repo_path,
         "total": len(findings),
         "by_severity": dict(by_sev),
         "tools": [_tool_row(r) for r in results],
@@ -106,6 +109,7 @@ def snapshot_history(
         "file": f"history/{ts}.json",
         "profile": snap["profile"],
         "repo": repo,
+        "repo_path": repo_path,
         "total": len(findings),
         "by_severity": dict(by_sev),
         "tools": snap["tools"],
@@ -202,11 +206,28 @@ def _write_dashboard(
     label, action = _next_action(total, has_history)
     rows = _findings_rows(snap)
     counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
+    report_abs = str(report_dir.resolve())
+    triage_prompt = (
+        "Triage the polycheck report for this project.\n\n"
+        "Report files:\n"
+        f"- {report_abs}/polycheck-report.md (human-readable)\n"
+        f"- {report_abs}/polycheck-report.json (machine-readable, full findings)\n\n"
+        "1) Read the report and check whether these findings are legitimate "
+        "(static analyzers can false-positive).\n"
+        "2) Fix them one bug at a time — quality and security first.\n"
+        "3) Summarize what you fixed and what you rejected as false positives.\n"
+        "4) Rerun the polycheck scan on this project so the dashboard shows the delta."
+    )
     tools = snap.get("tools", [])
     ok_n = sum(1 for t in tools if t["status"] == "ok")
     err_n = sum(1 for t in tools if t["status"] in ("error", "timeout"))
     na_n = sum(1 for t in tools if t["status"] == "not-applicable")
     hist_rows = list(reversed(index[-12:]))
+    rescan_html = (
+        '<div><button type="button" id="rescanbtn">Rescan</button>'
+        '<span id="rescanstatus" class="dim"></span></div>'
+        if snap.get("repo_path") else ""
+    )
 
     parts: list[str] = []
     for f in rows:
@@ -219,9 +240,15 @@ def _write_dashboard(
         )
     finding_rows = "\n".join(parts) or '<tr><td colspan="4" class="dim">no findings</td></tr>'
 
+    labels = {"ok": "OK", "no-findings": "CLEAN", "not-applicable": "N/A",
+              "not-installed": "NOT INSTALLED", "skipped": "SKIPPED",
+              "error": "ERROR", "timeout": "TIMEOUT"}
     tool_rows = "\n".join(
         f'<tr><td class="mono">{_esc(t["name"])}</td>'
-        f'<td><span class="chip t-{_esc(t["status"])}">{_esc(t["status"].upper())}</span></td>'
+        f'<td><span class="chip t-{_esc(t["status"])}">{_esc(labels.get(t["status"], t["status"].upper()))}</span>'
+        + (f'<div class="treason">{_esc(t["message"])}</div>'
+           if t.get("message") and t["status"] not in ("ok", "no-findings") else "")
+        + '</td>'
         f'<td class="num">{t["findings"]}</td><td class="num">{t["duration_sec"]} s</td></tr>'
         for t in tools
     ) or '<tr><td colspan="4" class="dim">no tool results in this snapshot</td></tr>'
@@ -252,6 +279,8 @@ def _write_dashboard(
         "history": hist_rows,
         "findings_embedded": len(rows),
         "findings_total": total,
+        "repo_path": snap.get("repo_path", ""),
+        "scan_number": len(index),
     }
 
     doc = f"""<!DOCTYPE html>
@@ -300,6 +329,16 @@ def _write_dashboard(
   .kpi .l{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--muted);margin-top:2px}}
   .kpi.crit .n{{color:var(--crit)}} .kpi.high .n{{color:var(--high)}}
   .kpi.med .n{{color:var(--amber)}} .kpi.low .n{{color:var(--low)}}
+  .treason{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:3px;font-weight:400}}
+  .copybar{{display:flex;gap:10px;margin:6px 0 10px;flex-wrap:wrap}}
+  .copybar button{{background:#131316;border:1px solid var(--line);color:var(--amber);
+    font-family:var(--mono);font-size:11px;padding:5px 12px;cursor:pointer}}
+  .copybar button:hover{{border-color:var(--amber)}}
+  #promptbox{{margin:8px 0}}
+  #promptbox textarea{{width:100%;min-height:170px;background:#0c0c0e;color:var(--text);
+    border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;padding:10px}}
+  #rescanbtn{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
   h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
   table{{width:100%;border-collapse:collapse;font-size:13.5px}}
   th{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:left;font-weight:400;padding:0 10px 8px 0}}
@@ -350,7 +389,7 @@ def _write_dashboard(
 <div class="hero">
   <div class="hero-left">
     <div class="total">{total:,} <small>findings</small></div>
-    <p class="stateline">Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
+    <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
     <div class="next">
       <div class="label">{_esc(label)}</div>
       <p>{_esc(action)}</p>
@@ -361,6 +400,7 @@ def _write_dashboard(
     <div><b>Tools</b> {ok_n} ok · {err_n} error · {na_n} not applicable</div>
     <div><b>Data</b> polycheck-report.json · scan-index.json · history/</div>
     <div><b>For LLMs</b> window.__PC_DATA__ (embedded) or the JSON report</div>
+    {rescan_html}
   </div>
 </div>
 <div class="kpis">
@@ -395,7 +435,12 @@ def _write_dashboard(
     </table>
   </div>
 </div>
-<h2>Findings ({len(rows):,} of {total:,} embedded — CRITICAL/HIGH in full, full list in polycheck-report.json)</h2>
+<h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
+<div class="copybar">
+  <button type="button" id="cptprompt">Copy triage prompt</button>
+  <button type="button" id="cptpath">Copy report path</button>
+</div>
+<div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
 <div class="filters">{filter_chips}</div>
 <table id="ftable">
   <tr><th>sev</th><th>tool · rule</th><th>location</th><th>message</th></tr>
@@ -419,6 +464,35 @@ document.querySelectorAll('.fchip').forEach(function(b){{
   }});
 }});
 document.querySelector('.fchip').classList.add('on');
+var TRIAGE_PROMPT = {_js(triage_prompt)};
+var REPORT_PATH = {_js(report_abs)};
+document.getElementById('cptprompt').addEventListener('click', function(){{
+  navigator.clipboard.writeText(TRIAGE_PROMPT).then(function(){{
+    document.getElementById('cptprompt').textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
+}});
+document.getElementById('cptpath').addEventListener('click', function(){{
+  navigator.clipboard.writeText(REPORT_PATH).then(function(){{
+    document.getElementById('cptpath').textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
+}});
+var rescanbtn = document.getElementById('rescanbtn');
+if (rescanbtn) rescanbtn.addEventListener('click', function(){{
+  var st = document.getElementById('rescanstatus');
+  st.textContent = 'Starting rescan…';
+  fetch('/api/new-scan', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{repo_path: PC.repo_path, profile: PC.profile, name: PC.project}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); return; }}
+    st.textContent = 'Rescan running — this page reloads when it lands';
+    var pi = setInterval(function(){{
+      fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d2){{
+        var jj = d2.jobs[d2.jobs.length - 1];
+        if (jj && jj.status !== 'running') {{ clearInterval(pi); location.reload(); }}
+      }}).catch(function(){{}});
+    }}, 2500);
+  }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+}});
 </script>
 </body>
 </html>

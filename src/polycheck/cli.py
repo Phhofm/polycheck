@@ -228,6 +228,7 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
             coverage,
             profile=profile_spec.name if profile_spec else None,
             repo=repo.name,
+            repo_path=str(repo),
         )
         generate_dashboard(report_dir, project=repo.name)
         refresh_parent_index(report_dir)

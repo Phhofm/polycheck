@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.42 - 2026-12-16
+
+Changed — **dashboard UX pass from Philip's first real use**:
+
+  * Tool status labels speak human: `CLEAN` (ran, found nothing) instead
+    of NO-FINDINGS, `N/A` instead of NOT-APPLICABLE, `NOT INSTALLED`,
+    `SKIPPED`, `ERROR`, `TIMEOUT`. The raw statuses stay in the JSON.
+  * Non-ok tool rows carry their **reason** inline — the sonarless
+    "Docker is not running or not installed…" warning now surfaces in
+    the GUI, not only in the markdown report.
+  * The findings section has **Copy triage prompt** — one click puts a
+    ready LLM prompt on the clipboard (report paths included: read,
+    check legitimacy, fix one bug at a time, summarize, rerun the
+    scan), plus **Copy report path**. Clipboard works on 127.0.0.1
+    (secure context); without it the prompt shows as selectable text.
+  * Project dashboards have a **Rescan** button (serve mode: posts the
+    scan with the same repo + profile and reloads when it lands; static
+    mode: hidden — old snapshots without a repo path get no dead
+    button). Snapshots now store the absolute repo path.
+  * The hero shows the **scan counter** (`Scan #2 · Last scan …`) — the
+    history table was always there, now the count is visible up top.
+
+Validation:
+
+  * 429 unit tests pass (4 new: label mapping + reason surfacing,
+    triage prompt with absolute path, rescan presence/absence, scan
+    counter)
+  * ruff + mypy clean
+
+
 ## 0.3.41 - 2026-12-16
 
 Fixed — GUI field-test findings from the first real end-to-end use:

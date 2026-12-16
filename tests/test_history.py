@@ -153,3 +153,43 @@ def test_projects_index_ingests_pre_history_reports(tmp_path: Path):
     assert "legacy" in html
     assert (legacy / "scan-index.json").exists()
     assert (legacy / "dashboard.html").exists()
+
+
+def test_dashboard_status_labels_and_reasons(tmp_path: Path):
+    """Labels speak human (CLEAN / N/A), and non-ok rows carry their
+    reason — the sonarless Docker warning must surface in the GUI."""
+    findings = [_finding("ruff", "F401")]
+    results = [
+        _fake_result("ruff", "ok", 1, 0.2),
+        _fake_result("sonarless", "not-applicable", 0, 0.0),
+        _fake_result("tsc", "no-findings", 0, 1.0),
+    ]
+    results[1].message = "Docker is not running or not installed — the SonarQube deep analysis needs it"
+    snapshot_history(tmp_path, findings, results, None, "default", repo="demo")
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+    assert ">CLEAN<" in html          # ran, found nothing
+    assert ">N/A<" in html            # did not apply
+    assert "Docker is not running" in html
+
+
+def test_dashboard_triage_prompt_rescan_and_scan_counter(tmp_path: Path):
+    findings = [_finding("ruff", "F401")]
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)],
+                     None, "deep", repo="demo", repo_path="/abs/repos/demo")
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)],
+                     None, "deep", repo="demo", repo_path="/abs/repos/demo")
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+    expected_report = str((tmp_path).resolve() / "polycheck-report.json")
+    assert expected_report in html   # absolute report path
+    assert "Copy triage prompt" in html
+    assert "one bug at a time" in html                        # the LLM prompt body
+    assert 'id="rescanbtn"' in html
+    assert '"repo_path": "/abs/repos/demo"' in html.replace("\\", "\\") or '"repo_path":"/abs/repos/demo"' in html.replace("\\", "")
+    assert "Scan #2" in html                                  # the history counter
+
+
+def test_dashboard_without_repo_path_hides_rescan(tmp_path: Path):
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default")
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+    assert 'id="rescanbtn"' not in html  # old snapshots without repo_path: no dead button
