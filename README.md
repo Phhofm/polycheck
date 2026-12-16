@@ -17,7 +17,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 ## How It Works
 
 ```text
-  repo ──▶ 28 bundled analyzers ──▶ polycheck-report.{md,json,sarif}
+  repo ──▶ 32 bundled analyzers ──▶ polycheck-report.{md,json,sarif}
                                                                │
                                                                ▼
                                           LLM triages findings + baseline / suppress
@@ -30,7 +30,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 
 ## What It Is / Best Used For
 
-- **Analyzer fleet:** runs 28 bundled analyzers across Python (`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `tach`), JS/TS (`eslint`, `tsc`, `knip`, `npm-audit`, `depcheck`, `dependency-cruiser`, `ts-slop`), Security/Universal (`gitleaks`, `semgrep`, `scb-check`, **SonarQube via `sonarless`**), Shell/CI/Docker (`shellcheck`, `actionlint`, `zizmor`, `hadolint`), Docs (`markdownlint-cli2`, `lychee`), Docs-drift (`docs-drift` — README/DOCS claims verified against the repo), Hygiene (`cspell` — spell checking with fix suggestions, catches hallucinated identifiers), Tests (`test-slop` — flags assertion-less Python tests), Vue (`vue-tsc` — type-checks .vue SFCs, tsc defers to it), plus `coverage`.
+- **Analyzer fleet:** runs 32 bundled analyzers across Python (`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `tach`), JS/TS (`eslint`, `tsc`, `knip`, `npm-audit`, `depcheck`, `dependency-cruiser`, `ts-slop`), Rust (`clippy`, `cargo-audit` — RustSec CVE scan), Go (`golangci-lint`, `govulncheck` — Go vulnerability analysis), Security/Universal (`gitleaks`, `semgrep`, `scb-check`, **SonarQube via `sonarless`**), Shell/CI/Docker (`shellcheck`, `actionlint`, `zizmor`, `hadolint`), Docs (`markdownlint-cli2`, `lychee`), Docs-drift (`docs-drift` — README/DOCS claims verified against the repo), Hygiene (`cspell` — spell checking with fix suggestions, catches hallucinated identifiers), Tests (`test-slop` — flags assertion-less Python tests), Vue (`vue-tsc` — type-checks .vue SFCs, tsc defers to it), plus `coverage`.
 - **Profiles for every stage:** `--profile deep` for repo onboarding, `--profile pr` for fast changed-file pre-push gates.
 - **Want the full coding harness?** **[vibecode-harness](https://github.com/Phhofm/vibecode-harness)** installs `polycheck` + `vibecode-skill` together in one command.
 
