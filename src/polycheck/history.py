@@ -427,6 +427,13 @@ document.querySelector('.fchip').classList.add('on');
     return out
 
 
+def refresh_parent_index(report_dir: Path) -> Path | None:
+    """Regenerate the multi-project index one level up, when the parent
+    directory is a projects root (siblings with their own scan history).
+    Safe no-op otherwise (e.g. the parent is the scanned repo itself)."""
+    return generate_projects_index(Path(report_dir).parent)
+
+
 def generate_projects_index(root: Path) -> Path | None:
     """Write index.html listing every subdirectory that has scan history."""
     root = Path(root)
@@ -456,6 +463,7 @@ def generate_projects_index(root: Path) -> Path | None:
         f'<div class="pnext">open dashboard →</div></a>'
         for p in projects
     )
+    root_display = _esc(root.resolve())
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -483,12 +491,22 @@ def generate_projects_index(root: Path) -> Path | None:
   .pnum{{font-family:var(--mono);font-size:13px}}
   .pnum .crit{{color:var(--crit)}} .pnum .high{{color:var(--high)}}
   .pnext{{font-family:var(--mono);font-size:11px;color:var(--amber);margin-top:12px}}
+  .newscan{{border:1px dashed #4a4122;padding:14px 18px;margin-bottom:26px}}
+  .nstitle{{color:var(--amber);font-size:11px;letter-spacing:.14em;margin-bottom:8px}}
+  .nscmd{{font-family:var(--mono);font-size:12px;color:var(--text);padding:2px 0}}
+  .nsnote{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:8px}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <div class="wordmark">polycheck</div>
 <div class="sub">projects with scan history — open a project dashboard</div>
+<div class="newscan">
+  <div class="nstitle">New scan</div>
+  <div class="nscmd">$ git clone https://github.com/&lt;owner&gt;/&lt;repo&gt; ~/repos/&lt;repo&gt;</div>
+  <div class="nscmd">$ polycheck run ~/repos/&lt;repo&gt; --report-dir {root_display}/&lt;repo&gt; --profile deep</div>
+  <div class="nsnote">first pass = deep (everything incl. link checks); afterwards `polycheck run` + `--diff` on every change. The project card appears here automatically.</div>
+</div>
 <div class="grid">
 {cards}
 </div>

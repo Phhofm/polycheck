@@ -37,6 +37,7 @@ from .history import (
     generate_dashboard,
     generate_projects_index,
     ingest_report_json,
+    refresh_parent_index,
     snapshot_history,
 )
 from .initializer import (
@@ -211,6 +212,7 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
             repo=repo.name,
         )
         generate_dashboard(report_dir, project=repo.name)
+        refresh_parent_index(report_dir)
     except Exception as exc:  # noqa: BLE001 — cosmetics must not kill the scan
         console.print(f"[dim]history/dashboard: {exc}[/dim]")
 

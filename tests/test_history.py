@@ -10,6 +10,7 @@ from polycheck.history import (
     generate_dashboard,
     generate_projects_index,
     load_index,
+    refresh_parent_index,
     snapshot_history,
 )
 
@@ -112,3 +113,21 @@ def test_projects_index_lists_project_cards(tmp_path: Path):
     assert "impeccable" in html and "fiber" in html
     assert (tmp_path / "impeccable" / "dashboard.html").exists()
     assert (tmp_path / "fiber" / "dashboard.html").exists()
+
+
+def test_refresh_parent_index_picks_up_new_project(tmp_path: Path):
+    for name in ("alpha", "beta"):
+        proj = tmp_path / name
+        proj.mkdir()
+        snapshot_history(proj, [_finding("ruff", "F401")],
+                         [_fake_result("ruff", "ok", 1)], None, "default")
+        generate_dashboard(proj, project=name)
+    # a brand-new project appears in the parent index after one refresh
+    fresh = tmp_path / "gamma"
+    fresh.mkdir()
+    snapshot_history(fresh, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default")
+    generate_dashboard(fresh, project="gamma")
+    out = refresh_parent_index(fresh)
+    html = out.read_text(encoding="utf-8")
+    assert all(n in html for n in ("alpha", "beta", "gamma"))
