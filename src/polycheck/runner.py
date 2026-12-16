@@ -18,7 +18,7 @@ import concurrent.futures
 import json
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,6 +82,7 @@ class Runner:
         parallel: bool = False,
         tools: Iterable[str] | None = None,
         profile: ProfileSpec | None = None,
+        progress: Callable[[dict], None] | None = None,
     ) -> tuple[list[Finding], list[ToolResult]]:
         """Run all applicable tools and return ``(findings, results)``.
 
@@ -96,7 +97,7 @@ class Runner:
         safe and roughly halves total wall time on a 4+ core machine.
         """
         findings, results, _coverage = self.run_with_coverage(
-            parallel=parallel, tools=tools, profile=profile
+            parallel=parallel, tools=tools, profile=profile, progress=progress
         )
         return findings, results
 
@@ -105,6 +106,7 @@ class Runner:
         parallel: bool = False,
         tools: Iterable[str] | None = None,
         profile: ProfileSpec | None = None,
+        progress: Callable[[dict], None] | None = None,
     ) -> tuple[list[Finding], list[ToolResult], dict]:
         """Run all applicable tools and return ``(findings, results, coverage)``.
 
@@ -115,6 +117,12 @@ class Runner:
         an installed heavy tool used to be indistinguishable from a
         complete one, which is exactly how a SonarQube-less deep report
         presented itself as full coverage.
+
+        ``progress`` receives one event per finished tool plus the plan
+        up front (``{"event": "plan", "tools": [...]}`` then
+        ``{"event": "tool", "result": ToolResult}``) — the GUI's live
+        view feeds on these. Callback errors are swallowed: a broken
+        progress sink must never kill the scan.
         """
         candidates = candidate_tools(self.registry, self.repo, self.config)
         if tools is not None:
@@ -122,6 +130,19 @@ class Runner:
             candidates = [c for c in candidates if c.name in wanted]
 
         applicable, not_applicable = self._split_candidates(candidates, profile)
+
+        if progress is not None:
+            try:
+                progress({"event": "plan", "tools": [c.name for c in applicable]})
+            except Exception:  # noqa: BLE001 — a broken sink must not kill the scan
+                progress = None
+
+        def _report(result: ToolResult) -> None:
+            if progress is not None:
+                try:
+                    progress({"event": "tool", "result": result})
+                except Exception:  # noqa: BLE001
+                    pass
 
         # Not-applicable rows come first so the report answers "why did
         # tool X not run?" without a doctor cross-check (external live
@@ -134,15 +155,20 @@ class Runner:
             )
             for cls, reason in not_applicable
         ]
+        for row in results:
+            _report(row)
         if parallel:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 futures = {pool.submit(self._run_one, c): c for c in applicable}
-                results.extend(
-                    fut.result() for fut in concurrent.futures.as_completed(futures)
-                )
+                for fut in concurrent.futures.as_completed(futures):
+                    result = fut.result()
+                    results.append(result)
+                    _report(result)
         else:
             for cls in applicable:
-                results.append(self._run_one(cls))
+                result = self._run_one(cls)
+                results.append(result)
+                _report(result)
 
         # Stable order for the report: by tool name.
         results.sort(key=lambda r: r.tool)

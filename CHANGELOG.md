@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.40 - 2026-12-16
+
+Added — **live scan progress** (the xalgorix-style per-tool animation):
+
+  * The runner emits progress events: the plan up front, then one event
+    per finished tool — in sequential AND parallel mode (as_completed
+    drives the callback). A broken progress sink can never kill the
+    scan (errors swallowed, progress disabled).
+  * The CLI prints one plain line per tool during the scan
+    (`✓ ruff — 12 findings (0.2s)` / `✗ mypy — error` /
+    `– tach — not applicable`, plus the `planned:` line) — plain print,
+    no rich wrapping, so the job log stays machine-parseable. The job
+    child runs with `PYTHONUNBUFFERED=1` — block-buffered stdout used
+    to deliver the lines only at exit.
+  * The GUI's New-scan form now shows the live progress card while a
+    scan runs: planned tools as PENDING chips flipping to ✓ with
+    finding counts and durations (fetched from
+    `GET /api/jobs/<id>/progress`, parsed from the job log).
+  * The live view also shows tools that ran outside the plan
+    (not-applicable rows, discovered adapters).
+
+Validation:
+
+  * 425 unit tests pass (5 new: runner progress events, log parsing,
+    live progress endpoint through the real HTTP server, GUI rendering
+    markers)
+  * ruff + mypy clean
+
+
 ## 0.3.39 - 2026-12-16
 
 Added — **folder browser in the GUI** ("select a folder on my PC"):

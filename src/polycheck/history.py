@@ -495,6 +495,12 @@ def generate_projects_index(root: Path) -> Path | None:
   .nstitle{{color:var(--amber);font-size:11px;letter-spacing:.14em;margin-bottom:8px}}
   .nscmd{{font-family:var(--mono);font-size:12px;color:var(--text);padding:2px 0}}
   .nsnote{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:8px}}
+  #nsprogress{{margin-top:12px}}
+  #nsprogress.hidden{{display:none}}
+  .prow{{font-family:var(--mono);font-size:12px;padding:4px 0;border-bottom:1px solid var(--line-soft)}}
+  .prow.ok{{color:var(--ok)}}
+  .prow.err{{color:var(--crit)}}
+  .prow.pend{{color:var(--dim)}}
   #nsform{{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px}}
   #nsform input[type=text],#nsform select{{
     background:#0c0c0e;border:1px solid var(--line);color:var(--text);
@@ -549,6 +555,10 @@ def generate_projects_index(root: Path) -> Path | None:
     <button type="submit">Start scan</button>
   </form>
   <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
+  <div id="nsprogress" class="hidden">
+    <div class="nstitle">Scan progress</div>
+    <div id="nsprolist"></div>
+  </div>
   <div id="nsmodal" class="hidden">
     <div class="nsmhead">
       <button type="button" id="nsmup">↑ up</button>
@@ -633,13 +643,38 @@ def generate_projects_index(root: Path) -> Path | None:
       var j = d.jobs[d.jobs.length - 1];
       if (!j) return;
       if (j.status === 'running') {{
-        status.textContent = 'Scanning ' + j.project + '… (' + j.profile + ') — this page reloads when the scan lands';
-        setTimeout(poll, 2500);
+        status.textContent = 'Scanning ' + j.project + '… (' + j.profile + ')';
+        fetch('/api/jobs/' + j.id + '/progress').then(function(r){{ return r.json(); }}).then(function(p){{
+          renderProgress(p);
+        }}).catch(function(){{}});
+        setTimeout(poll, 2000);
       }} else {{
         status.textContent = 'Scan ' + j.status + ' — reloading…';
         setTimeout(function(){{ location.reload(); }}, 1200);
       }}
     }}).catch(function(){{}});
+  }}
+  function renderProgress(p){{
+    var box = document.getElementById('nsprogress');
+    box.classList.remove('hidden');
+    var rows = '';
+    p.planned.forEach(function(name){{
+      var done = null;
+      p.done.forEach(function(x){{ if (x.tool === name) done = x; }});
+      if (done) {{
+        var cls = done.status === 'error' ? 'err' : 'ok';
+        rows += '<div class="prow ' + cls + '">✓ ' + name + ' — ' + done.findings + ' findings (' + done.duration_sec + 's)</div>';
+      }} else {{
+        rows += '<div class="prow pend">○ ' + name + ' — pending</div>';
+      }}
+    }});
+    p.done.forEach(function(done){{
+      if (p.planned.indexOf(done.tool) === -1) {{
+        var cls = done.status === 'error' ? 'err' : 'ok';
+        rows += '<div class="prow ' + cls + '">✓ ' + done.tool + ' — ' + done.findings + ' findings</div>';
+      }}
+    }});
+    document.getElementById('nsprolist').innerHTML = rows;
   }}
 }})();
 </script>

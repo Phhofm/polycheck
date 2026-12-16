@@ -163,8 +163,26 @@ def run(
         _auto_install_missing(only=tool or None, repo=repo)
 
     runner = Runner(repo=repo, config=cfg, registry=default_registry)
+
+    def _progress(event: dict) -> None:
+        """Per-tool live lines — plain print (no rich wrapping) so the
+        job log stays machine-parseable for the GUI's live view."""
+        if event["event"] == "plan":
+            print("planned: " + ", ".join(event["tools"]))
+            return
+        r = event["result"]
+        if r.status in ("error", "timeout"):
+            print(f"✗ {r.tool} — {r.status}")
+        elif r.status == "not-applicable":
+            print(f"– {r.tool} — not applicable")
+        else:
+            print(f"✓ {r.tool} — {len(r.findings)} findings ({r.duration_sec:.1f}s)")
+
     findings, results, coverage = runner.run_with_coverage(
-        parallel=parallel, tools=tool or None, profile=profile_spec
+        parallel=parallel,
+        tools=tool or None,
+        profile=profile_spec,
+        progress=_progress,
     )
 
     if not no_dedupe:

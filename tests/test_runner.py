@@ -460,3 +460,18 @@ def test_run_still_returns_two_tuple(tmp_path):
 
     assert isinstance(findings, list)
     assert isinstance(results, list)
+
+
+def test_progress_events_plan_then_tools(tmp_path: Path):
+    """The GUI's live view feeds on these events: the plan first, then
+    one event per finished tool."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+    reg = ToolRegistry()
+    reg.register(_StubTool)
+    runner = Runner(repo=tmp_path, config=Config(), registry=reg)
+    events: list[dict] = []
+    runner.run_with_coverage(progress=events.append)
+    assert events[0]["event"] == "plan"
+    assert "stub" in events[0]["tools"]
+    tool_events = [e for e in events if e["event"] == "tool"]
+    assert [e["result"].tool for e in tool_events] == ["stub"]

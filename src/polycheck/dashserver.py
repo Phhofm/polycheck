@@ -144,9 +144,13 @@ class JobRunner:
             logs.mkdir(parents=True, exist_ok=True)
             log_file = logs / f"{name}-{job_id}.log"
             argv = self._command_builder(repo, name, profile)
+            import os
+
+            env = {**os.environ, "PYTHONUNBUFFERED": "1"}  # the scan child is python: live log lines for the GUI
             proc = subprocess.Popen(
                 argv, cwd=str(repo),
                 stdout=open(log_file, "w"), stderr=subprocess.STDOUT,
+                env=env,
             )
             job = Job(
                 id=job_id, project=name, repo=str(repo), profile=profile,
@@ -234,6 +238,17 @@ def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
                 except ValueError as exc:
                     self._json({"ok": False, "error": str(exc)}, code=400)
                 return
+            if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
+                job_id = self.path[len("/api/jobs/"):-len("/progress")]
+                job = the_runner.jobs.get(job_id)
+                if job is None:
+                    self._json({"ok": False, "error": "unknown job"}, code=404)
+                    return
+                content = ""
+                if job.log_file and job.log_file.exists():
+                    content = job.log_file.read_text(encoding="utf-8", errors="replace")
+                self._json(progress_from_log(content))
+                return
             if self.path == "/api/jobs":
                 jobs = [the_runner.job_dict(j) for j in the_runner.jobs.values()]
                 self._json({
@@ -272,3 +287,38 @@ def serve(root: Path, port: int = 8137, binary: str | None = None) -> None:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped.")
+
+
+# --------------------------------------------------------------------------
+# live progress — parsed from the job log (the runner prints one plain
+# line per tool: "planned: a, b" / "✓ tool — N findings (Xs)" /
+# "✗ tool — error" / "– tool — not applicable")
+
+_PROGRESS_DONE_RE = re.compile(
+    r"^([✓✗]) (\S+?)(?: — (\d+) findings \(([\d.]+)s\))?(?: — (error|timeout))?$"
+)
+
+
+def progress_from_log(content: str) -> dict:
+    planned: list[str] = []
+    done: list[dict] = []
+    for line in content.splitlines():
+        line = line.strip()
+        if line.startswith("planned: "):
+            planned = [s.strip() for s in line[len("planned: "):].split(",") if s.strip()]
+            continue
+        m = _PROGRESS_DONE_RE.match(line)
+        if not m:
+            continue
+        mark, tool, count, secs, err = m.groups()
+        done.append(
+            {
+                "tool": tool,
+                "status": "error" if (err or mark == "✗") else "ok",
+                "findings": int(count) if count else 0,
+                "duration_sec": float(secs) if secs else 0.0,
+            }
+        )
+    finished = {d["tool"] for d in done}
+    pending = [p for p in planned if p not in finished]
+    return {"planned": planned, "done": done, "pending": pending}

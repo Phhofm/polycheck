@@ -143,9 +143,11 @@ def test_http_gui_end_to_end(tmp_path: Path):
 
     from polycheck.dashserver import make_server
 
-    (tmp_path / "therepo").mkdir()
     runner = JobRunner(tmp_path, command_builder=_fake_builder(
-        "print('scan finished')"))
+        "print('planned: alpha, beta')\n"
+        "print('✓ alpha — 3 findings (0.1s)')\n"
+        "import time; time.sleep(0.6); print('scan finished')"))
+    (tmp_path / "therepo").mkdir()
     httpd = make_server(tmp_path, port=0, runner=runner)
     port = httpd.server_address[1]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -161,6 +163,23 @@ def test_http_gui_end_to_end(tmp_path: Path):
             body = json.loads(resp.read())
         assert body["ok"] is True
         assert body["job"]["project"] == "therepo"
+
+        # live progress while the job runs: planned = pending + done
+        # (poll with a deadline — the child needs a moment to print)
+        prog = {"planned": []}
+        deadline = time.time() + 5
+        while time.time() < deadline and not prog["planned"]:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/jobs/{body['job']['id']}/progress",
+                timeout=5,
+            ) as resp:
+                prog = json.loads(resp.read())
+            if prog["planned"]:
+                break
+            time.sleep(0.1)
+        assert prog["planned"] == ["alpha", "beta"]
+        assert any(d["tool"] == "alpha" for d in prog["done"])
+        assert "beta" in prog["pending"]
 
         deadline = time.time() + 5
         status = "running"
@@ -229,3 +248,24 @@ def test_browse_dirs_rejects_missing_and_files(tmp_path: Path):
     f.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="not a directory"):
         browse_dirs(f)
+
+
+def test_progress_from_log_parses_the_live_lines():
+    from polycheck.dashserver import progress_from_log
+
+    log = "\n".join([
+        "polycheck 0.3.39 — /repo",
+        "Detected: python, go",
+        "planned: ruff, clippy, govulncheck",
+        "✓ ruff — 12 findings (0.2s)",
+        "✗ mypy — error",
+        "✓ clippy — 76 findings (10.4s)",
+        "– pip-audit — not applicable",
+    ])
+    p = progress_from_log(log)
+    assert p["planned"] == ["ruff", "clippy", "govulncheck"]
+    tools = {d["tool"]: d for d in p["done"]}
+    assert tools["ruff"]["findings"] == 12 and tools["ruff"]["status"] == "ok"
+    assert tools["mypy"]["status"] == "error"
+    assert tools["clippy"]["duration_sec"] == 10.4
+    assert p["pending"] == ["govulncheck"]  # planned but not finished yet
