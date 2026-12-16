@@ -1,6 +1,7 @@
 """Tests for sonarless install behavior."""
 from __future__ import annotations
 
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -149,3 +150,78 @@ def test_docker_present_means_applicable(monkeypatch):
     monkeypatch.setattr(sonarless, "_docker_available", lambda: True)
     assert SonarlessTool().not_applicable_reason(Path("/any/repo")) is None
     assert SonarlessTool().is_applicable(Path("/any/repo")) is True
+
+
+# --- scan runoff: sonar-project.properties (0.3.41 field finding) --------------
+
+
+def _init_git_repo(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True, capture_output=True)
+
+
+def _fake_analysis(monkeypatch):
+    monkeypatch.setattr(
+        SonarlessTool, "_ce_task",
+        lambda self, name: {"status": "SUCCESS",
+                            "submittedAt": datetime.now(timezone.utc).isoformat()},
+    )
+    monkeypatch.setattr(SonarlessTool, "_query_issues", lambda self, name: [])
+
+
+def test_sonarless_runoff_properties_invisible_to_git_during_scan(monkeypatch, tmp_path):
+    """0.3.41 field finding: the adapter-written sonar-project.properties
+    sat in the repo root for the whole scan window and a `git add -A` on
+    the scanned repo picked it up. While we own the file, git must not
+    see it (.git/info/exclude); file and exclude entry are gone after."""
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    captured = {}
+
+    def fake_scan(self, repo_path):
+        captured["status"] = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=repo_path,
+            capture_output=True, text=True,
+        ).stdout
+
+    monkeypatch.setattr(SonarlessTool, "_run_scanner", fake_scan)
+    _fake_analysis(monkeypatch)
+
+    SonarlessTool().run(repo)
+
+    assert "sonar-project.properties" not in captured["status"]
+    assert not (repo / "sonar-project.properties").exists()
+    exclude = (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert "sonar-project.properties" not in exclude
+
+
+def test_sonarless_runoff_leaves_preexisting_exclude_and_properties_alone(monkeypatch, tmp_path):
+    """A repo with its OWN sonar-project.properties must not be touched
+    (created=False → no exclusion either way), and a user exclude entry
+    for the name must never be removed or duplicated."""
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    (repo / "sonar-project.properties").write_text("sonar.sources=src\n", encoding="utf-8")
+    exclude_dir = repo / ".git" / "info"
+    exclude_dir.mkdir(parents=True, exist_ok=True)
+    (exclude_dir / "exclude").write_text("my-notes.txt\n", encoding="utf-8")
+
+    monkeypatch.setattr(SonarlessTool, "_run_scanner", lambda self, r: None)
+    _fake_analysis(monkeypatch)
+
+    SonarlessTool().run(repo)
+
+    assert (repo / "sonar-project.properties").read_text(encoding="utf-8") == "sonar.sources=src\n"
+    assert (exclude_dir / "exclude").read_text(encoding="utf-8") == "my-notes.txt\n"
+
+
+def test_sonarless_runoff_tolerates_non_git_repo(monkeypatch, tmp_path):
+    """No .git → no exclusion machinery, current create/cleanup behavior."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(SonarlessTool, "_run_scanner", lambda self, r: None)
+    _fake_analysis(monkeypatch)
+
+    SonarlessTool().run(repo)
+
+    assert not (repo / "sonar-project.properties").exists()

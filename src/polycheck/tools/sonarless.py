@@ -138,9 +138,14 @@ class SonarlessTool(Tool):
         """
         scan_started = datetime.now(timezone.utc)
         created = self._ensure_scanner_properties(repo)
+        hidden = False
         try:
+            if created:
+                hidden = self._hide_properties_from_git(repo)
             self._run_scanner(repo)
         finally:
+            if hidden:
+                self._unhide_properties_from_git(repo)
             if created:
                 (repo / "sonar-project.properties").unlink(missing_ok=True)
         self._await_analysis(repo.name, scan_started)
@@ -183,6 +188,64 @@ class SonarlessTool(Tool):
             encoding="utf-8",
         )
         return True
+
+    _PROPS_NAME = "sonar-project.properties"
+
+    def _hide_properties_from_git(self, repo: Path) -> bool:
+        """Keep OUR properties file out of git for the scan window.
+
+        0.3.41 field finding: the file sits in the repo root for the
+        whole scanner run and a `git add -A` on the scanned repo picked
+        it up mid-scan. The scanner reads the file from the repo root
+        by contract (sonarless fixes SONAR_SCANNER_OPTS itself and
+        mounts only the git root, so there is no outside-repo location)
+        — the local-only `.git/info/exclude` entry is the one place git
+        will not commit, status, or ls-files. True when we appended the
+        entry; False without a .git dir or when the entry already
+        exists (then nothing of ours is in the file and removal must
+        not touch the user's line).
+        """
+        git_dir = repo / ".git"
+        if not git_dir.is_dir():
+            return False
+        exclude_path = git_dir / "info" / "exclude"
+        try:
+            lines = (
+                exclude_path.read_text(encoding="utf-8").splitlines()
+                if exclude_path.exists()
+                else []
+            )
+        except OSError:
+            return False
+        if self._PROPS_NAME in lines:
+            return False
+        try:
+            exclude_path.parent.mkdir(parents=True, exist_ok=True)
+            exclude_path.write_text(
+                "\n".join([*lines, self._PROPS_NAME]) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            return False
+        return True
+
+    def _unhide_properties_from_git(self, repo: Path) -> None:
+        """Remove exactly the entry _hide_properties_from_git appended."""
+        exclude_path = repo / ".git" / "info" / "exclude"
+        try:
+            lines = exclude_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        kept = [line for line in lines if line != self._PROPS_NAME]
+        if kept == lines:
+            return
+        try:
+            exclude_path.write_text(
+                ("\n".join(kept) + "\n") if kept else "",
+                encoding="utf-8",
+            )
+        except OSError:
+            return
 
     def _run_scanner(self, repo: Path) -> None:
         """sonarless scan; raises on rc != 0 or the "scanning failed"

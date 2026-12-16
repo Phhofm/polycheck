@@ -286,6 +286,49 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-12-16 — sonarless-Runoff-Fix: sonar-project.properties unsichtbar
+  für git während des Scan-Fensters (Queue-Item 5).** Befund (0.3.41,
+  jetzt gefixt): der Adapter schreibt `sonar-project.properties` ins
+  Repo-Root, das Löschen lief erst NACH dem Scanner — im ~500-s-Fenster
+  fing ein `git add -A` des gescannten Repos die Datei ein. Beweis, dass
+  es keinen Ausweg am Dateiort gibt: sonarless fixiert
+  `SONAR_SCANNER_OPTS` selbst (makefile.sh:125) und mountet nur den
+  Git-Root — Extra-`-Dsonar.exclusions` sind nicht durchreichbar, die
+  Datei im Repo-Root ist der einzige Injection-Punkt. Fix (TDD): solange
+  der Adapter die Datei besitzt (`created=True`), trägt er
+  `sonar-project.properties` in `.git/info/exclude` ein (local-only,
+  wird nie committet, von `git status`/`ls-files` nie gesehen) und
+  entfernt File + Eintrag im `finally`; Repos mit EIGENER properties
+  und Non-Git-Repos bleiben unberührt (3 neue Tests, RED beweiste
+  zunächst `?? sonar-project.properties` im Scan-Fenster). Metric:
+  Suite 448 passed / 0 failed, ruff+mypy clean; schwere Smoke-Tests
+  grün am echten sonarless (51 s). Verdict: KEPT.
+
+* **2026-12-16 — Vorfall + Diagnose: docker-clean riss den SonarQube-Server
+  ein; frische Boots scheiterten an der ES-Disk-Watermark.** Ablauf: zum
+  Abklären der sonarless-CLI-Optionen lief versehentlich ein echter
+  `sonarless scan` im vibecode-harness-CWD (das Binary kennt kein
+  `--help` — Lehre: sonarless nie zur Options-Recherche aufrufen);
+  anschließend riss `sonarless docker-clean` den 7 Tage warmen
+  sonar-server samt Volumes/Images ab (dokumentiert destruktiv — Scan-
+  History weg, Images mussten neu gezogen werden). Danach scheiterte
+  jeder frische Boot deterministisch:
+  `no_shard_available_action_exception` auf `metadatas` → „Background
+  initialization failed. Stopping SonarQube". Root Cause (ES-Logs):
+  `high disk watermark [90%] exceeded ... free: 71.6gb [7.8%]` — die
+  Host-Disk ist 92 % voll, und über der Watermark alloziert ES auf
+  einem Single-Node-Cluster keine Shards mehr. Der alte Container war
+  bei vollem Bootfenster auf leererer Disk gestartet. Bridge (DISPOSABLE
+  INFRA, nicht Code): Wassermarks im laufenden Container auf
+  persistent 95/97/99 % gesetzt (`/_cluster/settings`, via perl im
+  Container — sie überleben Restarts, solange das Volume lebt);
+  danach Boot grün, Smoke-Test 51 s. Zwei offene Punkte: (1) **Die
+  Host-Disk (92 %) muss aufgeräumt werden — das ist der eigentliche
+  Fix, nicht die Watermark-Brücke.** (2) Backlog-Kandidat: der
+  sonarless-Adapter könnte eine Disk-Watermark-Blockade im
+  Error-Detail benennen, statt „scan failed" mit Boot-Log (D1-Klasse:
+  stiller Fehlschlag vermeiden).
+
 * **2026-12-16 — GUI-Rescan-Bug: das Live-View-Feature war seit 0.3.43
   tot (shipped broken).** Befund: der Rescan-Button setzte nur
   „Starting rescan…" und nie die Live-Anzeige. Root Cause (Playwright
@@ -1219,8 +1262,12 @@ Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
    (tool|rule|file|message, Multiset); der Fingerabdruck selbst bleibt die
    Dedupe-Identität. Rückwirkend auf die echten 13:59→16:32-Snapshots:
    1081/734 → **391/44**.
-5. **sonarless-Runoff** (schon geloggt): sonar-project.properties landet im
-   Repo-Root des gescannten Projekts — Adapter-Fix-Kandidat.
+5. ~~**sonarless-Runoff**~~ — erledigt 2026-12-16 (Experiment-Eintrag
+   unten): der Adapter versteckt seine eigene sonar-project.properties
+   für das Scan-Fenster per `.git/info/exclude` (local-only), entfernt
+   File + Eintrag sauber im `finally`. Nebenbefund im selben Block:
+   Host-Disk 92 % voll blockt ES-Shard-Allokation (Watermark 90 %) —
+   Details unten, **Disk-Aufräumen steht bei Philip an**.
 6. Roadmap daneben: DE-Chrome, Live-CLI-Ansicht als Option, Tool-Drilldown,
    Eskalations-Prompts für den clean-Zustand (Architecture-Review + DAST),
    Leiter-Regel in den Skill (v2.40), HF-Blogpost-Draft.
