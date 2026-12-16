@@ -164,27 +164,44 @@ def run(
 
     runner = Runner(repo=repo, config=cfg, registry=default_registry)
 
-    def _progress(event: dict) -> None:
-        """Per-tool live lines — plain print (no rich wrapping) so the
-        job log stays machine-parseable for the GUI's live view."""
-        if event["event"] == "plan":
-            print("planned: " + ", ".join(event["tools"]))
-            return
-        r = event["result"]
-        if r.status in ("error", "timeout"):
-            print(f"✗ {r.tool} — {r.status}")
-        elif r.status == "not-applicable":
-            print(f"– {r.tool} — not applicable")
-        else:
-            print(f"✓ {r.tool} — {len(r.findings)} findings ({r.duration_sec:.1f}s)")
-
     findings, results, coverage = runner.run_with_coverage(
         parallel=parallel,
         tools=tool or None,
         profile=profile_spec,
-        progress=_progress,
+        progress=_print_progress,
     )
 
+    findings = _finalize_findings(
+        cfg, repo, findings, profile_spec, no_dedupe=no_dedupe, diff=diff
+    )
+
+    written = _write_reports(cfg, repo, findings, results, coverage=coverage)
+    _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec)
+    _print_summary(results, findings, written)
+    _print_diagnostics(results, coverage, repo, tool, profile_spec)
+
+    gate = effective_fail_on(profile_spec, fail_on)
+    raise typer.Exit(code=_exit_code(findings, gate))
+
+
+def _print_progress(event: dict) -> None:
+    """Per-tool live lines — plain print (no rich wrapping) so the
+    job log stays machine-parseable for the GUI's live view."""
+    if event["event"] == "plan":
+        print("planned: " + ", ".join(event["tools"]))
+        return
+    r = event["result"]
+    if r.status in ("error", "timeout"):
+        print(f"✗ {r.tool} — {r.status}")
+    elif r.status == "not-applicable":
+        print(f"– {r.tool} — not applicable")
+    else:
+        print(f"✓ {r.tool} — {len(r.findings)} findings ({r.duration_sec:.1f}s)")
+
+
+def _finalize_findings(cfg, repo, findings, profile_spec, *, no_dedupe, diff):
+    """Dedupe, severity filter, suppressions, then profile scope and
+    baseline diff — the pipeline every scan result runs through."""
     if not no_dedupe:
         findings = dedupe(findings)
     findings = filter_by_severity(findings, cfg.severity_threshold)
@@ -195,11 +212,12 @@ def run(
 
     if diff:
         findings = _apply_diff_baseline(cfg, repo, findings)
+    return findings
 
-    written = _write_reports(cfg, repo, findings, results, coverage=coverage)
-    _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec)
-    _print_summary(results, findings, written)
 
+def _print_diagnostics(results, coverage, repo, tool, profile_spec) -> None:
+    """Failed tools, incomplete coverage, and missing analyzers — printed
+    after the summary, never affecting the exit code."""
     failed = [r for r in results if r.status in ("error", "timeout")]
     if failed:
         _print_failures(failed)
@@ -211,9 +229,6 @@ def run(
     not_run = [cls for cls in not_run if not is_skipped(cls, profile_spec)]
     if not_run:
         _print_missing(not_run)
-
-    gate = effective_fail_on(profile_spec, fail_on)
-    raise typer.Exit(code=_exit_code(findings, gate))
 
 
 def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec):
@@ -492,18 +507,7 @@ def verify_tools_cmd(
         raise typer.Exit(2)
 
     if install_missing and not yes:
-        missing = [
-            cls for cls in default_registry.all()
-            if (not selected or cls.name in selected)
-            and not cls().is_installed()
-            and cls().can_auto_install()
-        ]
-        if missing:
-            console.print("Will attempt to install missing tools:")
-            for cls in missing:
-                console.print(f"  [cyan]{cls.name}[/cyan]: {cls().install_hint()}")
-            if not typer.confirm("Proceed?"):
-                raise typer.Abort()
+        _confirm_missing_installs(selected)
 
     results = verify_tools(
         default_registry,
@@ -511,7 +515,40 @@ def verify_tools_cmd(
         include_heavy=include_heavy,
         tools=selected,
     )
+    _print_verify_table(results)
 
+    failed = [r for r in results if r.status in {"error", "timeout", "install-failed"}]
+    if failed:
+        console.print(
+            "[red]Verification failed:[/red] "
+            + ", ".join(f"{r.tool} ({r.status})" for r in failed)
+        )
+        raise typer.Exit(1)
+
+    heavy = ", ".join(sorted(HEAVY_TOOLS))
+    console.print(
+        "[green]Verification complete.[/green] "
+        f"Heavy tools skipped by default: {heavy}. Use --include-heavy to run them."
+    )
+
+
+def _confirm_missing_installs(selected: list[str]) -> None:
+    """Show what --install would install and require explicit consent."""
+    missing = [
+        cls for cls in default_registry.all()
+        if (not selected or cls.name in selected)
+        and not cls().is_installed()
+        and cls().can_auto_install()
+    ]
+    if missing:
+        console.print("Will attempt to install missing tools:")
+        for cls in missing:
+            console.print(f"  [cyan]{cls.name}[/cyan]: {cls().install_hint()}")
+        if not typer.confirm("Proceed?"):
+            raise typer.Abort()
+
+
+def _print_verify_table(results) -> None:
     table = Table(title="polycheck verify-tools")
     table.add_column("Tool", style="cyan")
     table.add_column("Status")
@@ -531,20 +568,6 @@ def verify_tools_cmd(
             result.message,
         )
     console.print(table)
-
-    failed = [r for r in results if r.status in {"error", "timeout", "install-failed"}]
-    if failed:
-        console.print(
-            "[red]Verification failed:[/red] "
-            + ", ".join(f"{r.tool} ({r.status})" for r in failed)
-        )
-        raise typer.Exit(1)
-
-    heavy = ", ".join(sorted(HEAVY_TOOLS))
-    console.print(
-        "[green]Verification complete.[/green] "
-        f"Heavy tools skipped by default: {heavy}. Use --include-heavy to run them."
-    )
 
 
 @app.command()

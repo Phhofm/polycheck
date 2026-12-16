@@ -41,7 +41,11 @@ def normalize_hosts(hosts: list[str] | None) -> list[str]:
                 expanded.extend(HOSTS)
             else:
                 expanded.append(host_value)
+    return _dedupe_hosts(expanded)
 
+
+def _dedupe_hosts(expanded: list[str]) -> list[str]:
+    """Lowercase, validate against HOSTS, drop duplicates (order kept)."""
     out: list[str] = []
     seen: set[str] = set()
     for host in expanded:

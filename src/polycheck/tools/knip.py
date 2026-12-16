@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 from ..finding import Category, Finding, Severity
 from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command, prefix_subpackage, run_tool
@@ -122,27 +123,34 @@ class KnipTool(Tool):
         findings: list[Finding] = []
         for entry in issues:
             src = entry.get("file")
-            for issue_type in _TYPE_MAP:
-                for item in entry.get(issue_type) or []:
-                    name = (
-                        item.get("name") if isinstance(item, dict) else str(item)
-                    )
-                    category, severity = _TYPE_MAP[issue_type]
-                    findings.append(
-                        Finding(
-                            tool=self.name,
-                            rule=issue_type,
-                            severity=severity,
-                            category=category,
-                            message=f"Unused {_singular(issue_type)}: {name}",
-                            file=src,
-                            line=int(item.get("line", 0) or 0) if isinstance(item, dict) else 0,
-                            column=int(item.get("col", 0) or 0) if isinstance(item, dict) else 0,
-                            fixable=False,
-                            raw=item,
-                        )
-                    )
+            for issue_type, (category, severity) in _TYPE_MAP.items():
+                findings.extend(
+                    self._v6_finding(issue_type, category, severity, src, item)
+                    for item in entry.get(issue_type) or []
+                )
         return findings
+
+    def _v6_finding(
+        self,
+        issue_type: str,
+        category: Category,
+        severity: Severity,
+        src: str | None,
+        item: Any,
+    ) -> Finding:
+        details = item if isinstance(item, dict) else {"name": str(item)}
+        return Finding(
+            tool=self.name,
+            rule=issue_type,
+            severity=severity,
+            category=category,
+            message=f"Unused {_singular(issue_type)}: {details.get('name')}",
+            file=src,
+            line=int(details.get("line", 0) or 0),
+            column=int(details.get("col", 0) or 0),
+            fixable=False,
+            raw=item,
+        )
 
     def _findings_v5(self, data: dict) -> list[Finding]:
         """Knip v5 schema: {"files": [...], "exports": [...], ...} with

@@ -214,25 +214,12 @@ class SonarlessTool(Tool):
         task: dict | None = None
         while datetime.now(timezone.utc) < deadline:
             task = self._ce_task(project_name)
-            if task is not None:
-                submitted = str(task.get("submittedAt", ""))
-                try:
-                    ts = datetime.fromisoformat(submitted.replace("Z", "+00:00"))
-                    if ts.tzinfo is None:
-                        ts = ts.replace(tzinfo=timezone.utc)
-                    ours = ts >= scan_started - timedelta(minutes=5)
-                except ValueError:
-                    ours = True
-                if ours and task.get("status") == "SUCCESS":
-                    return
-                if ours and task.get("status") in ("FAILED", "CANCELED"):
-                    detail = str(
-                        task.get("errorMessage") or task.get("status") or "unknown"
-                    )
-                    raise RuntimeError(
-                        "sonarless: the SonarQube analysis task "
-                        f"{task.get('status')} for project '{project_name}': {detail}"
-                    )
+            if (
+                task is not None
+                and self._task_is_ours(task, scan_started)
+                and self._task_finished(task, project_name)
+            ):
+                return
             time.sleep(_CE_POLL_INTERVAL_S)
         state = "no analysis landed" if task is None else (
             f"only a pre-scan task ({task.get('status')}, submitted "
@@ -244,6 +231,36 @@ class SonarlessTool(Tool):
             f"(project '{project_name}': {state}) — inspect the scan "
             "output above the API call"
         )
+
+    @staticmethod
+    def _task_is_ours(task: dict, scan_started: datetime) -> bool:
+        """The task's submittedAt must be at/after our scan start
+        (5 min slack for clock skew). Unparseable timestamps count as
+        ours — never silently wait out the deadline on them."""
+        submitted = str(task.get("submittedAt", ""))
+        try:
+            ts = datetime.fromisoformat(submitted.replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return True
+        return ts >= scan_started - timedelta(minutes=5)
+
+    @staticmethod
+    def _task_finished(task: dict, project_name: str) -> bool:
+        """True on SUCCESS; raise on FAILED/CANCELED; False while pending."""
+        status = task.get("status")
+        if status == "SUCCESS":
+            return True
+        if status in ("FAILED", "CANCELED"):
+            detail = str(
+                task.get("errorMessage") or task.get("status") or "unknown"
+            )
+            raise RuntimeError(
+                "sonarless: the SonarQube analysis task "
+                f"{task.get('status')} for project '{project_name}': {detail}"
+            )
+        return False
 
     def _ce_task(self, project_name: str) -> dict | None:
         """The latest Compute Engine REPORT task for the project.

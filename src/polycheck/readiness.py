@@ -136,28 +136,35 @@ def profile_plan(
     candidates = candidate_tools(registry, repo, config)
     plan: dict = {}
     for name in _PROFILE_ORDER:
-        spec = PROFILES.get(name)
-        applicable = 0
-        missing: list[dict] = []
-        for cls in candidates:
-            if is_skipped(cls, spec):
-                continue
-            inst = cls(config=config)
-            if not _applicable_guard(inst, repo):
-                continue
-            applicable += 1
-            if not inst.is_installed():
-                missing.append({
-                    "name": inst.name,
-                    "install_hint": inst.install_hint(),
-                    "executor": "agent" if inst.can_auto_install() else "human",
-                })
+        applicable, missing = _profile_counts(PROFILES.get(name), candidates, config, repo)
         plan[name] = {
             "applicable": applicable,
             "ready": applicable - len(missing),
             "missing": missing,
         }
     return plan
+
+
+def _profile_counts(
+    spec, candidates: list, config, repo: Path
+) -> tuple[int, list[dict]]:
+    """One profile's applicable/missing split over the candidate tools."""
+    applicable = 0
+    missing: list[dict] = []
+    for cls in candidates:
+        if is_skipped(cls, spec):
+            continue
+        inst = cls(config=config)
+        if not _applicable_guard(inst, repo):
+            continue
+        applicable += 1
+        if not inst.is_installed():
+            missing.append({
+                "name": inst.name,
+                "install_hint": inst.install_hint(),
+                "executor": "agent" if inst.can_auto_install() else "human",
+            })
+    return applicable, missing
 
 
 def _applicable_guard(inst: Tool, repo: Path) -> bool:

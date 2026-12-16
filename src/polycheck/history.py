@@ -25,6 +25,8 @@ from .runner import BASELINE_FILENAME
 
 SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 SEV_SHORT = {"CRITICAL": "CRIT", "HIGH": "HIGH", "MEDIUM": "MED", "LOW": "LOW", "INFO": "INFO"}
+SCAN_INDEX_FILENAME = "scan-index.json"
+STATE_RESCAN_CLEAN = "rescan clean"
 
 
 # --------------------------------------------------------------------------
@@ -126,14 +128,14 @@ def snapshot_history(
         "grade": (snap.get("score") or {}).get("grade"),
     }
     index.append(entry)
-    (report_dir / "scan-index.json").write_text(
+    (report_dir / SCAN_INDEX_FILENAME).write_text(
         json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return entry
 
 
 def load_index(report_dir: Path) -> list[dict]:
-    idx = Path(report_dir) / "scan-index.json"
+    idx = Path(report_dir) / SCAN_INDEX_FILENAME
     if not idx.exists():
         return []
     return json.loads(idx.read_text(encoding="utf-8"))
@@ -180,28 +182,42 @@ def count_source_lines(repo_path: str | Path) -> int:
     root = Path(repo_path)
     if not root.is_dir():
         return 0
-    total, files = 0, 0
+    counter = _LineCounter()
     stack = [root]
-    while stack and files < 4000:
-        current = stack.pop()
+    while stack and counter.files < 4000:
         try:
-            entries = sorted(current.iterdir())
+            counter.absorb_dir(stack.pop(), stack)
         except OSError:
             continue
-        for entry in entries:
+    return counter.total
+
+
+class _LineCounter:
+    """Walking line accumulator shared by the repo-size walk."""
+
+    def __init__(self) -> None:
+        self.total = 0
+        self.files = 0
+
+    def absorb_dir(self, directory: Path, stack: list[Path]) -> None:
+        """Consume one directory's entries; subdirectories go back on
+        the walk stack (OSError from iterdir propagates to the walker)."""
+        for entry in sorted(directory.iterdir()):
             if entry.name.startswith(".") or entry.name in SKIP_DIRS:
                 continue
             if entry.is_dir():
                 stack.append(entry)
-            elif entry.suffix.lower() in TEXT_EXTS and files < 4000:
-                try:
-                    if entry.stat().st_size <= 2_000_000:
-                        with entry.open("rb") as fh:
-                            total += sum(1 for _ in fh)
-                        files += 1
-                except OSError:
-                    continue
-    return total
+            elif entry.suffix.lower() in TEXT_EXTS and self.files < 4000:
+                self._absorb_file(entry)
+
+    def _absorb_file(self, entry: Path) -> None:
+        try:
+            if entry.stat().st_size <= 2_000_000:
+                with entry.open("rb") as fh:
+                    self.total += sum(1 for _ in fh)
+                self.files += 1
+        except OSError:
+            pass
 
 
 def score_from_snapshot(snap: dict, repo_loc: int | None) -> dict:
@@ -237,7 +253,7 @@ def compute_state(report_dir: Path, snap: dict, index: list[dict]) -> dict:
     """The workflow state, computed from data — not a static display."""
     total = snap.get("total", 0)
     if total == 0:
-        return {"state": "rescan clean", "escalation": True}
+        return {"state": STATE_RESCAN_CLEAN, "escalation": True}
     if len(index) > 1:
         prev_fps = _entry_fingerprints(report_dir, index[-2])
         if prev_fps:
@@ -306,6 +322,76 @@ def _findings_rows(snapshot: dict, cap: int = 600) -> list[dict]:
     return (rows + rest)[:cap]
 
 
+def _ring_svg(score: int) -> str:
+    """Lighthouse-style rating ring for the dashboard hero."""
+    import math
+    circ = 2 * math.pi * 36
+    offset = round(circ * (1 - score / 100), 1)
+    ring_color = "#58a66b" if score >= 90 else "#f0b429" if score >= 50 else "#ff5d5d"
+    return (f'<svg width="84" height="84" viewBox="0 0 84 84">'
+            f'<circle cx="42" cy="42" r="36" stroke="#26261f" stroke-width="8" fill="none"/>'
+            f'<circle cx="42" cy="42" r="36" stroke="{ring_color}" stroke-width="8" fill="none" '
+            f'stroke-dasharray="{circ}" stroke-dashoffset="{offset}" transform="rotate(-90 42 42)" stroke-linecap="round"/>'
+            f'<text x="42" y="48" text-anchor="middle" fill="{ring_color}" font-size="22" font-family="ui-monospace,monospace">{score}</text></svg>')
+
+
+def _finding_rows_html(rows: list[dict]) -> str:
+    """The expandable findings table rows (detail row hidden per finding)."""
+    parts: list[str] = []
+    for i, f in enumerate(rows):
+        short = SEV_SHORT.get(f["severity"], "?")
+        loc = _esc(f["file"] or "") + (f":{f['line']}" if f["line"] else "")
+        detail = f'<div>{_esc(f["message"])}</div>'
+        if f.get("doc_url"):
+            detail += (
+                f'<div>reference: <a href="{_esc(f["doc_url"])}">'
+                f'{_esc(f["doc_url"])}</a></div>'
+            )
+        detail += f'<div class="dim">fingerprint: {_esc(f["fingerprint"])}</div>'
+        parts.append(
+            f'<tr class="frow" data-sev="{f["severity"]}" data-idx="{i}">'
+            f'<td><span class="chip {f["severity"].lower()}">{short}</span></td>'
+            f'<td class="mono">{_esc(f["tool"])} · {_esc(f["rule"])}</td>'
+            f'<td class="mono">{loc}</td>'
+            f'<td class="msg">{_esc(f["message"][:160])}</td></tr>'
+            f'<tr class="fdetail" id="fd{i}" hidden><td colspan="4">{detail}</td></tr>'
+        )
+    return "\n".join(parts) or '<tr><td colspan="4" class="dim">no findings</td></tr>'
+
+
+def _stepper_html(state_info: dict) -> str:
+    """The workflow stepper; the escalation window is the clean state
+    past its escalation deadline."""
+    states = ["never scanned", "findings open", "triaged / baselined",
+              "fixed", STATE_RESCAN_CLEAN, "escalation window"]
+    current = state_info["state"]
+    if current == STATE_RESCAN_CLEAN and state_info["escalation"]:
+        current = "escalation window"
+    return "".join(
+        f'<span class="{"here" if s == current else ""}">{s}</span><span>▸</span>'
+        for s in states
+    )
+
+
+_TOOL_LABELS = {"ok": "OK", "no-findings": "CLEAN", "not-applicable": "N/A",
+                "not-installed": "NOT INSTALLED", "skipped": "SKIPPED",
+                "error": "ERROR", "timeout": "TIMEOUT"}
+
+
+def _tool_rows_html(tools: list[dict]) -> str:
+    """The per-tool result table; non-ok rows surface their reason."""
+    rows = "\n".join(
+        f'<tr><td class="mono">{_esc(t["name"])}</td>'
+        f'<td><span class="chip t-{_esc(t["status"])}">{_esc(_TOOL_LABELS.get(t["status"], t["status"].upper()))}</span>'
+        + (f'<div class="treason">{_esc(t["message"])}</div>'
+           if t.get("message") and t["status"] not in ("ok", "no-findings") else "")
+        + '</td>'
+        f'<td class="num">{t["findings"]}</td><td class="num">{t["duration_sec"]} s</td></tr>'
+        for t in tools
+    )
+    return rows or '<tr><td colspan="4" class="dim">no tool results in this snapshot</td></tr>'
+
+
 def _write_dashboard(
     report_dir: Path, snap: dict, index: list[dict], project: str
 ) -> Path:
@@ -344,60 +430,11 @@ def _write_dashboard(
         '<a class="back" href="../index.html">← projects</a>'
         if _is_projects_index(report_dir.parent) else ""
     )
-    states = ["never scanned", "findings open", "triaged / baselined",
-              "fixed", "rescan clean", "escalation window"]
-    current = state_info["state"]
-    if current == "rescan clean" and state_info["escalation"]:
-        current = "escalation window"
-    stepper = "".join(
-        f'<span class="{"here" if s == current else ""}">{s}</span><span>▸</span>'
-        for s in states
-    )
-    ring = ""
-    if score is not None:
-        import math
-        circ = 2 * math.pi * 36
-        offset = round(circ * (1 - score / 100), 1)
-        ring_color = "#58a66b" if score >= 90 else "#f0b429" if score >= 50 else "#ff5d5d"
-        ring = (f'<svg width="84" height="84" viewBox="0 0 84 84">'
-                f'<circle cx="42" cy="42" r="36" stroke="#26261f" stroke-width="8" fill="none"/>'
-                f'<circle cx="42" cy="42" r="36" stroke="{ring_color}" stroke-width="8" fill="none" '
-                f'stroke-dasharray="{circ}" stroke-dashoffset="{offset}" transform="rotate(-90 42 42)" stroke-linecap="round"/>'
-                f'<text x="42" y="48" text-anchor="middle" fill="{ring_color}" font-size="22" font-family="ui-monospace,monospace">{score}</text></svg>')
+    stepper = _stepper_html(state_info)
+    ring = _ring_svg(score) if score is not None else ""
 
-    parts: list[str] = []
-    for i, f in enumerate(rows):
-        short = SEV_SHORT.get(f["severity"], "?")
-        loc = _esc(f["file"] or "") + (f":{f['line']}" if f["line"] else "")
-        detail = f'<div>{_esc(f["message"])}</div>'
-        if f.get("doc_url"):
-            detail += (
-                f'<div>reference: <a href="{_esc(f["doc_url"])}">'
-                f'{_esc(f["doc_url"])}</a></div>'
-            )
-        detail += f'<div class="dim">fingerprint: {_esc(f["fingerprint"])}</div>'
-        parts.append(
-            f'<tr class="frow" data-sev="{f["severity"]}" data-idx="{i}">'
-            f'<td><span class="chip {f["severity"].lower()}">{short}</span></td>'
-            f'<td class="mono">{_esc(f["tool"])} · {_esc(f["rule"])}</td>'
-            f'<td class="mono">{loc}</td>'
-            f'<td class="msg">{_esc(f["message"][:160])}</td></tr>'
-            f'<tr class="fdetail" id="fd{i}" hidden><td colspan="4">{detail}</td></tr>'
-        )
-    finding_rows = "\n".join(parts) or '<tr><td colspan="4" class="dim">no findings</td></tr>'
-
-    labels = {"ok": "OK", "no-findings": "CLEAN", "not-applicable": "N/A",
-              "not-installed": "NOT INSTALLED", "skipped": "SKIPPED",
-              "error": "ERROR", "timeout": "TIMEOUT"}
-    tool_rows = "\n".join(
-        f'<tr><td class="mono">{_esc(t["name"])}</td>'
-        f'<td><span class="chip t-{_esc(t["status"])}">{_esc(labels.get(t["status"], t["status"].upper()))}</span>'
-        + (f'<div class="treason">{_esc(t["message"])}</div>'
-           if t.get("message") and t["status"] not in ("ok", "no-findings") else "")
-        + '</td>'
-        f'<td class="num">{t["findings"]}</td><td class="num">{t["duration_sec"]} s</td></tr>'
-        for t in tools
-    ) or '<tr><td colspan="4" class="dim">no tool results in this snapshot</td></tr>'
+    finding_rows = _finding_rows_html(rows)
+    tool_rows = _tool_rows_html(tools)
 
     hist_html = "\n".join(
         f'<tr><td class="mono">{_esc(e["ts_display"])}</td><td class="mono">{_esc(e["profile"])}</td>'
@@ -1074,7 +1111,7 @@ def ingest_report_json(report_dir: Path, repo: str = "") -> dict:
     }
     index = load_index(report_dir)
     index.append(entry)
-    (report_dir / "scan-index.json").write_text(
+    (report_dir / SCAN_INDEX_FILENAME).write_text(
         json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return entry

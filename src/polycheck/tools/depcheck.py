@@ -50,7 +50,23 @@ class DepcheckTool(Tool):
         return findings
 
     @staticmethod
-    def _parse(text: str) -> list[Finding]:
+    def _dep_finding(kind: str, pkg: str, line: str) -> Finding:
+        severity = Severity.MEDIUM if kind == "Missing" else Severity.LOW
+        return Finding(
+            tool="depcheck",
+            rule=f"depcheck-{kind.lower()}",
+            severity=severity,
+            category=Category.DEPS,
+            message=f"{kind} dependency: {pkg}",
+            file=pkg,
+            line=0,
+            column=0,
+            fixable=False,
+            raw={"line": line},
+        )
+
+    @classmethod
+    def _parse(cls, text: str) -> list[Finding]:
         findings: list[Finding] = []
         # Current depcheck prints headings ("Unused dependencies",
         # "Missing dependencies") followed by "* package" bullets.
@@ -65,40 +81,10 @@ class DepcheckTool(Tool):
                 continue
             m = re.match(r"^\*\s*(.+)$", line)
             if current and m:
-                kind, pkg = current, m.group(1).strip()
-                severity = Severity.MEDIUM if kind == "Missing" else Severity.LOW
-                findings.append(
-                    Finding(
-                        tool="depcheck",
-                        rule=f"depcheck-{kind.lower()}",
-                        severity=severity,
-                        category=Category.DEPS,
-                        message=f"{kind} dependency: {pkg}",
-                        file=pkg,
-                        line=0,
-                        column=0,
-                        fixable=False,
-                        raw={"line": line},
-                    )
-                )
+                findings.append(cls._dep_finding(current, m.group(1).strip(), line))
                 continue
             # Legacy one-line format: "Missing: pkg" / "Unused: pkg".
             m = re.match(r"^(Missing|Unused):\s*(.+)$", line)
             if m:
-                kind, pkg = m.group(1), m.group(2)
-                severity = Severity.MEDIUM if kind == "Missing" else Severity.LOW
-                findings.append(
-                    Finding(
-                        tool="depcheck",
-                        rule=f"depcheck-{kind.lower()}",
-                        severity=severity,
-                        category=Category.DEPS,
-                        message=f"{kind} dependency: {pkg}",
-                        file=pkg,
-                        line=0,
-                        column=0,
-                        fixable=False,
-                        raw={"line": line},
-                    )
-                )
+                findings.append(cls._dep_finding(m.group(1), m.group(2), line))
         return findings

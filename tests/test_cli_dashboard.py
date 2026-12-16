@@ -6,6 +6,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from polycheck.cli import app
+from polycheck.finding import Finding
 from polycheck.verify import verify_tools
 
 runner = CliRunner()
@@ -22,7 +23,7 @@ def _seed_project(tmp_path: Path, name: str) -> Path:
     )
     from polycheck.history import snapshot_history
 
-    findings = []
+    findings: list[Finding] = []
     snapshot_history(proj, findings, results, None, "default", repo=name)
     return proj
 

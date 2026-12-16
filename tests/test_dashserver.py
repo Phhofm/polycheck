@@ -166,7 +166,7 @@ def test_http_gui_end_to_end(tmp_path: Path):
 
         # live progress while the job runs: planned = pending + done
         # (poll with a deadline — the child needs a moment to print)
-        prog = {"planned": []}
+        prog: dict = {"planned": []}
         deadline = time.time() + 5
         while time.time() < deadline and not prog["planned"]:
             with urllib.request.urlopen(
@@ -287,6 +287,7 @@ def test_http_stop_endpoint(tmp_path: Path):
     import json as _json
     import threading
     import urllib.request
+
     from polycheck.dashserver import make_server
 
     (tmp_path / "therepo").mkdir()

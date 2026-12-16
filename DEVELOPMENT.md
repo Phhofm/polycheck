@@ -286,6 +286,48 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-12-16 — HIGH-Triage-Runde: die 23 HIGH des GUI-Deep-Scans
+  gefixt (10 mypy + 13 sonarless).** Gegenstand: der eigene Deep-Scan
+  (GUI, 16.12.) flaggte First-Party-Debt aus dem Rapid-Building der
+  GUI-Runde. (1) **mypy auf tests/**: die CI-Matrix gated nur
+  `mypy src/polycheck` — aber der Dogfood-Selfcheck
+  (`polycheck run . --tool mypy --fail-on HIGH`) scanned das ganze
+  Repo, die 10 HIGH in tests/ hätten den CI-Gate beim nächsten Push
+  rot gemacht. Gefixt: _R-Stub → SimpleNamespace, Optional-Path
+  Narrowing (assert), fehlende Annotationen,
+  `CargoAuditTool._parse_findings`-Annotation `dict` → `object` (die
+  Toleranz gegenüber Malformed-Payloads ist Runtime-Verhalten, der Test
+  prüft sie zu Recht). (2) **sonarless Complexity (11 Funktionen ≤15
+  gebracht)**: govulncheck._dedupe (36! → Phasen extrahiert:
+  _deepest_by_osv + _finding_for), knip._findings_v6 (21 →
+  _v6_finding-Builder), cli.run (18) + verify_tools_cmd (20 →
+  _print_progress/_finalize_findings/_print_diagnostics +
+  _confirm_missing_installs/_print_verify_table),
+  sonarless._await_analysis (19 → _task_is_ours/_task_finished),
+  dashserver.make_server (17 → API-Handler-Methoden), runner.
+  run_with_coverage (16 → _progress_sink/_run_applicable),
+  history._write_dashboard (16 → _ring_svg/_finding_rows_html),
+  readiness.profile_plan (16 → _profile_counts), depcheck._parse (16 →
+  _dep_finding), initializer.normalize_hosts (16 → _dedupe_hosts),
+  plus SCAN_INDEX_FILENAME-Konstante statt 3× Literal. (3)
+  **Nebenfund 1 — Debug-Block im Release-Commit**: 0.3.43 (58a86e5)
+  hatte ein `_traced`-Monkeypatch-Debug-Instrumentament in
+  tests/test_history.py committet (GPI-CALL-Prints bei jedem Test,
+  E402 → lokaler ruff-Gate war rot). Entfernt — verhaltensneutral, das
+  Lambda replizierte exakt refresh_parent_index. Lehre: Release-Commits
+  ohne lokalen Gate-Lauf. (4) **Nebenfund 2 — Extraktions-Bug
+  selbst erwischt**: der erste _await_analysis-Refactor ließ SUCCESS
+  in der Poll-Schleife weiterlaufen (return aus dem Helper statt aus
+  der Schleife) — happy-path-Tests pollten die vollen 300 s
+  (Suite 373 s statt 50 s, Hang in test_sonarless.py). Gefixt mit
+  booleschem _task_finished. (5) **Nebenfund 3 — Test-Flakiness
+  (pre-existing)**: `_NOW` war Import-Zeit-Konstante mit 5-min-Toleranz
+  — bei Suiten >5 min drifted der "ours"-Check past die Toleranz
+  (Fehlschläge nur im Langlauf, einzeln grün). `_now()` pro Testaufruf.
+  Metric: ruff clean, `mypy .` 10 errors → 0, `pytest -q -m "not
+  heavy"` 436 passed / 0 failed / 50 s (vorher 7 failed, 373 s).
+  Verdict: KEPT.
+
 * **2026-12-01 — 0.3.30: per-tool severity reporting.** Philip
   reviewed the ionic-vue-new scan graphic and caught the raw-vs-final
   mismatch (tool table 1205, findings array 1182). Fix: the JSON
@@ -1098,13 +1140,11 @@ Philips GUI-Vision („das Dashboard soll so aussehen wie xalgorix, nur in Gelb"
 
 Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
 
-1. **Die 23 HIGH des eigenen Deep-Scans** (GUI-Scan vom 16.12., Snapshot in
-   /tmp/kilo/fieldtest/reports/polycheck): sonarless Cognitive-Complexity in
-   HEUTIGEM Code — govulncheck._dedupe (36!), dashserver.make_server,
-   history._write_dashboard, cli.run (18) — plus mypy-auf-tests (die _R-Stubs
-   in test_history.py:32–35; klären, ob CI tests gated — der lokale Gate läuft
-   nur über src/). First-Party-Debt aus dem Rapid-Building: fixen, nicht
-   baselinen.
+1. ~~**Die 23 HIGH des eigenen Deep-Scans**~~ — erledigt 2026-12-16
+   (Experiment-Eintrag unten): 10 mypy-auf-tests gefixt, 11
+   sonarless-Complexity-Funktionen refaktoriert, 1 Literal-Duplikat
+   entfernt; zwei Nebenfunde (Debug-Block im 0.3.43-Commit,
+   _NOW-Drift-Flakiness) mitbehandelt.
 2. **131 MEDIUM**: scb-check duplicate/erosion in den neuen Modulen (echt, aber
    zweite Welle), markdownlint MD012/MD024 im CHANGELOG (echt, trivial).
 3. **2.199 LOW + cspell/markdownlint-Rauschen**: `polycheck baseline` — das ist

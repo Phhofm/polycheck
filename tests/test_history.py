@@ -3,20 +3,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from polycheck.finding import Category, Finding, Severity
-from polycheck import history as _h
-
-_orig_gpi = _h.generate_projects_index
-
-def _traced(root):
-    import traceback
-    print("GPI-CALL root=", root, "caller=", traceback.format_stack()[-3].strip())
-    return _orig_gpi(root)
-
-_h.generate_projects_index = _traced
-_h.refresh_parent_index = lambda report_dir: _traced(Path(report_dir).parent)
-
 from polycheck.history import (
     delta_fingerprints,
     generate_dashboard,
@@ -37,15 +26,9 @@ def _finding(tool: str, rule: str, file: str = "app.py", line: int = 1,
 
 
 def _fake_result(name: str, status: str = "ok", count: int = 0, duration: float = 1.0):
-    class _R:
-        pass
-
-    r = _R()
-    r.tool = name
-    r.status = status
-    r.finding_count = count
-    r.duration_sec = duration
-    return r
+    return SimpleNamespace(
+        tool=name, status=status, finding_count=count, duration_sec=duration
+    )
 
 
 def test_snapshot_writes_history_file_and_index(tmp_path: Path):
@@ -121,6 +104,7 @@ def test_projects_index_lists_project_cards(tmp_path: Path):
         generate_dashboard(proj, project=name)
 
     out = generate_projects_index(tmp_path)
+    assert out is not None
     html = out.read_text(encoding="utf-8")
     assert "impeccable" in html and "fiber" in html
     assert "nsbrowse" in html  # the folder-picker button is part of the GUI
@@ -143,6 +127,7 @@ def test_refresh_parent_index_picks_up_new_project(tmp_path: Path):
                      [_fake_result("ruff", "ok", 1)], None, "default")
     generate_dashboard(fresh, project="gamma")
     out = refresh_parent_index(fresh)
+    assert out is not None
     html = out.read_text(encoding="utf-8")
     assert all(n in html for n in ("alpha", "beta", "gamma"))
 
@@ -162,6 +147,7 @@ def test_projects_index_ingests_pre_history_reports(tmp_path: Path):
         encoding="utf-8",
     )
     out = generate_projects_index(tmp_path)
+    assert out is not None
     html = out.read_text(encoding="utf-8")
     assert "legacy" in html
     assert (legacy / "scan-index.json").exists()
@@ -256,8 +242,8 @@ def test_compute_state_transitions(tmp_path: Path):
 
 
 def test_compute_state_triaged_when_baseline_covers(tmp_path: Path):
-    from polycheck.history import BASELINE_FILENAME, compute_state, snapshot_history
     from polycheck.finding import fingerprint as fp
+    from polycheck.history import BASELINE_FILENAME, compute_state, snapshot_history
 
     findings = [_finding("ruff", "F401")]
     snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)], None, "default")

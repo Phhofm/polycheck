@@ -92,6 +92,15 @@ class GovulncheckTool(Tool):
             for obj in objects
             if "osv" in obj and obj["osv"].get("id")
         }
+        deepest = self._deepest_by_osv(objects)
+        return [
+            self._finding_for(osv_id, summaries, finding)
+            for osv_id, finding in sorted(deepest.items())
+        ]
+
+    def _deepest_by_osv(self, objects: list[dict]) -> dict[str, dict]:
+        """Keep the first finding per OSV, upgrading to one with a call-site
+        position when none of the kept ones has one."""
         deepest: dict[str, dict] = {}
         for obj in objects:
             if "finding" not in obj:
@@ -100,47 +109,50 @@ class GovulncheckTool(Tool):
             osv_id = finding.get("osv")
             if not osv_id:
                 continue
-            trace = finding.get("trace") or []
-            position = self._position(trace)
+            position = self._position(finding.get("trace") or [])
             current = deepest.get(osv_id)
             if current is None or (position and not current.get("_position")):
                 deepest[osv_id] = {**finding, "_position": position}
-            elif position and current.get("_position"):
-                # same OSV called in several places: first position wins
-                # (ponytail: per-callsite findings if triage needs them)
-                pass
-        findings: list[Finding] = []
-        for osv_id, finding in sorted(deepest.items()):
-            trace = finding.get("trace") or []
-            first = trace[0] if trace else {}
-            last = trace[-1] if trace else {}
-            module = first.get("module") or last.get("module") or "?"
-            version = first.get("version") or last.get("version") or "?"
-            position = finding.get("_position")
-            fixed = finding.get("fixed_version") or ""
-            fix = f" (fix: {fixed})" if fixed else ""
-            summary = summaries.get(osv_id) or osv_id
-            called = position is not None
-            findings.append(
-                Finding(
-                    tool=self.name,
-                    rule=osv_id,
-                    severity=Severity.CRITICAL if called else Severity.HIGH,
-                    category=self.category,
-                    message=(
-                        f"{module} {version}: {summary[:180]}{fix}"
-                        + (" [called]" if called else " [imported/required]")
-                    ),
-                    file=(position or {}).get("filename") or module,
-                    line=(position or {}).get("line") or 0,
-                    column=(position or {}).get("column") or 0,
-                    fixable=bool(fixed),
-                    fix_command=None,
-                    doc_url=f"https://pkg.go.dev/vuln/{osv_id}",
-                    raw=finding,
-                )
-            )
-        return findings
+            # same OSV called in several places: first position wins
+            # (ponytail: per-callsite findings if triage needs them)
+        return deepest
+
+    def _finding_for(
+        self, osv_id: str, summaries: dict[str, str], finding: dict
+    ) -> Finding:
+        trace = finding.get("trace") or []
+        position = finding.get("_position")
+        pos = position or {}
+        fixed = finding.get("fixed_version") or ""
+        fix = f" (fix: {fixed})" if fixed else ""
+        summary = summaries.get(osv_id) or osv_id
+        called = position is not None
+        module = self._trace_value(trace, "module")
+        version = self._trace_value(trace, "version")
+        return Finding(
+            tool=self.name,
+            rule=osv_id,
+            severity=Severity.CRITICAL if called else Severity.HIGH,
+            category=self.category,
+            message=(
+                f"{module} {version}: {summary[:180]}{fix}"
+                + (" [called]" if called else " [imported/required]")
+            ),
+            file=pos.get("filename") or module,
+            line=pos.get("line") or 0,
+            column=pos.get("column") or 0,
+            fixable=bool(fixed),
+            fix_command=None,
+            doc_url=f"https://pkg.go.dev/vuln/{osv_id}",
+            raw=finding,
+        )
+
+    @staticmethod
+    def _trace_value(trace: list[dict], key: str) -> str:
+        """First matching frame value, falling back to the last, else '?'."""
+        if not trace:
+            return "?"
+        return trace[0].get(key) or trace[-1].get(key) or "?"
 
     @staticmethod
     def _position(trace: list[dict]) -> dict | None:

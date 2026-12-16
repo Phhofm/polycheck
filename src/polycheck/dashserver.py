@@ -24,6 +24,7 @@ is built like one):
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -32,7 +33,10 @@ import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
+
+from .history import generate_projects_index
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILES = ("default", "deep", "pr")
@@ -229,86 +233,103 @@ class JobRunner:
 def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
                 binary: str | None = None):
     """Build the GUI server (tests pass port=0 and their own runner)."""
-    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-
-    from .history import generate_projects_index
+    from http.server import ThreadingHTTPServer
 
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     the_runner: JobRunner = runner if runner is not None else JobRunner(root, binary=binary)
+    return ThreadingHTTPServer(
+        ("127.0.0.1", port), functools.partial(DashboardHandler, root, the_runner)
+    )
 
-    class Handler(SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(root), **kwargs)
 
-        def log_message(self, fmt, *args):  # quiet — a GUI server, not a log
-            pass
+class DashboardHandler(SimpleHTTPRequestHandler):
+    """HTTP layer of the GUI server. Bound per server to its projects
+    root and job runner (partial injection — no shared class state, so
+    two servers with different roots can coexist in one process)."""
 
-        def _json(self, body: dict, code: int = 200) -> None:
-            raw = json.dumps(body).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+    def __init__(self, root: Path, runner: JobRunner, *args, **kwargs):
+        self.root = root
+        self.runner = runner
+        super().__init__(*args, directory=str(root), **kwargs)
 
-        def do_GET(self):
-            if self.path in ("/", "/index.html"):
-                generate_projects_index(root)  # fresh cards on every view
-            if self.path.startswith("/api/browse"):
-                from urllib.parse import parse_qs, urlparse
+    def log_message(self, fmt, *args):  # quiet — a GUI server, not a log
+        pass
 
-                qs = parse_qs(urlparse(self.path).query)
-                try:
-                    self._json(browse_dirs(qs.get("path", [default_browse_start()])[0]))
-                except ValueError as exc:
-                    self._json({"ok": False, "error": str(exc)}, code=400)
-                return
-            if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
-                job_id = self.path[len("/api/jobs/"):-len("/progress")]
-                job = the_runner.jobs.get(job_id)
-                if job is None:
-                    self._json({"ok": False, "error": "unknown job"}, code=404)
-                    return
-                content = ""
-                if job.log_file and job.log_file.exists():
-                    content = job.log_file.read_text(encoding="utf-8", errors="replace")
-                self._json(progress_from_log(content))
-                return
-            if self.path == "/api/jobs":
-                jobs = [the_runner.job_dict(j) for j in the_runner.jobs.values()]
-                self._json({
-                    "jobs": jobs,
-                    "running": any(j["status"] == "running" for j in jobs),
-                })
-                return
-            super().do_GET()
+    def _json(self, body: dict, code: int = 200) -> None:
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
-        def do_POST(self):
-            if self.path == "/api/stop":
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                job = the_runner.jobs.get(payload.get("job_id"))
-                if job is None:
-                    self._json({"ok": False, "error": "unknown job"}, code=404)
-                    return
-                self._json({"ok": the_runner.stop(job)})
-                return
-            if self.path != "/api/new-scan":
-                self.send_error(404)
-                return
-            length = int(self.headers.get("Content-Length", 0))
-            try:
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                repo, name, profile = validate_scan_request(root, payload)
-                job = the_runner.start(repo, name, profile)
-                self._json({"ok": True, "job": the_runner.job_dict(job)})
-            except ValueError as exc:
-                self._json({"ok": False, "error": str(exc)}, code=400)
-            except RuntimeError as exc:
-                self._json({"ok": False, "error": str(exc)}, code=409)
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            generate_projects_index(self.root)  # fresh cards on every view
+        if self.path.startswith("/api/browse"):
+            return self._api_browse()
+        if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
+            return self._api_progress()
+        if self.path == "/api/jobs":
+            return self._api_jobs()
+        super().do_GET()
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    def _api_browse(self):
+        from urllib.parse import parse_qs, urlparse
+
+        qs = parse_qs(urlparse(self.path).query)
+        try:
+            self._json(browse_dirs(qs.get("path", [default_browse_start()])[0]))
+        except ValueError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=400)
+
+    def _api_progress(self):
+        job_id = self.path[len("/api/jobs/"):-len("/progress")]
+        job = self.runner.jobs.get(job_id)
+        if job is None:
+            self._json({"ok": False, "error": "unknown job"}, code=404)
+            return
+        content = ""
+        if job.log_file and job.log_file.exists():
+            content = job.log_file.read_text(encoding="utf-8", errors="replace")
+        self._json(progress_from_log(content))
+
+    def _api_jobs(self):
+        jobs = [self.runner.job_dict(j) for j in self.runner.jobs.values()]
+        self._json({
+            "jobs": jobs,
+            "running": any(j["status"] == "running" for j in jobs),
+        })
+
+    def do_POST(self):
+        if self.path == "/api/stop":
+            return self._api_stop()
+        if self.path != "/api/new-scan":
+            self.send_error(404)
+            return
+        self._api_new_scan()
+
+    def _api_stop(self):
+        length = int(self.headers.get("Content-Length", 0))
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        job = self.runner.jobs.get(payload.get("job_id"))
+        if job is None:
+            self._json({"ok": False, "error": "unknown job"}, code=404)
+            return
+        self._json({"ok": self.runner.stop(job)})
+
+    def _api_new_scan(self):
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            repo, name, profile = validate_scan_request(self.root, payload)
+            job = self.runner.start(repo, name, profile)
+            self._json({"ok": True, "job": self.runner.job_dict(job)})
+        except ValueError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=400)
+        except RuntimeError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=409)
 
 
 def serve(root: Path, port: int = 8137, binary: str | None = None) -> None:

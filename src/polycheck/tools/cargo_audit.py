@@ -71,7 +71,8 @@ class CargoAuditTool(Tool):
             )
         raise RuntimeError(f"cargo-audit produced no JSON report; {last}")
 
-    def _parse_findings(self, data: dict) -> list[Finding]:
+    def _parse_findings(self, data: object) -> list[Finding]:
+        """Tolerates any malformed payload (list, null, junk) as no-findings."""
         if not isinstance(data, dict):
             return []
         vulns = data.get("vulnerabilities") or {}

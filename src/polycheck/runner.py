@@ -130,19 +130,7 @@ class Runner:
             candidates = [c for c in candidates if c.name in wanted]
 
         applicable, not_applicable = self._split_candidates(candidates, profile)
-
-        if progress is not None:
-            try:
-                progress({"event": "plan", "tools": [c.name for c in applicable]})
-            except Exception:  # noqa: BLE001 — a broken sink must not kill the scan
-                progress = None
-
-        def _report(result: ToolResult) -> None:
-            if progress is not None:
-                try:
-                    progress({"event": "tool", "result": result})
-                except Exception:  # noqa: BLE001
-                    pass
+        _report = self._progress_sink(progress, {"event": "plan", "tools": [c.name for c in applicable]})
 
         # Not-applicable rows come first so the report answers "why did
         # tool X not run?" without a doctor cross-check (external live
@@ -157,18 +145,7 @@ class Runner:
         ]
         for row in results:
             _report(row)
-        if parallel:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                futures = {pool.submit(self._run_one, c): c for c in applicable}
-                for fut in concurrent.futures.as_completed(futures):
-                    result = fut.result()
-                    results.append(result)
-                    _report(result)
-        else:
-            for cls in applicable:
-                result = self._run_one(cls)
-                results.append(result)
-                _report(result)
+        results.extend(self._run_applicable(applicable, parallel, _report))
 
         # Stable order for the report: by tool name.
         results.sort(key=lambda r: r.tool)
@@ -176,6 +153,51 @@ class Runner:
         annotate_track_status(self.repo, findings)
         coverage = self._coverage(candidates, results, profile)
         return findings, results, coverage
+
+    @staticmethod
+    def _progress_sink(
+        progress: Callable[[dict], None] | None, plan_event: dict
+    ) -> Callable[[ToolResult], None]:
+        """Build the per-result progress sink; the plan event goes out
+        first, and one failure on it disables the sink permanently —
+        a broken callback must never kill the scan."""
+        if progress is None:
+            return lambda _result: None
+        try:
+            progress(plan_event)
+        except Exception:  # noqa: BLE001 — a broken sink must not kill the scan
+            return lambda _result: None
+
+        def sink(result: ToolResult) -> None:
+            try:
+                progress({"event": "tool", "result": result})
+            except Exception:  # noqa: BLE001
+                pass
+
+        return sink
+
+    def _run_applicable(
+        self,
+        applicable: list[type[Tool]],
+        parallel: bool,
+        report: Callable[[ToolResult], None],
+    ) -> list[ToolResult]:
+        """Run the applicable tools (thread pool or sequential), reporting
+        every finished result."""
+        results: list[ToolResult] = []
+        if parallel:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                futures = {pool.submit(self._run_one, c): c for c in applicable}
+                for fut in concurrent.futures.as_completed(futures):
+                    result = fut.result()
+                    results.append(result)
+                    report(result)
+        else:
+            for cls in applicable:
+                result = self._run_one(cls)
+                results.append(result)
+                report(result)
+        return results
 
     def _applicable_tools(self, profile: ProfileSpec | None = None) -> list[type[Tool]]:
         """Filter registry → language-applicable → user enable/disable → profile → installed."""

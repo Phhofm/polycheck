@@ -28,7 +28,9 @@ import pytest
 from polycheck.tools import sonarless
 from polycheck.tools.sonarless import SonarlessTool
 
-_NOW = datetime.now(timezone.utc)
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _fast_poll(monkeypatch) -> None:
@@ -115,7 +117,7 @@ def test_pre_scan_task_does_not_pass_for_a_fresh_run(monkeypatch, tmp_path: Path
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    stale = (_NOW - timedelta(hours=2)).isoformat()
+    stale = (_now() - timedelta(hours=2)).isoformat()
     monkeypatch.setattr(
         "requests.get", _api_with_task(_task("SUCCESS", stale))
     )
@@ -131,7 +133,7 @@ def test_failed_ce_task_raises_with_reason(monkeypatch, tmp_path: Path):
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    ours = _NOW.isoformat()
+    ours = _now().isoformat()
     monkeypatch.setattr(
         "requests.get",
         _api_with_task(_task("FAILED", ours, error="JavaSensor blew up")),
@@ -150,7 +152,7 @@ def test_successful_ce_task_proceeds_to_issues(monkeypatch, tmp_path: Path):
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    ours = _NOW.isoformat()
+    ours = _now().isoformat()
     issues = [{
         "rule": "python:S930",
         "severity": "BLOCKER",
@@ -177,7 +179,7 @@ def test_ce_task_timeout_raises(monkeypatch, tmp_path: Path):
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    ours = _NOW.isoformat()
+    ours = _now().isoformat()
     monkeypatch.setattr(
         "requests.get", _api_with_task(_task("IN_PROGRESS", ours))
     )
@@ -195,7 +197,7 @@ def test_issues_api_failure_raises_instead_of_clean(monkeypatch, tmp_path: Path)
         "polycheck.tools.sonarless.subprocess.run",
         _fake_scan(stdout="SonarQube scanning done"),
     )
-    ours = _NOW.isoformat()
+    ours = _now().isoformat()
 
     import requests
 
@@ -247,7 +249,7 @@ def test_scanner_properties_written_and_removed(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run", fake_run
     )
-    ours = _NOW.isoformat()
+    ours = _now().isoformat()
     monkeypatch.setattr("requests.get", _api_with_task(_task("SUCCESS", ours)))
 
     tool.run(tmp_path)
@@ -270,7 +272,7 @@ def test_existing_scanner_properties_left_alone(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(
         "polycheck.tools.sonarless.subprocess.run", fake_run
     )
-    ours = _NOW.isoformat()
+    ours = _now().isoformat()
     monkeypatch.setattr("requests.get", _api_with_task(_task("SUCCESS", ours)))
 
     tool.run(tmp_path)
