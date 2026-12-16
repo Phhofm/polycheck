@@ -701,14 +701,24 @@ def dashboard_cmd(
         help="Report directory of one project, or a projects root "
         "containing several report directories.",
     ),
+    serve: bool = typer.Option(
+        False, "--serve",
+        help="Run the interactive GUI server on 127.0.0.1: add projects, "
+        "start scans, open dashboards. Blocks until Ctrl+C.",
+    ),
+    port: int = typer.Option(8137, "--port", help="Port for --serve."),
 ) -> None:
     """Generate the static dashboard (no server) from scan history.
 
-    On a report directory with scan history this writes dashboard.html;
-    without history but with a polycheck-report.json it ingests that
-    report first. On a projects root (subdirectories with their own
-    scan history) it writes an index.html with one card per project.
+    With --serve: the interactive GUI on http://127.0.0.1:<port> —
+    add a project (any local directory or a cloned GitHub repo), start
+    a scan, watch the job, open the dashboard. One scan at a time.
     """
+    if serve:
+        from .dashserver import serve
+
+        serve(path, port=port)
+        return
     if (path / "scan-index.json").exists():
         out = generate_dashboard(path, project=path.name)
         console.print(f"[green]dashboard written:[/green] {out}")

@@ -381,3 +381,14 @@ On a **projects root** (a directory whose subdirectories carry their own scan
 history) it writes an `index.html` with one card per project. Pre-0.3.37 report
 directories are ingested automatically: pointing the command at a directory with
 a `polycheck-report.json` backfills the first snapshot.
+
+### The GUI server (`--serve`)
+
+`polycheck dashboard <root> --serve` turns the dashboard into an
+interactive GUI on `http://127.0.0.1:<port>` (default 8137): the projects
+index gains a **New scan** form (repo path, profile, optional project
+name), scans run as one-at-a-time subprocesses with per-job log files,
+and the index polls the job until the fresh dashboard lands. Bind is
+localhost-only and there is no authentication — treat the port like your
+own shell and never expose it. The scan child survives a server crash
+and completes through the normal run auto-flow.

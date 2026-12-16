@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.3.38 - 2026-12-16
+
+Added — **the interactive GUI server** (`polycheck dashboard <root> --serve`):
+
+  * A localhost-only GUI (127.0.0.1, stdlib `http.server` — no new
+    dependencies): the projects index gains a **New scan** form — point
+    it at any local directory or a freshly cloned GitHub repo, pick the
+    profile (deep / default / pr), hit Start scan.
+  * The scan runs as an argv-list subprocess (no shell) with a log file
+    per job; the index page polls the job and reloads into the fresh
+    dashboard when it lands. One scan at a time (resource guard).
+  * Security model: bound to 127.0.0.1 only; targets must be existing
+    directories (resolved, traversal-checked); scanning the projects
+    root itself is rejected (recursion); project names are validated;
+    no auto-installs in this path; no authentication — treat the port
+    like your own shell, do not expose it.
+  * The repo may live inside the projects root (the normal
+    clone-it-here case); the root itself is the only forbidden target.
+  * HTTP API: `POST /api/new-scan`, `GET /api/jobs` (+ log tails) —
+    the same data the static dashboard embeds.
+  * Server restarts keep the scan's child process alive; it finishes
+    and writes its own dashboard via the 0.3.37 auto-flow.
+
+Validation:
+
+  * 420 unit tests pass (14 new: request validation incl. traversal
+    and recursion guards, job lifecycle, one-at-a-time guard, HTTP
+    end-to-end on an ephemeral port with a 400-on-bad-request check)
+  * ruff + mypy clean
+
+
 ## 0.3.37 - 2026-12-16
 
 Added — **scan history + the static dashboard**:

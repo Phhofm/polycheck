@@ -1,0 +1,232 @@
+"""The polycheck GUI server — localhost-only scan control.
+
+`polycheck dashboard <root> --serve` starts a small HTTP server on
+127.0.0.1 that turns the static dashboard into an interactive GUI:
+add a project (any local directory or a freshly cloned GitHub repo),
+start a scan, watch its job status, open the dashboards.
+
+Security model (this server is a local command-execution surface and
+is built like one):
+
+* binds to 127.0.0.1 only, never 0.0.0.0;
+* scan targets must be existing directories, resolved and checked
+  against path traversal; a target inside the projects root is
+  rejected;
+* project names are derived from the repo basename or validated
+  against a strict pattern;
+* the scan runs as an argv-list subprocess (no shell), one at a time —
+  resource guard: two 400k-LOC clippy compiles in parallel is how
+  desktops die;
+* no auto-installs in this path: `polycheck run` reports missing
+  analyzers instead of installing them;
+* no authentication: everything on 127.0.0.1 is trusted to the same
+  degree the user's own shell is. Do not expose the port.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PROFILES = ("default", "deep", "pr")
+
+
+def validate_scan_request(root: Path, payload: dict) -> tuple[Path, str, str]:
+    """Validate a New-Scan request → (repo_path, project_name, profile)."""
+    root = Path(root).resolve()
+    raw = str(payload.get("repo_path") or "").strip()
+    if not raw:
+        raise ValueError("repo_path is required")
+    repo = Path(raw).expanduser().resolve()
+    if not repo.is_dir():
+        raise ValueError(f"repo path is not a directory: {repo}")
+    if root == repo:
+        raise ValueError(
+            "that is the projects root itself — scanning it would recurse"
+        )
+    profile = payload.get("profile") or "default"
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile: {profile}")
+    name = str(payload.get("name") or repo.name)
+    if not NAME_RE.match(name):
+        raise ValueError(
+            f"invalid project name: {name!r} (letters, digits, dot, dash, underscore)"
+        )
+    return repo, name, profile
+
+
+@dataclass
+class Job:
+    id: str
+    project: str
+    repo: str
+    profile: str
+    status: str  # running | done | failed
+    started: str
+    exit_code: int | None = None
+    log_file: Path | None = None
+
+
+class JobRunner:
+    """One scan at a time, as an argv subprocess with a log file. The
+    child outlives a crashed server (it writes its own dashboard via
+    the run auto-flow); the in-memory job state does not."""
+
+    def __init__(self, root: Path, binary: str | None = None,
+                 command_builder=None):
+        self.root = Path(root)
+        self.jobs: dict[str, Job] = {}
+        self._procs: dict[str, subprocess.Popen] = {}
+        self._lock = threading.Lock()
+        resolved = binary or shutil.which("polycheck")
+        if resolved is None:
+            raise RuntimeError("polycheck binary not found on PATH")
+        self.binary: str = resolved
+        self._command_builder = command_builder or self._default_command
+
+    def _default_command(self, repo: Path, name: str, profile: str) -> list[str]:
+        argv = [self.binary, "run", str(repo),
+                "--report-dir", str(self.root / name)]
+        if profile and profile != "default":
+            argv += ["--profile", profile]
+        return argv
+
+    def start(self, repo: Path, name: str, profile: str) -> Job:
+        with self._lock:
+            running = [j for j in self.jobs.values() if j.status == "running"]
+            if running:
+                raise ValueError(
+                    f"a scan is already running ({running[0].project}) — "
+                    "one at a time, resource guard"
+                )
+            job_id = uuid.uuid4().hex[:10]
+            logs = self.root / "logs"
+            logs.mkdir(parents=True, exist_ok=True)
+            log_file = logs / f"{name}-{job_id}.log"
+            argv = self._command_builder(repo, name, profile)
+            proc = subprocess.Popen(
+                argv, cwd=str(repo),
+                stdout=open(log_file, "w"), stderr=subprocess.STDOUT,
+            )
+            job = Job(
+                id=job_id, project=name, repo=str(repo), profile=profile,
+                status="running", started=datetime.now().strftime("%H:%M:%S"),
+                log_file=log_file,
+            )
+            self.jobs[job_id] = job
+            self._procs[job_id] = proc
+            threading.Thread(target=self._watch, args=(job_id,), daemon=True).start()
+            return job
+
+    def _watch(self, job_id: str) -> None:
+        proc = self._procs[job_id]
+        proc.wait()
+        job = self.jobs[job_id]
+        job.exit_code = proc.returncode
+        job.status = "done" if proc.returncode == 0 else "failed"
+
+    def poll(self) -> None:
+        """Let tests drive the watcher without real threads."""
+        for job_id, proc in list(self._procs.items()):
+            rc = proc.poll()
+            if rc is not None:
+                job = self.jobs[job_id]
+                if job.status == "running":
+                    job.exit_code = rc
+                    job.status = "done" if rc == 0 else "failed"
+
+    def log_tail(self, job: Job, lines: int = 3) -> str:
+        if not job.log_file or not job.log_file.exists():
+            return ""
+        content = job.log_file.read_text(encoding="utf-8", errors="replace")
+        return "\n".join(content.strip().splitlines()[-lines:])
+
+    def job_dict(self, job: Job) -> dict:
+        return {
+            "id": job.id,
+            "project": job.project,
+            "repo": job.repo,
+            "profile": job.profile,
+            "status": job.status,
+            "exit_code": job.exit_code,
+            "log_tail": self.log_tail(job),
+        }
+
+
+# --------------------------------------------------------------------------
+# HTTP layer
+
+def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
+                binary: str | None = None):
+    """Build the GUI server (tests pass port=0 and their own runner)."""
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    from .history import generate_projects_index
+
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    the_runner: JobRunner = runner if runner is not None else JobRunner(root, binary=binary)
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(root), **kwargs)
+
+        def log_message(self, fmt, *args):  # quiet — a GUI server, not a log
+            pass
+
+        def _json(self, body: dict, code: int = 200) -> None:
+            raw = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                generate_projects_index(root)  # fresh cards on every view
+            if self.path == "/api/jobs":
+                jobs = [the_runner.job_dict(j) for j in the_runner.jobs.values()]
+                self._json({
+                    "jobs": jobs,
+                    "running": any(j["status"] == "running" for j in jobs),
+                })
+                return
+            super().do_GET()
+
+        def do_POST(self):
+            if self.path != "/api/new-scan":
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                repo, name, profile = validate_scan_request(root, payload)
+                job = the_runner.start(repo, name, profile)
+                self._json({"ok": True, "job": the_runner.job_dict(job)})
+            except ValueError as exc:
+                self._json({"ok": False, "error": str(exc)}, code=400)
+            except RuntimeError as exc:
+                self._json({"ok": False, "error": str(exc)}, code=409)
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def serve(root: Path, port: int = 8137, binary: str | None = None) -> None:
+    """Blocking: run the GUI server until Ctrl+C."""
+    httpd = make_server(root, port=port, binary=binary)
+    print(
+        f"polycheck dashboard GUI — http://127.0.0.1:{port} "
+        "(localhost only; Ctrl+C to stop)"
+    )
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped.")

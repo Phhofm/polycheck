@@ -495,6 +495,14 @@ def generate_projects_index(root: Path) -> Path | None:
   .nstitle{{color:var(--amber);font-size:11px;letter-spacing:.14em;margin-bottom:8px}}
   .nscmd{{font-family:var(--mono);font-size:12px;color:var(--text);padding:2px 0}}
   .nsnote{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:8px}}
+  #nsform{{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px}}
+  #nsform input[type=text],#nsform select{{
+    background:#0c0c0e;border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:12px;padding:7px 10px;min-width:280px}}
+  #nsform select{{min-width:0}}
+  #nsform button{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:13px;padding:8px 16px;cursor:pointer}}
+  #nsform button:hover{{filter:brightness(1.1)}}
 </style>
 </head>
 <body>
@@ -505,12 +513,60 @@ def generate_projects_index(root: Path) -> Path | None:
   <div class="nstitle">New scan</div>
   <div class="nscmd">$ git clone https://github.com/&lt;owner&gt;/&lt;repo&gt; ~/repos/&lt;repo&gt;</div>
   <div class="nscmd">$ polycheck run ~/repos/&lt;repo&gt; --report-dir {root_display}/&lt;repo&gt; --profile deep</div>
-  <div class="nsnote">first pass = deep (everything incl. link checks); afterwards `polycheck run` + `--diff` on every change. The project card appears here automatically.</div>
+  <div class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
+  <form id="nsform">
+    <input id="nsrepo" type="text" placeholder="/absolute/path/to/repo — own folder or a cloned GitHub project" autocomplete="off">
+    <select id="nsprofile">
+      <option value="deep" selected>deep — first pass, everything incl. link checks</option>
+      <option value="default">default — whole repo, MEDIUM gate</option>
+      <option value="pr">pr — fast changed-file gate</option>
+    </select>
+    <input id="nsname" type="text" placeholder="project name (optional — defaults to the folder name)" autocomplete="off">
+    <button type="submit">Start scan</button>
+  </form>
+  <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
 </div>
 <div class="grid">
 {cards}
 </div>
 </div>
+<script>
+(function(){{
+  var form = document.getElementById('nsform');
+  var status = document.getElementById('nsstatus');
+  form.addEventListener('submit', function(ev){{
+    ev.preventDefault();
+    var payload = {{repo_path: document.getElementById('nsrepo').value,
+                   profile: document.getElementById('nsprofile').value}};
+    var name = document.getElementById('nsname').value.trim();
+    if (name) payload.name = name;
+    status.textContent = 'Starting scan…';
+    fetch('/api/new-scan', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+                           body: JSON.stringify(payload)}})
+      .then(function(r){{ return r.json().then(function(j){{ return {{ok:r.ok, j:j}}; }}); }})
+      .then(function(r){{
+        if (!r.ok) {{ status.textContent = 'Error: ' + (r.j.error || 'request failed'); return; }}
+        poll();
+      }})
+      .catch(function(){{
+        status.textContent = 'The GUI server is not running — start it with: polycheck dashboard --serve';
+      }});
+  }});
+  function poll(){{
+    fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+      var j = d.jobs[d.jobs.length - 1];
+      if (!j) return;
+      if (j.status === 'running') {{
+        status.textContent = 'Scanning ' + j.project + '… (' + j.profile + ') — this page reloads when the scan lands';
+        setTimeout(poll, 2500);
+      }} else {{
+        status.textContent = 'Scan ' + j.status + ' — reloading…';
+        setTimeout(function(){{ location.reload(); }}, 1200);
+      }}
+    }}).catch(function(){{}});
+  }}
+}})();
+</script>
 </body>
 </html>
 """
