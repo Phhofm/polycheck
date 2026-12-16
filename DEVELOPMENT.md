@@ -333,6 +333,24 @@ after, verdict, reason.
   Findings / 23 HIGH / Score 93 exakt wie damals, Banner + Rescan-frei.
   Suite 441 passed. Verdict: KEPT.
 
+* **2026-12-16 — Fingerprint-Churn im Delta behoben: Content-Keys statt
+  Fingerabdrücke für new/fixed.** Hypothese: das Delta "new/fixed"
+  überzeichnet jede Editier-Sitzung, weil der Fingerabdruck die
+  Zeilennummer enthält — dieselbe Zeilenverschiebung erzeugt new+fixed
+  Paare (nachgewiesen: 1066/1081 des 16:32-Rescans). Fix (TDD): das
+  Delta rechnet mit `_content_key` = tool|rule|file|message als
+  Multiset-Differenz (`delta_content_keys`) — Multiplizitäten zählen
+  (zwei identische MD012 auf einen reduziert = ein fixed), der
+  Finding-Fingerprint selbst bleibt Zeilen-basiert und Dedupe-Identität
+  (zwei identische Findings in einer Datei dürfen nicht kollabieren).
+  compute_state nutzt dieselben Keys für den "fixed"-Zustand (auch dort
+  war Churn = falscher Zustand). Keine Migration nötig: alte Snapshots
+  speichern Messages bereits. Rückwirkende Verifikation auf den echten
+  Snapshots: 1081 new/734 fixed → **391 new/44 fixed** (Rest = echte
+  Inhalts-Änderungen, v.a. neu geschriebener Text in DEVELOPMENT.md/
+  CHANGELOG.md mit neuen cspell-Wörtern). Suite 444 passed. Verdict:
+  KEPT.
+
 * **2026-12-16 — HIGH-Triage-Runde: die 23 HIGH des GUI-Deep-Scans
   gefixt (10 mypy + 13 sonarless).** Gegenstand: der eigene Deep-Scan
   (GUI, 16.12.) flaggte First-Party-Debt aus dem Rapid-Building der
@@ -1196,14 +1214,13 @@ Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
    zweite Welle), markdownlint MD012/MD024 im CHANGELOG (echt, trivial).
 3. **2.199 LOW + cspell/markdownlint-Rauschen**: `polycheck baseline` — das ist
    der Design-Zweck; danach zeigt der Score (93→?) die ehrliche Bewegung.
-4. **sonarless-Runoff** (schon geloggt): sonar-project.properties landet im
+4. **~~Fingerprint-Stabilität~~ — erledigt 2026-12-16** (Experiment-Eintrag
+   unten): Delta rechnet jetzt mit locations-toleranten Content-Keys
+   (tool|rule|file|message, Multiset); der Fingerabdruck selbst bleibt die
+   Dedupe-Identität. Rückwirkend auf die echten 13:59→16:32-Snapshots:
+   1081/734 → **391/44**.
+5. **sonarless-Runoff** (schon geloggt): sonar-project.properties landet im
    Repo-Root des gescannten Projekts — Adapter-Fix-Kandidat.
-5. **Fingerprint-Stabilität**: der Finding-Fingerprint enthält die
-   Zeilennummer — jede Refactor/Bearbeitung erzeugt Fingerprint-Churn, der
-   Delta "new/fixed" überzeichnet (16:32-Rescan: 1081 "new", davon 1066
-   mit gleichem tool+rule+file-Gegenstück unter den "fixed" — reine
-   Zeilenverschiebungen; 96 % der Deltas, Kandidat: zeilenunabhängiger
-   Hash aus tool+rule+file+normalisierter Message).
 6. Roadmap daneben: DE-Chrome, Live-CLI-Ansicht als Option, Tool-Drilldown,
    Eskalations-Prompts für den clean-Zustand (Architecture-Review + DAST),
    Leiter-Regel in den Skill (v2.40), HF-Blogpost-Draft.

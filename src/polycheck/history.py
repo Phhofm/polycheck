@@ -7,9 +7,11 @@ Signal design, data embedded — no server, no CORS, and the embedded
 ``window.__PC_DATA__`` blob is what scripts and LLMs read directly; the
 visual page is for humans, the data is for machines).
 
-Deltas are fingerprint-based (``tool|rule|file|line|column``, the same
-identity the dedupe uses) and computed at snapshot time against the
-previous entry, so the index is self-contained.
+Deltas are content-key based (``tool|rule|file|message`` — location-
+tolerant, so a refactor's line shifts don't show as new/fixed churn)
+and computed at snapshot time against the previous entry, so the index
+is self-contained. The finding fingerprint itself keeps the line and
+stays the dedupe identity.
 """
 from __future__ import annotations
 
@@ -105,11 +107,9 @@ def snapshot_history(
 
     index = load_index(report_dir)
     prev_total = index[-1]["total"] if index else 0
-    prev_fps = _entry_fingerprints(report_dir, index[-1]) if index else []
+    prev_findings = _entry_findings(report_dir, index[-1]) if index else []
     snap_findings: list[dict[str, Any]] = snap["findings"]
-    new, fixed = delta_fingerprints(
-        [f["fingerprint"] for f in snap_findings], prev_fps
-    )
+    new, fixed = delta_content_keys(snap_findings, prev_findings)
     entry = {
         "ts": ts,
         "ts_display": snap["ts_display"],
@@ -141,19 +141,31 @@ def load_index(report_dir: Path) -> list[dict]:
     return json.loads(idx.read_text(encoding="utf-8"))
 
 
-def _entry_fingerprints(report_dir: Path, entry: dict) -> list[str]:
+def _entry_findings(report_dir: Path, entry: dict) -> list[dict]:
     snap_file = Path(report_dir) / entry["file"]
     if not snap_file.exists():
         return []
     snap = json.loads(snap_file.read_text(encoding="utf-8"))
-    return [f["fingerprint"] for f in snap.get("findings", [])]
+    return snap.get("findings", [])
 
 
-def delta_fingerprints(current: list[str], previous: list[str]) -> tuple[int, int]:
-    """(new, fixed) between two fingerprint sets — new = only in current,
-    fixed = only in previous."""
-    cur, prev = set(current), set(previous)
-    return len(cur - prev), len(prev - cur)
+def _content_key(f: dict) -> str:
+    """Location-tolerant identity for the scan-to-scan delta: the same
+    problem keeps its identity when code moves around it. A line in the
+    key would count every refactor as new+fixed churn (16:32 rescan:
+    1081 'new', 1066 of them pure line shifts). Message changes still
+    count as a real change (e.g. a fixed version appearing in a
+    vulnerability message) — best effort by design."""
+    return f"{f.get('tool')}|{f.get('rule')}|{f.get('file') or ''}|{f.get('message')}"
+
+
+def delta_content_keys(current: list[dict], previous: list[dict]) -> tuple[int, int]:
+    """(new, fixed) between two finding lists as a multiset difference on
+    location-tolerant content keys — multiplicities count: two identical
+    findings reduced to one is one fixed, not two."""
+    cur = Counter(_content_key(f) for f in current)
+    prev = Counter(_content_key(f) for f in previous)
+    return sum((cur - prev).values()), sum((prev - cur).values())
 
 
 # --------------------------------------------------------------------------
@@ -255,10 +267,9 @@ def compute_state(report_dir: Path, snap: dict, index: list[dict]) -> dict:
     if total == 0:
         return {"state": STATE_RESCAN_CLEAN, "escalation": True}
     if len(index) > 1:
-        prev_fps = _entry_fingerprints(report_dir, index[-2])
-        if prev_fps:
-            cur_fps = {f["fingerprint"] for f in snap.get("findings", [])}
-            new = len(cur_fps - set(prev_fps))
+        prev = _entry_findings(report_dir, index[-2])
+        if prev:
+            new, _ = delta_content_keys(snap.get("findings", []), prev)
             if new == 0:
                 return {"state": "fixed", "escalation": False}
     baseline = report_dir / BASELINE_FILENAME

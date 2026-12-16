@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from polycheck.finding import Category, Finding, Severity
 from polycheck.history import (
-    delta_fingerprints,
+    delta_content_keys,
     generate_dashboard,
     generate_projects_index,
     load_index,
@@ -57,11 +57,43 @@ def test_second_snapshot_appends_to_index(tmp_path: Path):
     assert len(load_index(tmp_path)) == 2
 
 
-def test_delta_fingerprints_counts_new_and_fixed():
-    prev = ["ruff|F401|app.py|1|0", "mypy|misc|app.py|2|0"]
-    curr = ["ruff|F401|app.py|1|0", "ruff|E501|b.py|3|0"]
-    new, fixed = delta_fingerprints(curr, prev)
-    assert (new, fixed) == (1, 1)
+def test_delta_ignores_line_shifts():
+    """A finding that only moved keeps its identity — the 16:32 rescan
+    counted 1081 'new' where 1066 were pure line shifts (fingerprint
+    churn), inverting the dashboard's trust signal."""
+    prev = [{"tool": "ruff", "rule": "F401", "file": "app.py",
+             "line": 3, "message": "unused import os"}]
+    curr = [{"tool": "ruff", "rule": "F401", "file": "app.py",
+             "line": 9, "message": "unused import os"}]
+    new, fixed = delta_content_keys(curr, prev)
+    assert (new, fixed) == (0, 0)
+
+
+def test_delta_counts_real_changes_and_multiplicity():
+    prev = [
+        {"tool": "ruff", "rule": "F401", "file": "app.py", "line": 3, "message": "m1"},
+        {"tool": "markdownlint", "rule": "MD012", "file": "CHANGELOG.md", "line": 10, "message": "blank"},
+        {"tool": "markdownlint", "rule": "MD012", "file": "CHANGELOG.md", "line": 40, "message": "blank"},
+    ]
+    curr = [
+        {"tool": "ruff", "rule": "F401", "file": "app.py", "line": 3, "message": "m1"},
+        {"tool": "markdownlint", "rule": "MD012", "file": "CHANGELOG.md", "line": 12, "message": "blank"},
+        {"tool": "mypy", "rule": "misc", "file": "b.py", "line": 1, "message": "new error"},
+    ]
+    new, fixed = delta_content_keys(curr, prev)
+    assert (new, fixed) == (1, 1)  # mypy added; one duplicate MD012 removed
+
+
+def test_snapshot_delta_ignores_line_shift(tmp_path: Path):
+    """End to end: the same finding rescanned at a different line must
+    not appear as new/fixed in the index entry."""
+    snapshot_history(tmp_path, [_finding("ruff", "F401", line=10)],
+                     [_fake_result("ruff", "ok", 1)], None, "default",
+                     repo_path=str(tmp_path))
+    entry = snapshot_history(tmp_path, [_finding("ruff", "F401", line=20)],
+                             [_fake_result("ruff", "ok", 1)], None, "default",
+                             repo_path=str(tmp_path))
+    assert (entry["new"], entry["fixed"]) == (0, 0)
 
 
 def test_dashboard_generation_embeds_truth_and_state(tmp_path: Path):
