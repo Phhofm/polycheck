@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.3.36 - 2026-12-16
+
+Added — **Rust and Go support** (user request: coworker may bring
+Rust/Go repos; the goal is third-party usability):
+
+  * **clippy**: `cargo clippy --message-format json --all-targets`,
+    workspace-aware, rides the repo's own rustup toolchain. Compiler
+    errors → HIGH, lint warnings → MEDIUM; code-bearing diagnostics
+    only (rendered help/note lines and compile-abort summaries are
+    noise). Exit-code contract: 101 with error findings is normal.
+  * **cargo-audit**: RustSec CVEs from Cargo.lock, CRITICAL per the
+    pip-audit CVE convention, fix hint from the advisory's patched
+    range. Supports both CLI layouts (0.23+ `audit --json`, older
+    `--json` direct), with JSON-on-stdout as the contract.
+  * **govulncheck**: Go vulnerability analysis. The `-json` output is a
+    stream of multi-line JSON objects (config/osv/finding), parsed
+    incrementally. Findings deduplicate per OSV at the deepest trace:
+    called-at-symbol-level (source position) → CRITICAL, present at
+    module/package level → HIGH. Stdlib findings are real signal — the
+    fix is a toolchain upgrade.
+  * **golangci-lint**: v2 `run --output.json.path stdout`; the JSON
+    document is followed by a plain-text summary line that is display
+    output. Default linters run configless (errcheck, govet,
+    staticcheck, ineffassign, unused, gosimple). Empty issue severity →
+    MEDIUM, `error` → HIGH. Exit 1 with findings is normal.
+  * New installer kinds `cargo:` and `go:` in the base tool install
+    dispatch, with package-manager availability checks.
+
+Fixed:
+
+  * **sonarless no longer skips silently when Docker is down**: the
+    not-applicable row now carries the reason ("Docker is not running
+    or not installed…") plus the manual install hint — the
+    `not_applicable_reason` hook built for exactly this in 0.3.7 was
+    never used by its own flagship adapter. The module docstring's
+    "skips silently" claim is corrected too.
+  * **test-slop lost its copy-paste identity**: the class was
+    `TsSlopTool` with a verbatim ts-slop docstring (TypeScript rules)
+    while the tool actually scans Python test files with the
+    assertion-less-test rule. Renamed to `TestSlopTool`, docstring
+    rewritten from the real rule file, first tests added.
+  * DOCS.md said 22 analyzers where the registry has 32 — Tool Matrix
+    synced, the misplaced hadolint row moved back into the table, the
+    missing cspell/docs-drift rows added.
+
+Validation:
+
+  * 395 unit tests pass (19 new: adapters, parsers, fixtures,
+    consistency guards); ruff + mypy clean on the new code.
+  * All four new adapters verified through the real `verify_tools`
+    path on their seeded synthetic repos (clippy: bool_comparison;
+    cargo-audit: RUSTSEC-2020-0071 via a real generated lockfile;
+    golangci-lint: errcheck; govulncheck: the x/text call chain) —
+    cargo-audit additionally verified live end-to-end.
+  * Fixture finding: cargo-audit silently skips lockfile packages
+    without checksums — the verify seed ships a real generated
+    Cargo.lock, not a hand-written one (a checksum-less lock audited
+    clean, live).
+
 ## 0.3.35 - 2026-12-08
 
 ### Changed
