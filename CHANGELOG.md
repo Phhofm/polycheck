@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.43 - 2026-12-16
+
+Added — **navigation + depth in the project dashboard** (Philip's GUI feedback
+round 2):
+
+  * **Back link** (`← projects`) in the dashboard header — semantic check:
+    it appears only when the parent directory holds a real polycheck
+    projects index, so stray index.html files never produce a dead link.
+  * **Rescan now shows the live progress card** — percentage bar,
+    per-tool PENDING → ✓ with finding counts and durations — plus a
+    **Stop scan** button (`POST /api/stop`, terminate; the previous
+    dashboard stays, an honest stop writes nothing).
+  * **Findings rows expand on click**: full message, the finding's
+    reference link (doc_url — snapshots store it now) and its
+    fingerprint for baseline cross-referencing.
+  * Test-isolation fix: the back-link test's parent-index fixture
+    polluted the shared pytest run directory for the following test.
+
+Validation:
+
+  * 433 unit tests pass (4 new: back-link semantic check with/without
+    parent index, doc_url in snapshots, job stop lifecycle, stop HTTP
+    endpoint)
+  * ruff + mypy clean
+
+
 ## 0.3.42 - 2026-12-16
 
 Changed — **dashboard UX pass from Philip's first real use**:

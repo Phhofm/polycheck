@@ -88,6 +88,7 @@ def snapshot_history(
                 "line": f.line,
                 "fingerprint": f.fingerprint(),
                 "message": f.message,
+                "doc_url": f.doc_url,
             }
             for f in findings
         ],
@@ -224,19 +225,33 @@ def _write_dashboard(
     na_n = sum(1 for t in tools if t["status"] == "not-applicable")
     hist_rows = list(reversed(index[-12:]))
     rescan_html = (
-        '<div><button type="button" id="rescanbtn">Rescan</button>'
-        '<span id="rescanstatus" class="dim"></span></div>'
+        '<button type="button" id="rescanbtn">Rescan</button>'
+        '<span id="rescanstatus" class="dim"></span>'
         if snap.get("repo_path") else ""
+    )
+    back_html = (
+        '<a class="back" href="index.html">← projects</a>'
+        if _is_projects_index(report_dir.parent) else ""
     )
 
     parts: list[str] = []
-    for f in rows:
+    for i, f in enumerate(rows):
         short = SEV_SHORT.get(f["severity"], "?")
+        loc = _esc(f["file"] or "") + (f":{f['line']}" if f["line"] else "")
+        detail = f'<div>{_esc(f["message"])}</div>'
+        if f.get("doc_url"):
+            detail += (
+                f'<div>reference: <a href="{_esc(f["doc_url"])}">'
+                f'{_esc(f["doc_url"])}</a></div>'
+            )
+        detail += f'<div class="dim">fingerprint: {_esc(f["fingerprint"])}</div>'
         parts.append(
-            f'<tr data-sev="{f["severity"]}"><td><span class="chip {f["severity"].lower()}">{short}</span></td>'
+            f'<tr class="frow" data-sev="{f["severity"]}" data-idx="{i}">'
+            f'<td><span class="chip {f["severity"].lower()}">{short}</span></td>'
             f'<td class="mono">{_esc(f["tool"])} · {_esc(f["rule"])}</td>'
-            f'<td class="mono">{_esc(f["file"] or "")}{(":" + str(f["line"])) if f["line"] else ""}</td>'
+            f'<td class="mono">{loc}</td>'
             f'<td class="msg">{_esc(f["message"][:160])}</td></tr>'
+            f'<tr class="fdetail" id="fd{i}" hidden><td colspan="4">{detail}</td></tr>'
         )
     finding_rows = "\n".join(parts) or '<tr><td colspan="4" class="dim">no findings</td></tr>'
 
@@ -321,6 +336,17 @@ def _write_dashboard(
   .next .label{{font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:.08em}}
   .next p{{margin-top:3px}}
   .hero-right{{padding:30px 0 30px 34px;border-left:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--muted);line-height:1.9}}
+  #scanlive{{margin-top:14px;border:1px dashed #4a4122;padding:10px 14px}}
+  #scanlive.hidden{{display:none}}
+  .sltitle{{color:var(--amber);font-size:10px;letter-spacing:.12em}}
+  .pbar{{height:6px;background:#26261f;margin:8px 0 10px}}
+  .pfill{{height:6px;background:var(--amber);width:0}}
+  .slrow{{font-family:var(--mono);font-size:11.5px;padding:2px 0}}
+  .slrow.ok{{color:var(--ok)}}
+  .slrow.pend{{color:var(--dim)}}
+  .slrow.err{{color:var(--crit)}}
+  #slstop{{margin-top:8px;background:none;border:1px solid var(--crit);color:var(--crit);
+    font-family:var(--mono);font-size:11px;padding:4px 10px;cursor:pointer}}
   .hero-right b{{color:var(--text)}}
   .kpis{{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}}
   .kpi{{padding:18px 18px 16px;border-right:1px solid var(--line-soft)}}
@@ -364,6 +390,11 @@ def _write_dashboard(
   .start>div{{padding:9px 0;border-top:1px solid var(--line-soft)}}
   .start>div:first-of-type{{border-top:none}}
   .filters{{display:flex;gap:8px;margin:10px 0 12px;flex-wrap:wrap}}
+  .back{{color:var(--amber);text-decoration:none;font-family:var(--mono);font-size:12px;margin-right:10px}}
+  .frow{{cursor:pointer}}
+  .frow:hover td{{background:#17130a}}
+  .fdetail td{{background:#101013;font-size:12.5px}}
+  .fdetail a{{color:var(--amber)}}
   .fchip{{font-family:var(--mono);font-size:11px;padding:3px 10px;border:1px solid var(--line);color:var(--muted);cursor:pointer;background:none}}
   .fchip.on{{color:var(--amber);border-color:#8a6d1f;background:#17130a}}
   .dim{{color:var(--dim)}}
@@ -374,6 +405,7 @@ def _write_dashboard(
 <body>
 <div class="wrap">
 <header>
+  {back_html}
   <span class="wordmark">polycheck</span>
   <span class="ver">v{_esc(snap.get("polycheck_version", "0.3.36"))} · {_esc(snap["profile"])} profile</span>
   <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
@@ -393,6 +425,12 @@ def _write_dashboard(
     <div class="next">
       <div class="label">{_esc(label)}</div>
       <p>{_esc(action)}</p>
+    </div>
+    <div id="scanlive" class="hidden">
+      <div class="sltitle">SCAN IN PROGRESS · <span id="slpct">0%</span></div>
+      <div class="pbar"><div class="pfill" id="slfill"></div></div>
+      <div id="sllist"></div>
+      <button type="button" id="slstop">Stop scan</button>
     </div>
   </div>
   <div class="hero-right">
@@ -477,6 +515,7 @@ document.getElementById('cptpath').addEventListener('click', function(){{
   }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
 }});
 var rescanbtn = document.getElementById('rescanbtn');
+var activeJobId = null;
 if (rescanbtn) rescanbtn.addEventListener('click', function(){{
   var st = document.getElementById('rescanstatus');
   st.textContent = 'Starting rescan…';
@@ -484,14 +523,57 @@ if (rescanbtn) rescanbtn.addEventListener('click', function(){{
     body: JSON.stringify({{repo_path: PC.repo_path, profile: PC.profile, name: PC.project}})}})
   .then(function(r){{ return r.json(); }}).then(function(d){{
     if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); return; }}
-    st.textContent = 'Rescan running — this page reloads when it lands';
-    var pi = setInterval(function(){{
-      fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d2){{
-        var jj = d2.jobs[d2.jobs.length - 1];
-        if (jj && jj.status !== 'running') {{ clearInterval(pi); location.reload(); }}
-      }}).catch(function(){{}});
-    }}, 2500);
+    activeJobId = d.job.id;
+    document.getElementById('scanlive').classList.remove('hidden');
+    st.textContent = '';
+    pollScan(activeJobId);
   }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+}});
+document.getElementById('slstop').addEventListener('click', function(){{
+  if (!activeJobId) return;
+  fetch('/api/stop', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{job_id: activeJobId}})}});
+}});
+function pollScan(jobId){{
+  fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+    var j = null;
+    d.jobs.forEach(function(x){{ if (x.id === jobId) j = x; }});
+    if (!j) return;
+    if (j.status === 'running') {{
+      fetch('/api/jobs/' + jobId + '/progress').then(function(r){{ return r.json(); }}).then(function(p){{
+        var pct = p.planned.length ? Math.round(p.done.length / p.planned.length * 100) : 0;
+        document.getElementById('slpct').textContent = pct + '%';
+        document.getElementById('slfill').style.width = pct + '%';
+        var rows = '';
+        p.planned.forEach(function(name){{
+          var done = null;
+          p.done.forEach(function(x){{ if (x.tool === name) done = x; }});
+          if (done) {{
+            var cls = done.status === 'error' ? 'err' : 'ok';
+            rows += '<div class="slrow ' + cls + '">✓ ' + name + ' — ' + done.findings + ' findings (' + done.duration_sec + 's)</div>';
+          }} else {{
+            rows += '<div class="slrow pend">○ ' + name + ' — pending</div>';
+          }}
+        }});
+        p.done.forEach(function(done){{
+          if (p.planned.indexOf(done.tool) === -1) {{
+            var cls = done.status === 'error' ? 'err' : 'ok';
+            rows += '<div class="slrow ' + cls + '">✓ ' + done.tool + ' — ' + done.findings + ' findings</div>';
+          }}
+        }});
+        document.getElementById('sllist').innerHTML = rows;
+      }}).catch(function(){{}});
+      setTimeout(function(){{ pollScan(jobId); }}, 2000);
+    }} else {{
+      setTimeout(function(){{ location.reload(); }}, 1000);
+    }}
+  }}).catch(function(){{}});
+}}
+document.querySelectorAll('.frow').forEach(function(row){{
+  row.addEventListener('click', function(){{
+    var det = document.getElementById('fd' + row.dataset.idx);
+    if (det) det.hidden = !det.hidden;
+  }});
 }});
 </script>
 </body>
@@ -507,6 +589,19 @@ def refresh_parent_index(report_dir: Path) -> Path | None:
     directory is a projects root (siblings with their own scan history).
     Safe no-op otherwise (e.g. the parent is the scanned repo itself)."""
     return generate_projects_index(Path(report_dir).parent)
+
+
+def _is_projects_index(directory: Path) -> bool:
+    """True when directory/index.html is a real polycheck projects index —
+    a semantic check, so stray index.html files (pytest tmp pollution,
+    other tools) never produce a dead back link."""
+    idx = directory / "index.html"
+    if not idx.exists():
+        return False
+    try:
+        return "polycheck — projects" in idx.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
 
 
 def generate_projects_index(root: Path) -> Path | None:

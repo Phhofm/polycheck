@@ -5,6 +5,18 @@ import json
 from pathlib import Path
 
 from polycheck.finding import Category, Finding, Severity
+from polycheck import history as _h
+
+_orig_gpi = _h.generate_projects_index
+
+def _traced(root):
+    import traceback
+    print("GPI-CALL root=", root, "caller=", traceback.format_stack()[-3].strip())
+    return _orig_gpi(root)
+
+_h.generate_projects_index = _traced
+_h.refresh_parent_index = lambda report_dir: _traced(Path(report_dir).parent)
+
 from polycheck.history import (
     delta_fingerprints,
     generate_dashboard,
@@ -117,14 +129,15 @@ def test_projects_index_lists_project_cards(tmp_path: Path):
 
 
 def test_refresh_parent_index_picks_up_new_project(tmp_path: Path):
+    root = tmp_path / "projects"  # isolated: refresh writes the index HERE, not into the shared run dir
     for name in ("alpha", "beta"):
-        proj = tmp_path / name
-        proj.mkdir()
+        proj = root / name
+        proj.mkdir(parents=True)
         snapshot_history(proj, [_finding("ruff", "F401")],
                          [_fake_result("ruff", "ok", 1)], None, "default")
         generate_dashboard(proj, project=name)
     # a brand-new project appears in the parent index after one refresh
-    fresh = tmp_path / "gamma"
+    fresh = root / "gamma"
     fresh.mkdir()
     snapshot_history(fresh, [_finding("ruff", "F401")],
                      [_fake_result("ruff", "ok", 1)], None, "default")
@@ -193,3 +206,26 @@ def test_dashboard_without_repo_path_hides_rescan(tmp_path: Path):
                      [_fake_result("ruff", "ok", 1)], None, "default")
     html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
     assert 'id="rescanbtn"' not in html  # old snapshots without repo_path: no dead button
+
+
+def test_dashboard_back_link_and_doc_url(tmp_path: Path):
+    findings = [_finding("cargo-audit", "RUSTSEC-X", file="Cargo.lock",
+                         severity=Severity.CRITICAL)]
+    findings[0].doc_url = "https://rustsec.org/advisories/RUSTSEC-X"
+    # isolated report dir: its parent carries the projects index
+    reports = tmp_path / "reports"
+    (tmp_path / "index.html").write_text("<title>polycheck — projects</title>")
+    snapshot_history(reports, findings, [_fake_result("cargo-audit", "ok", 1)],
+                     None, "default", repo="demo", repo_path="/abs/demo")
+    html = generate_dashboard(reports, project="demo").read_text(encoding="utf-8")
+    assert 'href="index.html"' in html          # back to the projects overview
+    assert "RUSTSEC-X" in html
+    assert "rustsec.org/advisories/RUSTSEC-X" in html  # doc_url embedded for the detail view
+
+
+def test_dashboard_without_parent_index_has_no_back_link(tmp_path: Path):
+    reports = tmp_path / "reports"  # isolated parent: no projects index here
+    snapshot_history(reports, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default")
+    html = generate_dashboard(reports, project="solo").read_text(encoding="utf-8")
+    assert 'href="index.html"' not in html

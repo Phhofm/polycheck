@@ -269,3 +269,52 @@ def test_progress_from_log_parses_the_live_lines():
     assert tools["mypy"]["status"] == "error"
     assert tools["clippy"]["duration_sec"] == 10.4
     assert p["pending"] == ["govulncheck"]  # planned but not finished yet
+
+
+def test_runner_stop_marks_job_stopped(tmp_path: Path):
+    runner = JobRunner(tmp_path, command_builder=_fake_builder(
+        "import time; print('planned: a'); print('✓ a — 1 findings (0.1s)'); time.sleep(30)"))
+    (tmp_path / "r").mkdir()
+    job = runner.start(tmp_path / "r", "slow", "default")
+    time.sleep(0.4)
+    assert runner.stop(job) is True
+    runner.poll()
+    assert job.status == "stopped"
+    assert "planned: a" in runner.log_tail(job)
+
+
+def test_http_stop_endpoint(tmp_path: Path):
+    import json as _json
+    import threading
+    import urllib.request
+    from polycheck.dashserver import make_server
+
+    (tmp_path / "therepo").mkdir()
+    runner = JobRunner(tmp_path, command_builder=_fake_builder(
+        "import time; time.sleep(30)"))
+    httpd = make_server(tmp_path, port=0, runner=runner)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/new-scan",
+            data=_json.dumps({"repo_path": str(tmp_path / "therepo")}).encode(),
+            headers={"Content-Type": "application/json"})
+        job = _json.loads(urllib.request.urlopen(req, timeout=5).read())["job"]
+        stop = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/stop",
+            data=_json.dumps({"job_id": job["id"]}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(stop, timeout=5) as resp:
+            body = _json.loads(resp.read())
+        assert body["ok"] is True
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/jobs", timeout=5) as r:
+                jobs = _json.loads(r.read())["jobs"]
+            if jobs[0]["status"] == "stopped":
+                break
+            time.sleep(0.05)
+        assert jobs[0]["status"] == "stopped"
+    finally:
+        httpd.shutdown()

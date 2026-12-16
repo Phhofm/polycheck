@@ -176,8 +176,9 @@ class JobRunner:
         proc = self._procs[job_id]
         proc.wait()
         job = self.jobs[job_id]
-        job.exit_code = proc.returncode
-        job.status = "done" if proc.returncode == 0 else "failed"
+        if job.status == "running":  # a stopped job keeps its status
+            job.exit_code = proc.returncode
+            job.status = "done" if proc.returncode == 0 else "failed"
 
     def poll(self) -> None:
         """Let tests drive the watcher without real threads."""
@@ -188,6 +189,21 @@ class JobRunner:
                 if job.status == "running":
                     job.exit_code = rc
                     job.status = "done" if rc == 0 else "failed"
+
+    def stop(self, job: Job) -> bool:
+        """Terminate a running scan. The partial run wrote no reports —
+        the previous dashboard stays as it was (honest stop)."""
+        proc = self._procs.get(job.id)
+        if proc is None or job.status != "running":
+            return False
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        job.exit_code = proc.returncode
+        job.status = "stopped"
+        return True
 
     def log_tail(self, job: Job, lines: int = 3) -> str:
         if not job.log_file or not job.log_file.exists():
@@ -269,6 +285,15 @@ def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
             super().do_GET()
 
         def do_POST(self):
+            if self.path == "/api/stop":
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                job = the_runner.jobs.get(payload.get("job_id"))
+                if job is None:
+                    self._json({"ok": False, "error": "unknown job"}, code=404)
+                    return
+                self._json({"ok": the_runner.stop(job)})
+                return
             if self.path != "/api/new-scan":
                 self.send_error(404)
                 return
