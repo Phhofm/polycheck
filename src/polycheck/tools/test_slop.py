@@ -1,36 +1,22 @@
-"""test-slop — polycheck-authored ast-grep slop rules for TypeScript.
+"""test-slop — flags assertion-less Python tests.
 
-The first polycheck-owned structural rule set, built because scb-check
-0.2.0 ships 197 rules, all `language: python` (verified; its
-`SCB_CHECK_EXTRA_SLOP_RULES` env mechanism does not reach the analysis
-pipeline). The SlopCodeBench degradation forms are agent behavior, not
-Python behavior — so the *intent* of the paper's slop patterns ports to
-TypeScript even though every ast-grep pattern is written fresh.
+A test that cannot fail proves nothing: the shipped ast-grep rule
+``unassertive-test`` (``resources/test_slop_rules.yaml``, package data)
+matches ``def test_*`` functions containing neither an ``assert`` nor a
+``pytest.raises`` — the assertion-less test shape that survives green
+suites while verifying nothing (the SlopCodeBench "tests stay green"
+failure mode, applied to the test layer itself).
 
-Rules live in ``resources/test_slop_rules.yaml`` (package data) and
-target the TypeScript habits LLM assistants leave behind:
-
-- index `for` loops over arrays instead of `for-of`/`map()`
-- escape hatches: `as any`, `as unknown as T`, `@ts-ignore`,
-  empty-object casts — the visible markers of type-system erosion
-- swallowed errors (empty catch blocks)
-- mechanical verbosity (`!!x`, if/else returning booleans)
-
-Every rule was verified against a seeded TypeScript defect and against
-real ast-grep output (0.51.3); the seeded verifier expects two findings
-from the synthetic repo. ast-grep's `--json` lines are 0-indexed; the
+Applicability: repos with ``test_*.py`` / ``*_test.py`` files. The scan
+runs ast-grep (``npm:@ast-grep/cli``) directly when installed, else via
+the npx fallback (``npx -p @ast-grep/cli ast-grep`` — the explicit
+``-p`` form is required because ``npx ast-grep`` cannot resolve the bin
+from the package name). ast-grep's ``--json`` lines are 0-indexed; the
 Finding schema is 1-indexed.
 
-Vue SFCs (`.vue`) are NOT covered yet: ast-grep 0.51 silently skips
-them (no builtin language; verified — a spike file produced zero
-matches with and without `--language vue`). Coverage needs ast-grep's
-external-language config (tree-sitter-vue); `.ts` files — NestJS
-backends, Ionic services — are the bulk of a TS codebase and are
-covered fully.
-
-ast-grep itself ships via ``npm:@ast-grep/cli``; the npx fallback uses
-the package name (``npx -p @ast-grep/cli ast-grep``) because
-``npx ast-grep`` cannot resolve the bin from the package name.
+The seeded verifier (``polycheck verify-tools``) writes one
+assertion-less and one real test and expects exactly the assertion-less
+one flagged.
 """
 from __future__ import annotations
 
@@ -58,7 +44,7 @@ def _rules_path() -> Path:
     return Path(str(resources.files("polycheck.tools") / "resources" / _RULES_FILE))
 
 
-class TsSlopTool(Tool):
+class TestSlopTool(Tool):
     name = "test-slop"
     category = Category.LINT
     languages = ["python"]

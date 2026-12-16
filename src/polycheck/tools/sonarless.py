@@ -4,7 +4,9 @@ Runs a local SonarQube instance in Docker, scans the repo, and queries
 the SonarQube API for per-file issues. Covers 30+ languages (bugs,
 vulnerabilities, code smells, security hotspots).
 
-Requires Docker to be installed. Skips silently if Docker is absent.
+Requires Docker to be installed. Skips when Docker is absent, and says
+so: the not-applicable row carries the reason (Docker) and the manual
+install hint instead of an empty message.
 """
 from __future__ import annotations
 
@@ -95,6 +97,18 @@ class SonarlessTool(Tool):
         if not _docker_available():
             return False
         return True
+
+    def not_applicable_reason(self, repo: Path) -> str | None:
+        """Docker-down must not read as 'not relevant': the run table
+        renders this verbatim next to the not-applicable status (the
+        base default is None → empty message, the silent-skip class the
+        0.3.7 lesson built the hook for)."""
+        if _docker_available():
+            return None
+        return (
+            "Docker is not running or not installed — the SonarQube deep "
+            f"analysis needs it (start Docker; manual install: {self.install_hint()})"
+        )
 
     def install_hint(self) -> str:
         return f"curl -sSL {SONARLESS_INSTALL_URL} | bash"

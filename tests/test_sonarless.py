@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -132,3 +133,19 @@ def test_sonarless_not_installed_without_home_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(sonarless.shutil, "which", lambda name: None)
     monkeypatch.setattr(sonarless.Path, "home", staticmethod(lambda: tmp_path))
     assert SonarlessTool().is_installed() is False
+
+
+def test_docker_absent_reason_names_the_prerequisite(monkeypatch):
+    """Docker-down must not read as 'not relevant': the reason row names
+    the missing prerequisite and the manual install path (the runner
+    prints not_applicable_reason verbatim; the base default is None,
+    which renders an empty message)."""
+    monkeypatch.setattr(sonarless, "_docker_available", lambda: False)
+    reason = SonarlessTool().not_applicable_reason(Path("/any/repo"))
+    assert reason is not None
+    assert "Docker" in reason
+
+def test_docker_present_means_applicable(monkeypatch):
+    monkeypatch.setattr(sonarless, "_docker_available", lambda: True)
+    assert SonarlessTool().not_applicable_reason(Path("/any/repo")) is None
+    assert SonarlessTool().is_applicable(Path("/any/repo")) is True

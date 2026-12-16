@@ -24,7 +24,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 ```
 
 1. **Deterministic sweep:** Runs applicable analyzers across your repo and normalizes every result to one schema (`tool`, `rule`, `severity`, `file`, `line`).
-2. **Built-in anti-slop metrics:** `scb-check` (zero extra install) measures duplicated AST blocks, slop patterns, and complexity-mass erosion.
+2. **Built-in anti-slop metrics:** `scb-check` (a separate pipx package, installed alongside the other analyzers via `polycheck install`) measures duplicated AST blocks, slop patterns, and complexity-mass erosion.
 3. **Slim MCP + triage loop:** Exposes `polycheck.run` and `polycheck.audit_run` so the LLM reads compact reports, triages real bugs vs false positives (`.polycheck.yml` `suppress:`), and snapshots accepted state (`polycheck baseline`).
 4. **Self-auditing fleet:** `polycheck verify-tools` tests installed analyzers against seeded defects so silently broken tools never give a false bill of health.
 

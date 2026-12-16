@@ -15,7 +15,7 @@ Complete reference for `polycheck` CLI, profiles, configuration, analyzers, MCP 
 5. [CLI Reference](#cli-reference)
 6. [The Daily Loop (Baseline, Suppressions, Pre-Push, Reviewer)](#the-daily-loop)
 7. [Configuration (`.polycheck.yml`)](#configuration)
-8. [Tool Matrix (22 Analyzers)](#tool-matrix)
+8. [Tool Matrix (28 Analyzers)](#tool-matrix)
 9. [Architecture & `sonarless` (Docker)](#architecture--sonarless-docker)
 10. [MCP Server Reference & Manual Setup](#mcp-server-reference)
 11. [Standalone LLM Skill](#use-polycheck-from-an-llm-skill)
@@ -234,13 +234,15 @@ disable:
 | Tests | `test-slop` | Flags assertion-less Python tests — a test that cannot fail proves nothing |
 | Vue | `vue-tsc` | TypeScript type checking including .vue SFCs — tsc defers where the project type-checks with it |
 | Tests | `coverage` | Runs `pytest` suite, reports untested modules (`deep` profile) |
+| Docker | `hadolint` | Dockerfile linter |
+| Docs | `docs-drift` | Documentation claims verified against the repo — stale badges, missing tools, moved files |
+| Hygiene | `cspell` | Spell checking for code and docs — catches hallucinated identifiers, with fix suggestions |
 
 The JSON report's `summary.severity_by_tool` carries the per-tool
 C/H/M/L/I breakdown computed from the report's own post-dedupe
 findings; every `tools[]` entry carries `finding_count` (what the tool
 rawly reported) beside `final_count` (the post-dedupe truth) — both
 are the report's numbers, at their respective stages.
-| Docker | `hadolint` | Dockerfile linter |
 
 Run `polycheck explain <tool>` for install hints.
 
@@ -348,6 +350,6 @@ System binaries (`gitleaks`, `actionlint`, `hadolint`, `shellcheck`) are never d
 - **LLMs are a second pass, not a substitute.**
 - **No magic.** Thin subprocess wrapper; reports (`polycheck-reports/`) are plain text and diffable.
 
-Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 22 analyzers listed above.
+Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 28 analyzers listed above.
 
 **License:** MIT
