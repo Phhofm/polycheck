@@ -497,6 +497,10 @@ class Tool(abc.ABC):
             return shutil.which("pipx") is not None
         if "apt " in cmd:
             return shutil.which("apt") is not None
+        if "cargo install " in cmd:
+            return shutil.which("cargo") is not None
+        if "go install " in cmd:
+            return shutil.which("go") is not None
         return True
 
     def version(self) -> str | None:
@@ -539,6 +543,8 @@ _INSTALLERS = {
     "npm":   "npm install -g {pkg}",
     "brew":  "brew install {pkg}",
     "apt":   "sudo apt install {pkg}",
+    "cargo": "cargo install {pkg} --locked",
+    "go":    "go install {pkg}",
 }
 
 
