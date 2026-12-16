@@ -186,18 +186,22 @@ def test_dashboard_status_labels_and_reasons(tmp_path: Path):
 
 
 def test_dashboard_triage_prompt_rescan_and_scan_counter(tmp_path: Path):
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     findings = [_finding("ruff", "F401")]
     snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)],
-                     None, "deep", repo="demo", repo_path="/abs/repos/demo")
+                     None, "deep", repo="demo", repo_path=str(tmp_path))
     snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)],
-                     None, "deep", repo="demo", repo_path="/abs/repos/demo")
+                     None, "deep", repo="demo", repo_path=str(tmp_path))
     html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
     expected_report = str((tmp_path).resolve() / "polycheck-report.json")
     assert expected_report in html   # absolute report path
     assert "Copy triage prompt" in html
+    assert "stroke-dasharray" in html                         # score ring (loc known)
+    assert "Codebase rating" in html
     assert "one bug at a time" in html                        # the LLM prompt body
     assert 'id="rescanbtn"' in html
-    assert '"repo_path": "/abs/repos/demo"' in html.replace("\\", "\\") or '"repo_path":"/abs/repos/demo"' in html.replace("\\", "")
+    pc_data = json.loads(html.split("window.__PC_DATA__ = ")[1].split(";</script>")[0])
+    assert pc_data["repo_path"] == str(tmp_path)  # the Rescan button knows the repo
     assert "Scan #2" in html                                  # the history counter
 
 
@@ -229,3 +233,69 @@ def test_dashboard_without_parent_index_has_no_back_link(tmp_path: Path):
                      [_fake_result("ruff", "ok", 1)], None, "default")
     html = generate_dashboard(reports, project="solo").read_text(encoding="utf-8")
     assert 'href="index.html"' not in html
+
+
+def test_compute_state_transitions(tmp_path: Path):
+    from polycheck.history import compute_state
+
+    # findings open (no baseline)
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None, "default")
+    index = load_index(tmp_path)
+    snap = json.loads((tmp_path / index[-1]["file"]).read_text())
+    state = compute_state(tmp_path, snap, index)
+    assert state["state"] == "findings open"
+
+    # rescan clean → escalation window
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "clean", 0)], None, "default")
+    index = load_index(tmp_path)
+    snap = json.loads((tmp_path / index[-1]["file"]).read_text())
+    state = compute_state(tmp_path, snap, index)
+    assert state["state"] == "rescan clean"
+    assert state["escalation"] is True
+
+
+def test_compute_state_triaged_when_baseline_covers(tmp_path: Path):
+    from polycheck.history import BASELINE_FILENAME, compute_state, snapshot_history
+    from polycheck.finding import fingerprint as fp
+
+    findings = [_finding("ruff", "F401")]
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)], None, "default")
+    # baseline covers exactly the current findings
+    fps = sorted({fp(f.tool, f.rule, f.file, f.line, f.column) for f in findings})
+    (tmp_path / BASELINE_FILENAME).write_text(
+        json.dumps({"fingerprints": fps}), encoding="utf-8")
+    index = load_index(tmp_path)
+    snap = json.loads((tmp_path / index[-1]["file"]).read_text())
+    state = compute_state(tmp_path, snap, index)
+    assert state["state"] == "triaged / baselined"
+
+
+def test_source_line_count_with_guards(tmp_path: Path):
+    from polycheck.history import count_source_lines
+
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "huge").write_text("z\n" * 1000, encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "dep.js").write_text("q\n", encoding="utf-8")
+    loc = count_source_lines(tmp_path)
+    assert loc == 2  # hidden + vendor dirs excluded
+
+
+def test_score_density_based(tmp_path: Path):
+    from polycheck.history import score_from_snapshot
+
+    snap = {"by_severity": {"CRITICAL": 12, "HIGH": 1409, "MEDIUM": 10982,
+                            "LOW": 20624, "INFO": 50},
+            "total": 33077}
+    # impeccable: 436k LOC → weighted 9838 / 436 ≈ 22.6/kLOC → score 55
+    s = score_from_snapshot(snap, repo_loc=435777)
+    assert s["score"] == 55
+    assert s["grade"] == "C"
+    # clean repo → 100
+    clean = {"by_severity": {}, "total": 0}
+    assert score_from_snapshot(clean, repo_loc=5000)["score"] == 100
+    assert score_from_snapshot(clean, repo_loc=5000)["grade"] == "A"
+    # unknown LOC → no score (None), the ring hides
+    assert score_from_snapshot({"by_severity": {}}, repo_loc=None)["score"] is None

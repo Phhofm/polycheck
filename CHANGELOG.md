@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.44 - 2026-12-16
+
+Added — **the workflow state machine + the codebase rating** (Philip's GUI
+feedback round 3):
+
+  * **The stepper is computed, not static**: the dashboard derives the
+    project's workflow state from data — never scanned → findings open →
+    triaged / baselined (every current finding fingerprint is in the
+    baseline) → fixed (rescan with 0 new, >0 fixed) → rescan clean
+    (zero findings) → escalation window (deterministic layer clean:
+    the next rung is LLM review, then local DAST).
+  * **Codebase rating**, Lighthouse-style but with a documented
+    formula: weighted findings (CRIT×10 + HIGH×3 + MED×0.5; LOW/INFO =
+    noise floor — baseline them) per 1000 source lines, score =
+    100 − 2×density, grades A/B/C/D. The ring shows the score, the
+    components sit next to it, the formula lives in DOCS.md. Line
+    counts are captured per scan (hidden/vendor dirs excluded, capped).
+  * The scan history table carries the score per scan — the
+    improvement trend is now visible („hat sich verbessert").
+
+Validation:
+
+  * 437 unit tests pass (8 new: state transitions incl. baseline
+    coverage and clean-escalation, source-line counting with guards,
+    score density math incl. the unknown-LOC case)
+  * ruff + mypy clean
+
+
 ## 0.3.43 - 2026-12-16
 
 Added — **navigation + depth in the project dashboard** (Philip's GUI feedback

@@ -392,3 +392,21 @@ and the index polls the job until the fresh dashboard lands. Bind is
 localhost-only and there is no authentication — treat the port like your
 own shell and never expose it. The scan child survives a server crash
 and completes through the normal run auto-flow.
+
+### Codebase Rating (formula)
+
+The dashboard's score is a documented formula, not a black box:
+
+- **weighted findings** = CRITICAL×10 + HIGH×3 + MEDIUM×0.5 (LOW/INFO are the
+  noise floor — baseline them and they don't move the score)
+- **density** = weighted / (source lines / 1000) — source lines are counted
+  per scan (hidden and vendor directories excluded, capped at 4000 files)
+- **score** = max(0, 100 − round(density × 2)) — the 2× scale is the v1
+  calibration constant: ~1 weighted finding per kLOC lands at ~98, ~10/kLOC
+  at ~80, ~20/kLOC at ~60
+- **grades**: ≥90 A · ≥75 B · ≥50 C · <50 D
+
+The score measures the *untriaged* state: config-noise tools (cspell /
+markdownlint on an unconfigured repo) dominate until you baseline them —
+the score is designed to move as you triage, and the history table shows
+it per scan.

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .finding import fingerprint as _finding_fingerprint
+from .runner import BASELINE_FILENAME
 
 SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 SEV_SHORT = {"CRITICAL": "CRIT", "HIGH": "HIGH", "MEDIUM": "MED", "LOW": "LOW", "INFO": "INFO"}
@@ -93,6 +94,9 @@ def snapshot_history(
             for f in findings
         ],
     }
+    if repo_path:
+        snap["repo_loc"] = count_source_lines(repo_path)
+        snap["score"] = score_from_snapshot(snap, snap["repo_loc"])
     (history_dir / f"{ts}.json").write_text(
         json.dumps(snap, ensure_ascii=False), encoding="utf-8"
     )
@@ -117,6 +121,9 @@ def snapshot_history(
         "new": new,
         "fixed": fixed,
         "prev_total": prev_total,
+        "loc": snap.get("repo_loc"),
+        "score": (snap.get("score") or {}).get("score"),
+        "grade": (snap.get("score") or {}).get("grade"),
     }
     index.append(entry)
     (report_dir / "scan-index.json").write_text(
@@ -149,6 +156,107 @@ def delta_fingerprints(current: list[str], previous: list[str]) -> tuple[int, in
 
 # --------------------------------------------------------------------------
 # dashboard
+
+# --------------------------------------------------------------------------
+# workflow state + codebase score
+
+SKIP_DIRS = {
+    ".git", "node_modules", ".venv", "venv", "target", "dist", "build",
+    "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache",
+    ".idea", ".vscode", "vendor", "site-packages",
+}
+TEXT_EXTS = {
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".vue", ".rs", ".go", ".c", ".h",
+    ".cpp", ".hpp", ".java", ".kt", ".rb", ".php", ".cs", ".swift", ".sh",
+    ".bash", ".zsh", ".md", ".rst", ".txt", ".yml", ".yaml", ".json", ".toml",
+    ".html", ".css", ".scss", ".sql", ".tf", ".dockerfile",
+}
+
+
+def count_source_lines(repo_path: str | Path) -> int:
+    """Total source lines of the repo, with guards: hidden and vendor
+    directories excluded, max 4000 files, max 2 MB read per file. The
+    count normalizes the score across repo sizes (density, not volume)."""
+    root = Path(repo_path)
+    if not root.is_dir():
+        return 0
+    total, files = 0, 0
+    stack = [root]
+    while stack and files < 4000:
+        current = stack.pop()
+        try:
+            entries = sorted(current.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                continue
+            if entry.is_dir():
+                stack.append(entry)
+            elif entry.suffix.lower() in TEXT_EXTS and files < 4000:
+                try:
+                    if entry.stat().st_size <= 2_000_000:
+                        with entry.open("rb") as fh:
+                            total += sum(1 for _ in fh)
+                        files += 1
+                except OSError:
+                    continue
+    return total
+
+
+def score_from_snapshot(snap: dict, repo_loc: int | None) -> dict:
+    """Codebase rating, Lighthouse-style but with a documented formula:
+
+    weighted findings = CRIT×10 + HIGH×3 + MED×0.5   (LOW/INFO = noise
+    floor — baseline them, they don't move the score)
+    density = weighted / kLOC
+    score = max(0, 100 − round(density × 2))         (the 2× scale is the
+    v1 calibration constant — see DOCS)
+    Grades: ≥90 A · ≥75 B · ≥50 C · <50 D.
+
+    Honest scope: v1 counts every untriaged finding — config-noise
+    (cspell/markdownlint on unconfigured repos) dominates until
+    baselined; the score is designed to move as you triage.
+    """
+    sev = snap.get("by_severity", {})
+    weighted = (
+        sev.get("CRITICAL", 0) * 10
+        + sev.get("HIGH", 0) * 3
+        + sev.get("MEDIUM", 0) * 0.5
+    )
+    if not repo_loc or repo_loc <= 0:
+        return {"score": None, "grade": None, "weighted": weighted, "density": None}
+    density = weighted / max(1.0, repo_loc / 1000)
+    score = max(0, round(100 - density * 2))
+    grade = "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 50 else "D"
+    return {"score": score, "grade": grade, "weighted": int(weighted),
+            "density": round(density, 2)}
+
+
+def compute_state(report_dir: Path, snap: dict, index: list[dict]) -> dict:
+    """The workflow state, computed from data — not a static display."""
+    total = snap.get("total", 0)
+    if total == 0:
+        return {"state": "rescan clean", "escalation": True}
+    if len(index) > 1:
+        prev_fps = _entry_fingerprints(report_dir, index[-2])
+        if prev_fps:
+            cur_fps = {f["fingerprint"] for f in snap.get("findings", [])}
+            new = len(cur_fps - set(prev_fps))
+            if new == 0:
+                return {"state": "fixed", "escalation": False}
+    baseline = report_dir / BASELINE_FILENAME
+    if baseline.exists():
+        try:
+            base_fps = set(json.loads(baseline.read_text(encoding="utf-8"))
+                           .get("fingerprints", []))
+            cur_fps = {f["fingerprint"] for f in snap.get("findings", [])}
+            if cur_fps and cur_fps <= base_fps:
+                return {"state": "triaged / baselined", "escalation": False}
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {"state": "findings open", "escalation": False}
+
 
 def _esc(s: Any) -> str:
     return html_mod.escape(str(s), quote=True)
@@ -207,6 +315,9 @@ def _write_dashboard(
     label, action = _next_action(total, has_history)
     rows = _findings_rows(snap)
     counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
+    state_info = compute_state(report_dir, snap, index)
+    score_info = score_from_snapshot(snap, snap.get("repo_loc"))
+    score, grade = score_info["score"], score_info["grade"]
     report_abs = str(report_dir.resolve())
     triage_prompt = (
         "Triage the polycheck report for this project.\n\n"
@@ -233,6 +344,26 @@ def _write_dashboard(
         '<a class="back" href="index.html">← projects</a>'
         if _is_projects_index(report_dir.parent) else ""
     )
+    states = ["never scanned", "findings open", "triaged / baselined",
+              "fixed", "rescan clean", "escalation window"]
+    current = state_info["state"]
+    if current == "rescan clean" and state_info["escalation"]:
+        current = "escalation window"
+    stepper = "".join(
+        f'<span class="{"here" if s == current else ""}">{s}</span><span>▸</span>'
+        for s in states
+    )
+    ring = ""
+    if score is not None:
+        import math
+        circ = 2 * math.pi * 36
+        offset = round(circ * (1 - score / 100), 1)
+        ring_color = "#58a66b" if score >= 90 else "#f0b429" if score >= 50 else "#ff5d5d"
+        ring = (f'<svg width="84" height="84" viewBox="0 0 84 84">'
+                f'<circle cx="42" cy="42" r="36" stroke="#26261f" stroke-width="8" fill="none"/>'
+                f'<circle cx="42" cy="42" r="36" stroke="{ring_color}" stroke-width="8" fill="none" '
+                f'stroke-dasharray="{circ}" stroke-dashoffset="{offset}" transform="rotate(-90 42 42)" stroke-linecap="round"/>'
+                f'<text x="42" y="48" text-anchor="middle" fill="{ring_color}" font-size="22" font-family="ui-monospace,monospace">{score}</text></svg>')
 
     parts: list[str] = []
     for i, f in enumerate(rows):
@@ -270,6 +401,7 @@ def _write_dashboard(
 
     hist_html = "\n".join(
         f'<tr><td class="mono">{_esc(e["ts_display"])}</td><td class="mono">{_esc(e["profile"])}</td>'
+        f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
         f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
         f'<td class="num">{e.get("by_severity", {}).get("HIGH", 0)}</td>'
         f'<td class="num"><span class="f">{e.get("new", 0)}</span> new / <span class="g">{e.get("fixed", 0)}</span> fixed</td></tr>'
@@ -410,14 +542,7 @@ def _write_dashboard(
   <span class="ver">v{_esc(snap.get("polycheck_version", "0.3.36"))} · {_esc(snap["profile"])} profile</span>
   <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
 </header>
-<div class="state">
-  <span>never scanned</span><span>▸</span>
-  <span class="here">{"escalation window" if label == "ESCALATION WINDOW" else ("clean" if total == 0 else "scanned · findings open")}</span><span>▸</span>
-  <span>triaged / baselined</span><span>▸</span>
-  <span>fixed</span><span>▸</span>
-  <span>rescan clean</span><span>▸</span>
-  <span>escalation window</span>
-</div>
+<div class="state">{stepper}</div>
 <div class="hero">
   <div class="hero-left">
     <div class="total">{total:,} <small>findings</small></div>
@@ -438,6 +563,10 @@ def _write_dashboard(
     <div><b>Tools</b> {ok_n} ok · {err_n} error · {na_n} not applicable</div>
     <div><b>Data</b> polycheck-report.json · scan-index.json · history/</div>
     <div><b>For LLMs</b> window.__PC_DATA__ (embedded) or the JSON report</div>
+    <div style="display:flex;gap:14px;align-items:center;margin-top:10px">
+      {ring}
+      <div><b>Codebase rating</b><br>{_esc(grade or "")} — weighted {_esc(score_info.get("weighted", 0))} findings<br>density {_esc(score_info.get("density"))}/kLOC · <span style="color:var(--dim)">formula in DOCS</span></div>
+    </div>
     {rescan_html}
   </div>
 </div>
@@ -468,8 +597,8 @@ def _write_dashboard(
     </div>
     <h2>Scan history (latest {len(hist_rows)})</h2>
     <table>
-      <tr><th>when</th><th>profile</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
-      {hist_html or '<tr><td colspan="6" class="dim">first scan — history starts here</td></tr>'}
+      <tr><th>when</th><th>profile</th><th class="num">score</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
+      {hist_html or '<tr><td colspan="7" class="dim">first scan — history starts here</td></tr>'}
     </table>
   </div>
 </div>
