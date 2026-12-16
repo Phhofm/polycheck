@@ -1074,3 +1074,47 @@ semgrep, sonarless/scb-check, pip-audit/npm-audit).
 - Dashboard UX pass (0.3.42, Philip's feedback after real use): human status labels (CLEAN/N-A/NOT INSTALLED), tool reasons surface in the GUI (sonarless Docker warning), Copy-triage-prompt button with absolute report paths (clipboard via secure-context 127.0.0.1, textarea fallback), Rescan button on project dashboards (serve mode; snapshots store the absolute repo path), scan counter in the hero. His meta-question answered in the architecture: the LLM reads results directly (report JSON / MCP / embedded __PC_DATA__), the dashboard is for humans — both generated from the same truth.
 - Navigation + depth (0.3.43, GUI feedback round 2): back link with a semantic parent check (_is_projects_index — stray index.html files can't fake it), live progress card + Stop on the project dashboard's Rescan (job runner.stop terminates; honest stop = previous dashboard stays), expandable finding rows with doc_url (snapshots store it now) and fingerprints. Test-isolation lesson: a test fixture written into the SHARED pytest run-dir root polluted the next test's parent check — isolated report dirs in both tests.
 - State machine + codebase rating (0.3.44, Philip's GUI feedback round 3 — "wie kommt man durch den workflow durch" exposed that the stepper was static): compute_state derives the workflow state from data (history, fingerprints, baseline coverage), the stepper highlights it; codebase rating with a documented density formula (LOC captured per scan with guards), Lighthouse-style ring + per-scan score in the history table. Philip also confirmed the architecture layer: deterministic polycheck + LLM review as escalation rung 3 (skill-layer process, not polycheck code).
+
+## 2026-12-16 — GUI-Runde: history, dashboard, GUI-Server, Rust/Go, Rating (0.3.36–0.3.45)
+
+Die größte Session seit Bestehen — fünf Releases an einem Tag, ausgelöst durch
+Philips GUI-Vision („das Dashboard soll so aussehen wie xalgorix, nur in Gelb"):
+
+- **0.3.36**: Rust/Go-Adapter (clippy, cargo-audit, govulncheck, golangci-lint)
+  mit Seed-Fixtures; externes Audit getriagt (sonarless-Docker-Reason,
+  test-slop-Identität, DOCS-Zählung). Feldtest auf impeccable + fiber.
+- **0.3.37**: Scan-History (fingerprint-basierte Deltas) + statisches Dashboard
+  im Signal-Design (dunkel + Gelb, Philips Farbwahl).
+- **0.3.38**: `dashboard --serve` — der interaktive GUI-Server (New-Scan-Formular,
+  ein Scan gleichzeitig, localhost-only, Traversal-Guards).
+- **0.3.39**: Ordner-Browser im GUI (`/api/browse`, startet in ~/Documents/GitHub).
+- **0.3.40**: Live-Progress (Runner-Events, PYTHONUNBUFFERED-Fix, GUI-Progress-Karte).
+- **0.3.41–45**: GUI-Feld-Fixes aus Philips Nutzung: Modal-Panel, `python -m
+  polycheck` als Scan-Kind (nie eine stale Binary), Poll-Resilienz, Back-Link
+  (semantische Parent-Prüfung + `../`-Href-Fix nach 404), Auto-Ingest, Favicon.
+- **0.3.44**: State-Machine berechnet (never scanned → findings open → triaged →
+  fixed → rescan clean → escalation window) + Codebase-Rating mit dokumentierter
+  Formel (weighted/kLOC ×2, Ring + History-Trend). polycheck selbst: 93/A.
+
+Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
+
+1. **Die 23 HIGH des eigenen Deep-Scans** (GUI-Scan vom 16.12., Snapshot in
+   /tmp/kilo/fieldtest/reports/polycheck): sonarless Cognitive-Complexity in
+   HEUTIGEM Code — govulncheck._dedupe (36!), dashserver.make_server,
+   history._write_dashboard, cli.run (18) — plus mypy-auf-tests (die _R-Stubs
+   in test_history.py:32–35; klären, ob CI tests gated — der lokale Gate läuft
+   nur über src/). First-Party-Debt aus dem Rapid-Building: fixen, nicht
+   baselinen.
+2. **131 MEDIUM**: scb-check duplicate/erosion in den neuen Modulen (echt, aber
+   zweite Welle), markdownlint MD012/MD024 im CHANGELOG (echt, trivial).
+3. **2.199 LOW + cspell/markdownlint-Rauschen**: `polycheck baseline` — das ist
+   der Design-Zweck; danach zeigt der Score (93→?) die ehrliche Bewegung.
+4. **sonarless-Runoff** (schon geloggt): sonar-project.properties landet im
+   Repo-Root des gescannten Projekts — Adapter-Fix-Kandidat.
+5. Roadmap daneben: DE-Chrome, Live-CLI-Ansicht als Option, Tool-Drilldown,
+   Eskalations-Prompts für den clean-Zustand (Architecture-Review + DAST),
+   Leiter-Regel in den Skill (v2.40), HF-Blogpost-Draft.
+
+GUI-Server läuft lokal weiter (127.0.0.1:8137, Working-Tree-Stand 0.3.45;
+pipx-Installation ist 0.3.40 — `./bootstrap.sh --update` hebt sie hoch, sobald
+die nächste Runde released ist).
