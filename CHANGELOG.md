@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.45 - 2026-12-16
+
+Fixed — the projects back link 404'd: the dashboard lives in a project
+subdirectory, so the relative link pointed at `<project>/index.html`
+instead of the root's index. Back link now targets `../index.html`
+(verified: the resolved URL serves the projects index).
+
+
 ## 0.3.44 - 2026-12-16
 
 Added — **the workflow state machine + the codebase rating** (Philip's GUI

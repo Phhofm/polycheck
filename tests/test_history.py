@@ -222,7 +222,7 @@ def test_dashboard_back_link_and_doc_url(tmp_path: Path):
     snapshot_history(reports, findings, [_fake_result("cargo-audit", "ok", 1)],
                      None, "default", repo="demo", repo_path="/abs/demo")
     html = generate_dashboard(reports, project="demo").read_text(encoding="utf-8")
-    assert 'href="index.html"' in html          # back to the projects overview
+    assert 'href="../index.html"' in html       # back to the projects overview (parent)
     assert "RUSTSEC-X" in html
     assert "rustsec.org/advisories/RUSTSEC-X" in html  # doc_url embedded for the detail view
 

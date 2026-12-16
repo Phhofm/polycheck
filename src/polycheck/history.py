@@ -341,7 +341,7 @@ def _write_dashboard(
         if snap.get("repo_path") else ""
     )
     back_html = (
-        '<a class="back" href="index.html">← projects</a>'
+        '<a class="back" href="../index.html">← projects</a>'
         if _is_projects_index(report_dir.parent) else ""
     )
     states = ["never scanned", "findings open", "triaged / baselined",
