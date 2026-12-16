@@ -111,6 +111,7 @@ def test_projects_index_lists_project_cards(tmp_path: Path):
     out = generate_projects_index(tmp_path)
     html = out.read_text(encoding="utf-8")
     assert "impeccable" in html and "fiber" in html
+    assert "nsbrowse" in html  # the folder-picker button is part of the GUI
     assert (tmp_path / "impeccable" / "dashboard.html").exists()
     assert (tmp_path / "fiber" / "dashboard.html").exists()
 

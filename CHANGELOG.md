@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.39 - 2026-12-16
+
+Added — **folder browser in the GUI** ("select a folder on my PC"):
+
+  * The New-scan form gains a **Browse…** button opening a folder-picker
+    modal: navigate directories, up-navigation, "Scan this folder".
+    Starts in the developer's repo home (`~/Documents/GitHub` when it
+    exists). The server lives on the same machine as the browser — that
+    is how "select a folder" works locally: browsers never hand out
+    absolute paths, the local server lists them itself.
+  * `GET /api/browse` — directories only, no hidden entries, parent for
+    up-navigation. Trusted like the user's own shell (localhost, no
+    auth): the browser can reach anything the user could `cd` into.
+  * The repo path stays pasteable — Browse is the friendly path, not
+    the only one.
+
+Validation:
+
+  * 423 unit tests pass (3 new: browse listing with hidden/file
+    filtering, parent navigation, missing-path errors)
+  * ruff + mypy clean
+
+
 ## 0.3.38 - 2026-12-16
 
 Added — **the interactive GUI server** (`polycheck dashboard <root> --serve`):

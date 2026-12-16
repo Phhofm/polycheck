@@ -503,6 +503,29 @@ def generate_projects_index(root: Path) -> Path | None:
   #nsform button{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
     font-family:var(--sans);font-size:13px;padding:8px 16px;cursor:pointer}}
   #nsform button:hover{{filter:brightness(1.1)}}
+  #nsbrowse{{background:#131316;border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:12px;padding:7px 12px;cursor:pointer}}
+  #nsbrowse:hover{{border-color:var(--amber)}}
+  #nsmodal{{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;
+    align-items:center;justify-content:center;z-index:50}}
+  #nsmodal.hidden{{display:none}}
+  .nsmpanel{{background:#131316;border:1px solid var(--line);width:min(560px,90vw);
+    max-height:70vh;display:flex;flex-direction:column;padding:16px}}
+  .nsmhead{{display:flex;gap:10px;align-items:center;margin-bottom:10px}}
+  .nsmhead button{{background:#0c0c0e;border:1px solid var(--line);color:var(--amber);
+    font-family:var(--mono);font-size:11px;padding:4px 10px;cursor:pointer}}
+  #nsmpath{{font-family:var(--mono);font-size:11px;color:var(--muted);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+  #nsmlist{{overflow-y:auto;flex:1;border:1px solid var(--line-soft)}}
+  .nsmdir{{font-family:var(--mono);font-size:12.5px;padding:8px 12px;cursor:pointer;
+    color:var(--text);border-bottom:1px solid var(--line-soft)}}
+  .nsmdir::before{{content:"▸ ";color:var(--amber)}}
+  .nsmdir:hover{{background:#17130a;color:var(--amber)}}
+  .nsmempty{{padding:14px;color:var(--dim);font-family:var(--mono);font-size:12px}}
+  .nsmactions{{display:flex;gap:10px;margin-top:12px;justify-content:flex-end}}
+  .nsmactions button{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:12px;padding:7px 14px;cursor:pointer}}
+  #nsmcancel{{background:none;border:1px solid var(--line);color:var(--muted)}}
 </style>
 </head>
 <body>
@@ -515,7 +538,8 @@ def generate_projects_index(root: Path) -> Path | None:
   <div class="nscmd">$ polycheck run ~/repos/&lt;repo&gt; --report-dir {root_display}/&lt;repo&gt; --profile deep</div>
   <div class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
   <form id="nsform">
-    <input id="nsrepo" type="text" placeholder="/absolute/path/to/repo — own folder or a cloned GitHub project" autocomplete="off">
+    <input id="nsrepo" type="text" placeholder="pick a folder with the Browse button, or paste a path" autocomplete="off">
+    <button type="button" id="nsbrowse">Browse…</button>
     <select id="nsprofile">
       <option value="deep" selected>deep — first pass, everything incl. link checks</option>
       <option value="default">default — whole repo, MEDIUM gate</option>
@@ -525,6 +549,17 @@ def generate_projects_index(root: Path) -> Path | None:
     <button type="submit">Start scan</button>
   </form>
   <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
+  <div id="nsmodal" class="hidden">
+    <div class="nsmhead">
+      <button type="button" id="nsmup">↑ up</button>
+      <span id="nsmpath" class="mono"></span>
+    </div>
+    <div id="nsmlist"></div>
+    <div class="nsmactions">
+      <button type="button" id="nsmselect">Scan this folder</button>
+      <button type="button" id="nsmcancel">Cancel</button>
+    </div>
+  </div>
 </div>
 <div class="grid">
 {cards}
@@ -534,6 +569,47 @@ def generate_projects_index(root: Path) -> Path | None:
 (function(){{
   var form = document.getElementById('nsform');
   var status = document.getElementById('nsstatus');
+  var modal = document.getElementById('nsmodal');
+  var browsePath = null;
+  document.getElementById('nsbrowse').addEventListener('click', function(){{
+    fetch('/api/browse').then(function(r){{ return r.json(); }}).then(function(d){{
+      browsePath = d.path; renderBrowse(d); modal.classList.remove('hidden');
+    }}).catch(function(){{
+      status.textContent = 'The GUI server is not running — start it with: polycheck dashboard --serve';
+    }});
+  }});
+  function renderBrowse(d){{
+    document.getElementById('nsmpath').textContent = d.path;
+    var list = document.getElementById('nsmlist');
+    list.innerHTML = '';
+    if (!d.dirs.length) {{
+      list.innerHTML = '<div class="nsmempty">no subfolders here</div>';
+    }}
+    d.dirs.forEach(function(name){{
+      var row = document.createElement('div');
+      row.className = 'nsmdir';
+      row.textContent = name;
+      row.addEventListener('click', function(){{
+        fetch('/api/browse?path=' + encodeURIComponent(d.path + d.sep + name))
+          .then(function(r){{ return r.json(); }})
+          .then(function(nd){{ if (nd.error) {{ status.textContent = nd.error; }} else {{ browsePath = nd.path; renderBrowse(nd); }} }});
+      }});
+      list.appendChild(row);
+    }});
+  }}
+  document.getElementById('nsmup').addEventListener('click', function(){{
+    fetch('/api/browse?path=' + encodeURIComponent(browsePath))
+      .then(function(r){{ return r.json(); }})
+      .then(function(d){{ if (d.parent) {{ fetch('/api/browse?path=' + encodeURIComponent(d.parent))
+        .then(function(r){{ return r.json(); }}).then(function(nd){{ browsePath = nd.path; renderBrowse(nd); }}); }} }});
+  }});
+  document.getElementById('nsmselect').addEventListener('click', function(){{
+    document.getElementById('nsrepo').value = browsePath;
+    modal.classList.add('hidden');
+  }});
+  document.getElementById('nsmcancel').addEventListener('click', function(){{
+    modal.classList.add('hidden');
+  }});
   form.addEventListener('submit', function(ev){{
     ev.preventDefault();
     var payload = {{repo_path: document.getElementById('nsrepo').value,

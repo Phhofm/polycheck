@@ -38,6 +38,39 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILES = ("default", "deep", "pr")
 
 
+def browse_dirs(path: str | Path) -> dict:
+    """Directory listing for the GUI folder browser — directories only,
+    no hidden entries, with the resolved parent for up-navigation.
+    The server lives on the same machine as the browser, so this is how
+    'select a folder' works: browsers never hand out absolute paths."""
+    import os
+
+    p = Path(str(path)).expanduser().resolve()
+    if not p.is_dir():
+        raise ValueError(f"not a directory: {p}")
+    dirs = sorted(
+        entry.name
+        for entry in p.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".")
+    )
+    parent = str(p.parent) if p != p.parent else None
+    return {"path": str(p), "parent": parent, "dirs": dirs,
+            "sep": os.sep}
+
+
+def default_browse_start() -> str:
+    """Where the folder browser opens: the developer's repo home when it
+    exists, else the user home."""
+    import os
+
+    home = Path.home()
+    for candidate in (home / "Documents" / "GitHub", home / "repos",
+                      home / "Documents"):
+        if candidate.is_dir():
+            return str(candidate)
+    return os.environ.get("HOME", str(home))
+
+
 def validate_scan_request(root: Path, payload: dict) -> tuple[Path, str, str]:
     """Validate a New-Scan request → (repo_path, project_name, profile)."""
     root = Path(root).resolve()
@@ -192,6 +225,15 @@ def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
         def do_GET(self):
             if self.path in ("/", "/index.html"):
                 generate_projects_index(root)  # fresh cards on every view
+            if self.path.startswith("/api/browse"):
+                from urllib.parse import parse_qs, urlparse
+
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    self._json(browse_dirs(qs.get("path", [default_browse_start()])[0]))
+                except ValueError as exc:
+                    self._json({"ok": False, "error": str(exc)}, code=400)
+                return
             if self.path == "/api/jobs":
                 jobs = [the_runner.job_dict(j) for j in the_runner.jobs.values()]
                 self._json({

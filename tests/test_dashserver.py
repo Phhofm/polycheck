@@ -189,3 +189,43 @@ def test_http_gui_end_to_end(tmp_path: Path):
         assert raised
     finally:
         httpd.shutdown()
+
+
+def test_browse_dirs_lists_subdirectories(tmp_path: Path):
+    from polycheck.dashserver import browse_dirs
+
+    root = tmp_path / "github"
+    (root / "repo-a").mkdir(parents=True)
+    (root / "repo-b").mkdir()
+    (root / ".hidden").mkdir()
+    (root / "file.txt").write_text("x", encoding="utf-8")
+
+    result = browse_dirs(root)
+    assert result["path"] == str(root.resolve())
+    assert "repo-a" in result["dirs"] and "repo-b" in result["dirs"]
+    assert ".hidden" not in result["dirs"]
+    assert "file.txt" not in result["dirs"]
+    # up-navigation works everywhere: the folder browser is trusted like
+    # the user's own shell (localhost, no auth)
+    assert result["parent"] == str(root.parent)
+
+
+def test_browse_dirs_navigates_and_returns_parent(tmp_path: Path):
+    from polycheck.dashserver import browse_dirs
+
+    parent = tmp_path / "github"
+    (parent / "repo-a").mkdir(parents=True)
+    result = browse_dirs(parent / "repo-a")
+    assert result["parent"] == str(parent.resolve())
+    assert result["dirs"] == []
+
+
+def test_browse_dirs_rejects_missing_and_files(tmp_path: Path):
+    from polycheck.dashserver import browse_dirs
+
+    with pytest.raises(ValueError, match="not a directory"):
+        browse_dirs(tmp_path / "nope")
+    f = tmp_path / "f.txt"
+    f.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a directory"):
+        browse_dirs(f)
