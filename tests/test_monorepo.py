@@ -87,7 +87,8 @@ def test_runner_normalizes_absolute_paths(tmp_path: Path):
     normalize_finding_paths(findings, repo)
 
     assert findings[0].file == "server/app.py"
-    assert findings[1].file == str(outside), "outside the repo: left as-is"
+    assert findings[1].file == str(outside).replace("\\", "/"), \
+        "outside the repo: left as-is (separators normalized)"
     assert findings[2].file == "already/relative.py"
     assert findings[3].file is None
 

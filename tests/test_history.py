@@ -345,7 +345,10 @@ def test_dashboard_back_link_and_doc_url(tmp_path: Path):
     findings[0].doc_url = "https://rustsec.org/advisories/RUSTSEC-X"
     # isolated report dir: its parent carries the projects index
     reports = tmp_path / "reports"
-    (tmp_path / "index.html").write_text("<title>polycheck — projects</title>")
+    # encoding explicit: on Windows the default is cp1252 and the
+    # em-dash would corrupt the projects-index marker (CI, 2026-12-18)
+    (tmp_path / "index.html").write_text(
+        "<title>polycheck — projects</title>", encoding="utf-8")
     snapshot_history(reports, findings, [_fake_result("cargo-audit", "ok", 1)],
                      None, "default", repo="demo", repo_path="/abs/demo")
     html = generate_dashboard(reports, project="demo").read_text(encoding="utf-8")
