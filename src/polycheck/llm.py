@@ -72,17 +72,19 @@ def list_models(base_url: str, api_key: str, timeout: float = 30.0) -> list[str]
 
 
 def chat(base_url: str, model: str, api_key: str, system: str, user: str,
-         timeout: float = 300.0) -> str:
+         timeout: float = 300.0, temperature: float = 0.2) -> str:
     """One chat completion; returns the assistant message content.
     Retries retriable failures (429/5xx/unreachable) with backoff, then
-    surfaces the last error — a silent empty answer is forbidden."""
+    surfaces the last error — a silent empty answer is forbidden.
+    temperature is configurable per call: Qwen4's thinking mode wants
+    1.0 (vendor spec), triage-style calls want low temperature."""
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "temperature": 0.2,
+        "temperature": temperature,
     }
     last: Exception | None = None
     for attempt in range(_RETRIES + 1):

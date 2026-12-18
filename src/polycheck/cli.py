@@ -836,9 +836,11 @@ def review(
         raise typer.Exit(code=2)
 
     system, user = build_messages(bundle, str(rcfg.get("extra_notes", "")))
+    temperature = float(rcfg.get("temperature", 0.2))
     with console.status(f"[bold]reviewing via {model_val}…", spinner="dots"):
         try:
-            raw = chat(str(base_url_val), str(model_val), api_key, system, user)
+            raw = chat(str(base_url_val), str(model_val), api_key, system, user,
+                       temperature=temperature)
         except RuntimeError as exc:
             console.print(f"[red]review failed: {exc}[/red]")
             raise typer.Exit(code=2) from exc
