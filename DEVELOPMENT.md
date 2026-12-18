@@ -208,6 +208,26 @@ language → seeded verifier):
    row detail, rescan disable) — verified manually via Playwright MCP
    2026-12-18 (all green, evidence in session).
 
+## Experiment: LLM review A/B — OpenRouter, identical bundle (2026-12-18)
+
+Hypothesis: the review lane's quality varies by model; a cheap local MoE
+may close most of the gap to a frontier API model.
+Metric: same 105k-char bundle of polycheck itself, same prompt, one model
+variable. Spot-verified findings against the code afterwards.
+Setup: OpenRouter, temp per vendor spec (inkling 1.0, qwen4 1.0 thinking,
+deepseek 0.2). Runs: inkling-2-mini 8 suggestions/26s, qwen4-35b-a3b
+11/31s, deepseek-v4.1-flash-1214 10/28s — all parsed clean.
+Result: ALL THREE independently found the three real top issues
+(history.py split at 1634 lines, duplicated triage prompt cli.py:919 vs
+history.py:614, shared scan-finalization pipeline). Qwen4-35B-A3B most
+specific and most novel (duck-typed ToolResult shapes, double
+load_index per snapshot — both verified real). DeepSeek close second,
+slightly more generic. Inkling 2 Mini strong-for-size, thinnest list.
+Verdict: ACCEPTED as direction — Qwen4-35B-A3B is the local candidate
+(Phase B: llama.cpp UD-Q4_K_XL on the SSD, same bundle locally vs API
+to measure the local-vs-API gap). Nemotron Bolt 74B-A9B is NOT served
+on OpenRouter (local-only test later if wanted).
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
