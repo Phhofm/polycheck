@@ -827,10 +827,12 @@ def review(
         return
 
     api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY")
-    if not api_key:
+    if api_key is None:
         console.print(
-            "[red]POLYCHECK_REVIEW_API_KEY is not set — the review needs the "
-            "API key via environment (never via argv or config).[/red]")
+            "[red]POLYCHECK_REVIEW_API_KEY is not set — set it to the API "
+            "key, or to an empty string for keyless local endpoints "
+            "(Ollama, llama.cpp). It is read via environment only, never "
+            "via argv or config.[/red]")
         raise typer.Exit(code=2)
 
     system, user = build_messages(bundle, str(rcfg.get("extra_notes", "")))

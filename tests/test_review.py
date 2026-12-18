@@ -170,3 +170,23 @@ def test_cli_review_reports_endpoint_failure(tmp_path: Path, monkeypatch):
     assert result.exit_code == 2
     assert "HTTP 401" in result.output
     assert load_reviews(tmp_path / "polycheck-reports") == []
+
+
+def test_cli_review_keyless_local_endpoint(tmp_path: Path, monkeypatch):
+    """POLYCHECK_REVIEW_API_KEY set to an EMPTY string is an intentional
+    keyless run (Ollama/llama.cpp need no key) — the client sends no
+    Authorization header at all."""
+    monkeypatch.setenv("POLYCHECK_REVIEW_API_KEY", "")
+    seen = {}
+
+    def fake_chat(base_url, model, api_key, system, user, **k):
+        seen["api_key"] = api_key
+        return json.dumps([{"category": "docs", "title": "t",
+                            "detail": "d", "priority": "low"}])
+
+    monkeypatch.setattr("polycheck.llm.chat", fake_chat)
+    result = runner.invoke(app, ["review", str(tmp_path),
+                                 "--base-url", "http://127.0.0.1:9/v1",
+                                 "--model", "local"])
+    assert result.exit_code == 0, result.output
+    assert seen["api_key"] == ""
