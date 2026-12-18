@@ -77,6 +77,21 @@ against the current tree (persistent background process).
      pattern language (documented): manual-sum (needs init-statement
      correlation), consecutive-if-same-variable and
      repeated-if-continue (sibling-statement correlation).
+   * **LLM review lane** (2026-12-18, same branch): `polycheck review`
+     CLI + dashboard Review card — curated bundle (pruned tree, docs,
+     entry points, largest source files under budget, latest scan
+     summary), high-precision credential guard refuses the review on a
+     secret hit, OpenAI-compatible client (stdlib, retries with
+     backoff, /models for the card's live dropdown), review history in
+     `<report-dir>/review/` + review-index.json. Suggestions are
+     deliberately NOT findings: non-deterministic output must never
+     enter baseline/diff/score. Key hygiene: env var or card input
+     only (child env), https enforced except loopback, never in
+     argv/config/logs. Prompt template in
+     resources/review_prompt.md (user's judgment catalog:
+     structure/docs/consolidation/architecture/api/ux/workflow).
+     Live: bundle on polycheck itself = 104k chars/7 files/secret
+     scan clean; card rendered on the running GUI server.
    * Registry now 37 analyzers; README/DOCS updated (runtime-lane
      section in DOCS with the runtime: config example). Suite 505
      passed, ruff/mypy clean, verify-tools ok. NEXT: release the
