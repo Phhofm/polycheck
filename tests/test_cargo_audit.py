@@ -133,6 +133,9 @@ def test_malformed_payload_is_no_findings():
 def test_both_cli_layouts_tried(monkeypatch, tmp_path: Path):
     """0.23+ uses `audit --json`; older versions reject the subcommand —
     the adapter must fall back to the direct form."""
+    monkeypatch.setattr(
+        "polycheck.tools.cargo_audit.shutil.which", lambda _: "/usr/bin/cargo-audit"
+    )
     calls: list[list[str]] = []
 
     def fake_run(argv, **kwargs):
@@ -148,6 +151,10 @@ def test_both_cli_layouts_tried(monkeypatch, tmp_path: Path):
 
 
 def test_no_json_from_any_layout_raises(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(
+        "polycheck.tools.cargo_audit.shutil.which", lambda _: "/usr/bin/cargo-audit"
+    )
+
     def fake_run(argv, **kwargs):
         return subprocess.CompletedProcess(["fake"], 2, stdout="", stderr="error: unexpected argument found")
 
