@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.3.47 - 2026-12-18
+
+Added — the runtime lane:
+
+  * **Lighthouse adapter**: Core Web Vitals + accessibility/best-
+    practices/seo of the BUILT app (`deep` profile only, needs Chrome +
+    npx). Audits a configured `runtime.url` or serves the repo root
+    (or `runtime.serve_dir`) on a free loopback port itself. Parser
+    pinned against real Lighthouse 12 output (461 KB captured run;
+    trimmed verbatim fixture in the test suite). Failed audits become
+    findings (score 0 → MEDIUM, partial → LOW); category scores and
+    the five Core Web Vitals publish as scan metrics.
+  * **axe-core adapter**: accessibility audit via `@axe-core/cli`
+    (deep profile, Chrome + chromedriver; impact → severity: critical
+    → HIGH, serious → MEDIUM, moderate/minor → LOW). Empty
+    `--chromedriver-path` falls through to selenium-manager (verified:
+    the npx-cached driver shim alone can be broken).
+  * **`web` language detection**: index.html at the repo root or a
+    package.json serve/build/start/dev script — one shared
+    `tools/runtime.is_web_app` helper drives both detection and
+    adapter applicability. Non-web repos render no runtime UI.
+  * **`.polycheck.yml` `runtime:` section**: `url`, `serve_dir`,
+    `port`, `page` — audit an already-running app or let polycheck
+    serve a build output directory.
+  * **Dashboard Runtime section**: a card per runtime tool with the
+    last result summary (category scores / violation count) and a
+    Run button in `--serve` mode → `POST /api/run-runtime` (deep scan
+    restricted to that tool; tool allowlisted, repo path taken from
+    the project's own scan history, never the request).
+  * **37 bundled analyzers**; tool-row schema now carries optional
+    `metrics` (scan metrics per tool row, consumed by the Runtime
+    cards).
+
+Validation: 505 unit tests pass, ruff + mypy clean, verify-tools ok —
+lighthouse and axe-core verified ok via `--include-heavy` against the
+seeded fixture page (unlabeled button + img without alt).
+
 ## 0.3.46 - 2026-12-18
 
 Added — detection expansion + score v1.2 + docs overhaul:
