@@ -42,9 +42,46 @@ against the current tree (persistent background process).
    start — after a code change it must be RESTARTED, else dashboard
    regeneration silently uses the old formula (caught: weighted 10/
    density 0.27 = v1.1 MEDIUM-only math after the v1.2 release).
-4. dev branch `dev/runtime-lane`: Lighthouse + axe-core adapters
-   (spec below in "Detection expansion" item 5), then TS/JS slop
-   batches B–D (spec in the scb-rule porting backlog).
+4. ~~dev branch `dev/runtime-lane`~~ — SHIPPED 2026-12-18 (committed on
+   `dev/runtime-lane`, NOT pushed — push on request; CI triggers only
+   fire on main/dev pushes anyway):
+   * **Runtime lane**: `lighthouse` + `axe-core` adapters (deep-only,
+     HEAVY, languages ["web"]); parsers pinned against REAL output
+     (Lighthouse 12, @axe-core/cli 4.14.1; fixtures in
+     tests/resources/). New `web` language (index.html at root OR
+     package.json serve/build/start/dev script — one shared
+     `tools/runtime.is_web_app`). `.polycheck.yml` `runtime:` section
+     (url/serve_dir/port/page); otherwise the adapter serves the repo
+     root on a free loopback port for the scan. Live-probed: lighthouse
+     10 findings/8 s, axe-core 6 findings/3 s on the seeded page;
+     verify-tools --include-heavy: both ok (axe 6, lighthouse 9).
+     Dashboard: Runtime section with per-tool cards (last result
+     summary from tool-row metrics — _tool_row now carries `metrics`)
+     + Run button (serve mode) → POST /api/run-runtime (allowlisted
+     tool, repo path from the project's own scan history). Real-output
+     lessons: Lighthouse auditRefs are OBJECTS ({id: ...}); audits are
+     referenced by several categories — fixed priority (accessibility
+     > best-practices > performance > seo), not last-wins; the npx
+     chromedriver shim can be broken — empty `--chromedriver-path` =
+     selenium-manager fallback (verified).
+   * **Batches B–D** (all live-probed per rule): B defensive ×ts+js
+     (null-check-chain, null-continue-in-loop, parse-fallback,
+     wrap-raise-template, sentinel-fallback-function), C
+     conditionals/loops/dicts ×ts+js (manual-min-max,
+     duplicate-wrapper-assign-branches, for-in-Object.keys,
+     membership-list-literal), D = new `java-slop` adapter
+     (debug-print, else-after-return with boolean-ladder `not`
+     exclusion, boolean-return-ladder; seeded expectation 3, verified
+     ok). 47 ts-slop rules total; ts-slop seeded expectation UNCHANGED
+     at 3 (no double-flagging). SKIPPED as inexpressible in ast-grep's
+     pattern language (documented): manual-sum (needs init-statement
+     correlation), consecutive-if-same-variable and
+     repeated-if-continue (sibling-statement correlation).
+   * Registry now 37 analyzers; README/DOCS updated (runtime-lane
+     section in DOCS with the runtime: config example). Suite 505
+     passed, ruff/mypy clean, verify-tools ok. NEXT: release the
+     runtime-lane block as 0.3.47 (bump + CHANGELOG + tag), then the
+     MEDIUM-residue waves if wanted.
 
 ## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, REJECTED — spiked)
 
