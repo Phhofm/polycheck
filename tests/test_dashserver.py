@@ -458,3 +458,114 @@ def test_run_runtime_rejects_unknown_tool_and_project(tmp_path: Path):
         except urllib.error.HTTPError as exc:
             raised = json.loads(exc.read())["error"]
         assert raised is not None and expect in raised, (payload, raised)
+
+
+def _mk_project(tmp_path: Path, name: str = "webproj",
+                repo: str | None = None):
+    (tmp_path / name).mkdir(exist_ok=True)
+    (tmp_path / name / "scan-index.json").write_text(json.dumps([
+        {"ts": "1", "repo_path": repo or str(tmp_path / "therepo"),
+         "total": 0, "by_severity": {}, "tools": [], "new": [], "fixed": [],
+         "prev_total": 0, "loc": None, "score": None, "grade": None,
+         "profile": "default", "repo": name,
+         "file": "history/1.json", "ts_display": "x"}]), encoding="utf-8")
+    if repo is None:
+        (tmp_path / "therepo").mkdir(exist_ok=True)
+
+
+def test_review_endpoint_starts_review_job(tmp_path: Path):
+    _mk_project(tmp_path)
+    (tmp_path / "therepo" / ".polycheck.yml").write_text(
+        "review:\n  base_url: placeholder\n", encoding="utf-8")
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/review",
+        data=json.dumps({"project": "webproj",
+                         "base_url": "http://127.0.0.1:9/v1",
+                         "model": "test-model",
+                         "api_key": "k"}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        body = json.loads(resp.read())
+    assert body["ok"] is True
+    assert body["job"]["profile"] == "review"
+    # the child exits nonzero fast (no reachable endpoint) — the job
+    # lifecycle itself is what the endpoint guarantees
+    assert _wait_http_job_done(port, body["job"]["id"], timeout=20) \
+        in ("done", "failed")
+
+
+def test_review_endpoint_validation(tmp_path: Path):
+    _mk_project(tmp_path)
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    cases = [
+        ({"project": "nope", "base_url": "https://x.example/v1",
+          "model": "m"}, "unknown project"),
+        ({"project": "webproj", "base_url": "http://evil.example/v1",
+          "model": "m"}, "plain http is only allowed for localhost"),
+        ({"project": "webproj", "base_url": "https://x.example/v1",
+          "model": ""}, "model id is required"),
+    ]
+    for payload, expect in cases:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/review",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raised = None
+        except urllib.error.HTTPError as exc:
+            raised = json.loads(exc.read())["error"]
+        assert raised is not None and expect in raised, (payload, raised)
+
+
+def test_review_models_endpoint_proxies_and_validates(tmp_path: Path):
+    import http.server
+
+    class FakeModels(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            raw = json.dumps({"data": [{"id": "m-2"}, {"id": "m-1"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    httpd_models = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeModels)
+    mport = httpd_models.server_address[1]
+    threading.Thread(target=httpd_models.serve_forever, daemon=True).start()
+
+    gui = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = gui.server_address[1]
+    threading.Thread(target=gui.serve_forever, daemon=True).start()
+
+    def post(payload):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/review/models",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read())
+
+    body = post({"base_url": f"http://127.0.0.1:{mport}/v1",
+                 "api_key": "test-key-123"})
+    assert body["ok"] is True and body["models"] == ["m-1", "m-2"]
+
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/review/models",
+        data=json.dumps({"base_url": "http://evil.example/v1",
+                         "api_key": "k"}).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=10)
+        raised = None
+    except urllib.error.HTTPError as exc:
+        raised = json.loads(exc.read())["error"]
+    assert raised and "plain http" in raised

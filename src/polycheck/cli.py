@@ -755,6 +755,110 @@ def detected(
         console.print(f"  [cyan]{lang.slug}[/cyan]")
 
 
+@app.command()
+def review(
+    path: Path = typer.Argument(Path("."), exists=True, file_okay=False,
+                                dir_okay=True, resolve_path=True),
+    base_url: str = typer.Option(
+        None, "--base-url",
+        help="OpenAI-compatible endpoint base (e.g. https://openrouter.ai/api/v1). "
+        "Falls back to .polycheck.yml `review.base_url`."),
+    model: str = typer.Option(
+        None, "--model", help="Model id. Falls back to `review.model`."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run",
+        help="Build and show the bundle, never call the endpoint."),
+    report_dir: Path = typer.Option(
+        None, "--report-dir", help="Report dir (default: <repo>/polycheck-reports)."),
+) -> None:
+    """Ask an LLM for judgment-based improvements static tools cannot see.
+
+    The API key comes from the POLYCHECK_REVIEW_API_KEY environment
+    variable (or the dashboard card) — it is never read from config,
+    never written to disk, never logged.
+    """
+    import os
+
+    from .llm import chat
+    from .review import (
+        REVIEW_INDEX_FILENAME,
+        build_bundle,
+        build_messages,
+        load_reviews,
+        parse_suggestions,
+        save_review,
+    )
+
+    repo = path.resolve()
+    cfg = Config.load(repo)
+    rcfg = cfg.review or {}
+    base_url_val = base_url or rcfg.get("base_url")
+    model_val = model or rcfg.get("model")
+    report_path = Path(report_dir) if report_dir else repo / "polycheck-reports"
+
+    if not base_url_val or not model_val:
+        console.print(
+            "[red]review needs a base URL and a model — pass --base-url/--model "
+            "or set review.base_url / review.model in .polycheck.yml.[/red]")
+        raise typer.Exit(code=2)
+
+    index_path = report_path / "scan-index.json"
+    snapshot = None
+    if index_path.exists():
+        try:
+            index = json.loads(index_path.read_text(encoding="utf-8"))
+            snap_file = report_path / (index[-1].get("file") or "")
+            if snap_file.exists():
+                snapshot = json.loads(snap_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            snapshot = None
+
+    try:
+        bundle = build_bundle(repo, rcfg, snapshot)
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+
+    if dry_run:
+        console.print(f"[green]bundle:[/green] {bundle['stats']['chars']:,} chars, "
+                      f"{bundle['stats']['files_included']} files, "
+                      f"{len(bundle['tree'])} tree entries, "
+                      f"{len(bundle['docs'])} docs, secret scan clean")
+        return
+
+    api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY")
+    if not api_key:
+        console.print(
+            "[red]POLYCHECK_REVIEW_API_KEY is not set — the review needs the "
+            "API key via environment (never via argv or config).[/red]")
+        raise typer.Exit(code=2)
+
+    system, user = build_messages(bundle, str(rcfg.get("extra_notes", "")))
+    with console.status(f"[bold]reviewing via {model_val}…", spinner="dots"):
+        try:
+            raw = chat(str(base_url_val), str(model_val), api_key, system, user)
+        except RuntimeError as exc:
+            console.print(f"[red]review failed: {exc}[/red]")
+            raise typer.Exit(code=2) from exc
+    suggestions, parse_ok = parse_suggestions(raw)
+    doc = {
+        "base_url": str(base_url_val),
+        "model": str(model_val),
+        "status": "ok",
+        "parse_ok": parse_ok,
+        "suggestions": suggestions,
+        "raw_chars": len(raw),
+        "bundle_chars": bundle["stats"]["chars"],
+        "raw": raw if not parse_ok else None,
+    }
+    out = save_review(report_path, doc)
+    console.print(f"[green]review saved:[/green] {len(suggestions)} suggestions "
+                  f"({'parsed' if parse_ok else 'RAW — model ignored the JSON contract'})"
+                  f" → {out}")
+    console.print(f"[dim]history: {len(load_reviews(report_path))} reviews "
+                  f"({REVIEW_INDEX_FILENAME})[/dim]")
+
+
 @app.command(name="dashboard")
 def dashboard_cmd(
     path: Path = typer.Argument(

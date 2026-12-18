@@ -1,0 +1,172 @@
+"""Review lane tests: bundle builder, secret guard, suggestion parsing,
+review history, and the CLI against a fake OpenAI-shaped endpoint."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from polycheck.cli import app
+from polycheck.review import (
+    build_bundle,
+    build_messages,
+    load_review,
+    load_reviews,
+    parse_suggestions,
+    save_review,
+    secret_scan,
+)
+
+runner = CliRunner()
+
+
+def _repo(tmp_path: Path) -> Path:
+    (tmp_path / "app.py").write_text("x = 1\n" * 40, encoding="utf-8")
+    (tmp_path / "big.py").write_text("y = 2\n" * 400, encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Demo\n\nIt works.\n", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "junk.js").write_text("var x", encoding="utf-8")
+    (tmp_path / ".env").write_text("SECRET=nope\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_bundle_covers_tree_docs_files_and_prunes(tmp_path: Path):
+    bundle = build_bundle(_repo(tmp_path), None, None)
+    assert any("app.py" in e for e in bundle["tree"])
+    assert all("node_modules" not in e for e in bundle["tree"])
+    assert ".env" not in " ".join(bundle["tree"]), "hidden files stay out"
+    assert bundle["docs"]["README.md"].startswith("# Demo")
+    paths = [f["path"] for f in bundle["files"]]
+    assert paths[0] == "big.py", "biggest first — truncation hits the tail"
+
+
+def test_bundle_budget_is_respected(tmp_path: Path):
+    bundle = build_bundle(_repo(tmp_path), {"max_chars": 5000, "max_files": 1},
+                          None)
+    assert bundle["stats"]["chars"] <= 5000 + 2000  # tree/docs overhead
+    assert len(bundle["files"]) == 1
+
+
+def test_bundle_carries_the_scan_context(tmp_path: Path):
+    snapshot = {"total": 12, "by_severity": {"LOW": 12},
+                "score": {"score": 99, "grade": "A"},
+                "tools": [{"name": "ruff", "status": "ok", "findings": 0}]}
+    ctx = build_bundle(_repo(tmp_path), None, snapshot)["polycheck"]
+    assert ctx["score"] == 99 and ctx["grade"] == "A"
+    assert ctx["tools"][0]["name"] == "ruff"
+
+
+@pytest.mark.parametrize("sample,pattern", [
+    ("key = 'AKIAIOSFODNN7EXAMPLE'", "aws-access-key"),
+    ("token: ghp_" + "a" * 36, "github-token"),
+    ("-----BEGIN RSA PRIVATE KEY-----", "private-key-block"),
+])
+def test_secret_guard_refuses_the_review(tmp_path: Path, sample: str, pattern: str):
+    (tmp_path / "app.py").write_text(sample, encoding="utf-8")
+    with pytest.raises(RuntimeError, match=pattern):
+        build_bundle(tmp_path, None, None)
+
+
+def test_secret_scan_is_pattern_precise():
+    assert secret_scan("just regular code with sk- mention") is None
+    assert secret_scan("x = 1") is None
+
+
+def test_parse_suggestions_handles_fences_and_prose():
+    arr = [{"category": "docs", "title": "Update README",
+            "detail": "claims 34 tools", "priority": "high"}]
+    for raw in (json.dumps(arr),
+                f"```json\n{json.dumps(arr)}\n```",
+                f"Here are my findings:\n{json.dumps(arr)}\nDone."):
+        suggestions, ok = parse_suggestions(raw)
+        assert ok and suggestions == arr
+
+
+def test_parse_failure_keeps_parse_ok_false():
+    suggestions, ok = parse_suggestions("The repo looks great, no JSON for you.")
+    assert suggestions == [] and ok is False
+
+
+def test_messages_embed_notes_and_bundle():
+    system, user = build_messages({"tree": ["a.py"]}, "Focus on the CLI UX.")
+    assert "Additional focus" in system and "CLI UX" in system
+    assert '"tree"' in user
+
+
+def test_review_history_roundtrip(tmp_path: Path):
+    first = save_review(tmp_path, {"model": "m", "suggestions": [1, 2],
+                                   "parse_ok": True, "status": "ok"})
+    second = save_review(tmp_path, {"model": "m", "suggestions": [],
+                                    "parse_ok": False, "status": "ok"})
+    index = load_reviews(tmp_path)
+    assert len(index) == 2 and index[0]["suggestions"] == 2
+    assert index[1]["ts"] != index[0]["ts"], "second-level ts collision is suffixed"
+    doc = load_review(tmp_path, first.name.removesuffix(".json"))
+    assert doc is not None
+    assert doc["ts"] == first.name.removesuffix(".json")
+    assert second.exists()
+
+
+def test_cli_review_needs_base_url_and_model(tmp_path: Path):
+    result = runner.invoke(app, ["review", str(tmp_path)])
+    assert result.exit_code == 2
+    assert "base URL and a model" in result.output
+
+
+def test_cli_dry_run_never_calls_the_endpoint(tmp_path: Path, monkeypatch):
+    called = []
+    def fake_chat(*a, **k):
+        called.append(a)
+        return "x"
+    monkeypatch.setattr("polycheck.llm.chat", fake_chat)
+    result = runner.invoke(app, ["review", str(tmp_path), "--dry-run",
+                                 "--base-url", "http://127.0.0.1:9/v1",
+                                 "--model", "m"])
+    assert result.exit_code == 0
+    assert "secret scan clean" in result.output
+    assert called == []
+
+
+def test_cli_review_requires_env_key_not_argv(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("POLYCHECK_REVIEW_API_KEY", raising=False)
+    result = runner.invoke(app, ["review", str(tmp_path),
+                                 "--base-url", "http://127.0.0.1:9/v1",
+                                 "--model", "m"])
+    assert result.exit_code == 2
+    assert "POLYCHECK_REVIEW_API_KEY" in result.output
+
+
+def test_cli_review_end_to_end(tmp_path: Path, monkeypatch):
+    suggestions = [{"category": "docs", "title": "Update README",
+                    "detail": "stale", "priority": "high"}]
+    monkeypatch.setenv("POLYCHECK_REVIEW_API_KEY", "test-key-123")
+    monkeypatch.setattr("polycheck.llm.chat",
+                        lambda *a, **k: json.dumps(suggestions))
+    result = runner.invoke(app, ["review", str(tmp_path),
+                                 "--base-url", "http://127.0.0.1:9/v1",
+                                 "--model", "test-model"])
+    assert result.exit_code == 0, result.output
+    assert "1 suggestions (parsed)" in result.output
+    index = load_reviews(tmp_path / "polycheck-reports")
+    assert index[-1]["model"] == "test-model"
+    doc = load_review(tmp_path / "polycheck-reports", index[-1]["ts"])
+    assert doc is not None and doc["suggestions"] == suggestions
+
+
+def test_cli_review_reports_endpoint_failure(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("POLYCHECK_REVIEW_API_KEY", "test-key-123")
+
+    def boom(*a, **k):
+        raise RuntimeError("LLM endpoint returned HTTP 401")
+
+    monkeypatch.setattr("polycheck.llm.chat", boom)
+    result = runner.invoke(app, ["review", str(tmp_path),
+                                 "--base-url", "http://127.0.0.1:9/v1",
+                                 "--model", "m"])
+    assert result.exit_code == 2
+    assert "HTTP 401" in result.output
+    assert load_reviews(tmp_path / "polycheck-reports") == []

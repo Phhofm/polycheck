@@ -631,6 +631,68 @@ def _triage_prompt(report_abs: str) -> str:
 
 RUNTIME_TOOLS = ("lighthouse", "axe-core")
 
+_REVIEW_CATEGORIES = {"architecture", "structure", "consolidation", "docs",
+                      "api", "ux", "workflow"}
+
+
+def _review_section(report_dir: Path, run_enabled: bool) -> str:
+    """The LLM review section: judgment-based suggestions from an
+    OpenAI-compatible endpoint. Serve mode renders the config form (the
+    API key lives in browser memory and the child's environment only);
+    every mode renders the review history. The suggestions are NOT
+    findings — non-deterministic output must never enter the baseline,
+    diff, or score systems."""
+    from .review import load_review, load_reviews
+
+    index = load_reviews(report_dir)
+    cards: list[str] = []
+    for entry in reversed(index[-8:]):
+        ts = entry.get("ts", "")
+        doc = load_review(report_dir, ts) or {}
+        suggestions = doc.get("suggestions") or []
+        items = "".join(
+            f'<div class="rvitem">'
+            f'<span class="chip {(_esc(str(s.get("priority", "low")))).lower()}">'
+            f'{_esc(str(s.get("priority", "low")))}</span> '
+            f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
+            f'<b>{_esc(str(s.get("title", "")))}</b>'
+            f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
+            for s in suggestions[:12]
+        )
+        if not items and doc.get("raw"):
+            items = (f'<div class="rvitem dim">model output could not be '
+                     f'parsed as JSON — raw text kept below</div>'
+                     f'<pre class="rvraw">{_esc(str(doc["raw"])[:2000])}</pre>')
+        head = (f'<b>{_esc(str(entry.get("ts_display", ts)))}</b> '
+                f'<span class="dim">{_esc(str(entry.get("model", "?")))}</span>')
+        cards.append(f'<div class="rtcard">{head}{items or ""}</div>')
+    history = "".join(cards) or (
+        '<div class="dim">no reviews yet — judgment calls the static '
+        'analyzers cannot make</div>')
+    form = ""
+    if run_enabled:
+        form = (
+            '<div class="rtcard">'
+            '<input id="rvbase" class="rvin" placeholder="https://openrouter.ai/api/v1" '
+            'autocomplete="off">'
+            '<input id="rvmodel" class="rvin" list="rvmodels" '
+            'placeholder="model id (or pick below)" autocomplete="off">'
+            '<datalist id="rvmodels"></datalist>'
+            '<button type="button" id="rvload">Load models</button>'
+            '<input id="rvkey" class="rvin" type="password" '
+            'placeholder="API key (kept in this tab only)" autocomplete="off">'
+            '<button type="button" id="rvrun">Run review</button>'
+            '<span id="rvstatus" class="dim"></span>'
+            '<div class="dim">sends a curated bundle (tree, docs, largest files, '
+            'scan summary) to the endpoint — refused if it matches a credential '
+            'pattern; suggestions never enter the baseline or the score</div>'
+            '</div>')
+    return (
+        '<div class="runtime" id="reviewsection"><h2>LLM Review</h2>'
+        + form + history + '</div>'
+    )
+
+
 _RUNTIME_LABELS = {"lighthouse": "Lighthouse", "axe-core": "axe-core"}
 
 _RUNTIME_SUMMARY_KEYS = {
@@ -730,6 +792,7 @@ def _chrome_ctx(
         "nested": nested,
         "rescan_html": rescan_html,
         "runtime_section": _runtime_html(snap.get("tools", []), run_enabled),
+        "review_section": _review_section(report_dir, run_enabled),
         "back_html": back_html,
         "hist_banner": hist_banner,
         "stepper": _stepper_html(compute_state(report_dir, snap, index)),
@@ -799,6 +862,7 @@ def _dashboard_doc(ctx: dict) -> str:
     grade = ctx["grade"]
     rescan_html = ctx["rescan_html"]
     runtime_section = ctx.get("runtime_section", "")
+    review_section = ctx.get("review_section", "")
     counts = ctx["counts"]
     tool_rows = ctx["tool_rows"]
     hist_rows = ctx["hist_rows"]
@@ -885,6 +949,17 @@ def _dashboard_doc(ctx: dict) -> str:
   .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
     font-family:var(--sans);font-size:11.5px;padding:4px 12px;cursor:pointer;margin-top:6px}}
   .runtime-run:disabled{{opacity:.5;cursor:default}}
+  .rvin{{background:var(--bg);border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:12px;padding:6px 8px;margin:0 6px 6px 0;width:260px}}
+  #rvload,#rvrun{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
+  #rvrun:disabled,.rvbusy{{opacity:.5;cursor:default}}
+  .rvitem{{padding:8px 0;border-top:1px solid var(--line-soft)}}
+  .rvitem .rcat{{font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+    color:var(--dim);margin:0 6px}}
+  .rvitem .msg{{color:var(--muted);font-size:12.5px;margin-top:2px}}
+  .rvraw{{font-family:var(--mono);font-size:11px;color:var(--muted);
+    white-space:pre-wrap;border:1px solid var(--line);padding:8px;overflow-x:auto}}
   h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
   table{{width:100%;border-collapse:collapse;font-size:13.5px}}
   th{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:left;font-weight:400;padding:0 10px 8px 0}}
@@ -995,6 +1070,7 @@ def _dashboard_doc(ctx: dict) -> str:
     </table>
   </div>
 </div>
+{review_section}
 <h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
 <div class="copybar">
   <button type="button" id="cptprompt">Copy triage prompt</button>
@@ -1039,6 +1115,49 @@ document.getElementById('cptpath').addEventListener('click', function(){{
 }});
 var rescanbtn = document.getElementById('rescanbtn');
 var activeJobId = null;
+var rvload = document.getElementById('rvload');
+if (rvload) rvload.addEventListener('click', function(){{
+  rvload.disabled = true;
+  fetch('/api/review/models', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{base_url: document.getElementById('rvbase').value.trim(),
+                           api_key: document.getElementById('rvkey').value}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    rvload.disabled = false;
+    var list = document.getElementById('rvmodels');
+    list.innerHTML = '';
+    if (!d.ok) {{ document.getElementById('rvstatus').textContent = 'Models: ' + (d.error || 'failed'); return; }}
+    (d.models || []).forEach(function(m){{
+      var opt = document.createElement('option');
+      opt.value = m;
+      list.appendChild(opt);
+    }});
+    document.getElementById('rvstatus').textContent = (d.models || []).length + ' models loaded';
+  }}).catch(function(){{ rvload.disabled = false;
+    document.getElementById('rvstatus').textContent = 'GUI server not running'; }});
+}});
+var rvrun = document.getElementById('rvrun');
+if (rvrun) rvrun.addEventListener('click', function(){{
+  var st = document.getElementById('rvstatus');
+  rvrun.disabled = true;
+  st.textContent = 'Reviewing — judgment takes a minute…';
+  fetch('/api/review', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{project: PC.project,
+      base_url: document.getElementById('rvbase').value.trim(),
+      model: document.getElementById('rvmodel').value.trim(),
+      api_key: document.getElementById('rvkey').value}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); rvrun.disabled = false; return; }}
+    var poll = setInterval(function(){{
+      fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(jd){{
+        var job = (jd.jobs || []).filter(function(x){{ return x.id === d.job.id; }})[0];
+        if (job && job.status === 'running') return;
+        clearInterval(poll);
+        location.reload();
+      }});
+    }}, 2000);
+  }}).catch(function(){{ rvrun.disabled = false;
+    st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+}});
 document.querySelectorAll('.runtime-run').forEach(function(b){{
   b.addEventListener('click', function(){{
     var st = document.getElementById('rescanstatus');

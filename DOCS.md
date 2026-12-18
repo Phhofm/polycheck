@@ -283,6 +283,43 @@ The JSON parsers are pinned against real tool output (Lighthouse 12,
 --include-heavy` exercises both against a seeded fixture page with an
 unlabeled button and an img without alt.
 
+### The LLM review lane
+
+Static analyzers check rules; the review lane asks a model for **judgment**:
+file/folder structure, docs freshness, consolidation opportunities,
+architecture and API shape, UX feedback (loading states, responsiveness),
+workflow simplification — the things no linter can express.
+
+```yaml
+review:
+  base_url: https://openrouter.ai/api/v1   # any OpenAI-compatible endpoint
+  model: deepseek/deepseek-chat            # or pick from the card's dropdown
+  max_chars: 80000                         # source-file budget
+  max_files: 25                            # largest-first selection
+  extra_notes: "Focus on the CLI onboarding flow."
+```
+
+The API key NEVER lives in the config file — set `POLYCHECK_REVIEW_API_KEY`
+for the CLI, or type it into the dashboard card (browser memory only, passed
+to the review child as an environment variable, never written to disk or
+logs). The dashboard card fetches the endpoint's own `/models` list for the
+model dropdown, so any OpenAI-shaped endpoint (OpenRouter, DeepSeek direct,
+Gemini's compat API, Ollama) works with the same integration.
+
+What gets sent is a **curated bundle**, not the whole repo: the pruned file
+tree, the docs, declared entry points, the largest source files under budget,
+and the latest scan's own summary. A high-precision credential guard refuses
+the review when the bundle matches a known secret pattern. Review runs land
+in `<report-dir>/review/` + `review-index.json`; the dashboard renders them
+as categorized suggestions. They are deliberately NOT findings —
+non-deterministic output must never enter the baseline, the diff, or the
+score.
+
+```bash
+polycheck review . --base-url https://openrouter.ai/api/v1 --model <id> --dry-run
+POLYCHECK_REVIEW_API_KEY=sk-... polycheck review .
+```
+
 The JSON report's `summary.severity_by_tool` carries the per-tool
 C/H/M/L/I breakdown computed from the report's own post-dedupe
 findings; every `tools[]` entry carries `finding_count` (what the tool

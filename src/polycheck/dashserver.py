@@ -110,13 +110,38 @@ def validate_runtime_request(root: Path, payload: dict) -> tuple[Path, str, str]
     path comes from that project's own scan history — never from the
     request.
     """
-    root = Path(root).resolve()
     name = str(payload.get("project") or "")
-    if not NAME_RE.match(name):
-        raise ValueError(f"invalid project name: {name!r}")
     tool = str(payload.get("tool") or "")
     if tool not in RUNTIME_TOOLS:
         raise ValueError(f"unknown runtime tool: {tool!r}")
+    repo = _project_repo_or_error(Path(root), name)
+    return repo, name, tool
+
+
+def validate_review_endpoint(base_url: str) -> str:
+    """Scheme + host hygiene for a user-provided LLM endpoint: https
+    everywhere except the loopback (a plain-http key would cross the
+    network in cleartext), and no stray paths we didn't normalize."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(base_url)
+    if parsed.scheme not in ("https", "http"):
+        raise ValueError("base_url must be an http(s) URL")
+    host = parsed.hostname or ""
+    if parsed.scheme == "http" and host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError(
+            "plain http is only allowed for localhost — use https for "
+            "anything leaving this machine")
+    if not host:
+        raise ValueError("base_url has no host")
+    return base_url.rstrip("/")
+
+
+def _project_repo_or_error(root: Path, name: str) -> Path:
+    """The repo path recorded in a project's own scan history."""
+    root = Path(root).resolve()
+    if not NAME_RE.match(name):
+        raise ValueError(f"invalid project name: {name!r}")
     project_dir = root / name
     if not project_dir.is_dir():
         raise ValueError(f"unknown project: {name}")
@@ -136,7 +161,28 @@ def validate_runtime_request(root: Path, payload: dict) -> tuple[Path, str, str]
         raise ValueError(
             "that is the projects root itself — scanning it would recurse"
         )
-    return repo, name, tool
+    return repo
+
+
+def validate_review_request(root: Path, payload: dict) -> tuple[
+        Path, str, str, str, str | None]:
+    """Validate a Review request → (repo, project, base_url, model, key).
+
+    The project and repo come from the projects root's own history, the
+    endpoint URL is scheme-checked, the key is optional (the review
+    child fails loudly without one) and never persisted.
+    """
+    root = Path(root).resolve()
+    name = str(payload.get("project") or "")
+    repo = _project_repo_or_error(root, name)
+    base_url = validate_review_endpoint(str(payload.get("base_url") or ""))
+    model = str(payload.get("model") or "").strip()
+    if not model or len(model) > 200:
+        raise ValueError("a model id is required (max 200 chars)")
+    api_key = str(payload.get("api_key") or "").strip() or None
+    if api_key and len(api_key) > 1000:
+        raise ValueError("api_key implausibly long")
+    return repo, name, base_url, model, api_key
 
 
 @dataclass
@@ -196,6 +242,33 @@ class JobRunner:
 
     def start(self, repo: Path, name: str, profile: str,
               tool: str | None = None) -> Job:
+        argv = self._command_builder(repo, name, profile, tool=tool)
+        return self._spawn(repo, name, argv, profile, None)
+
+    def start_review(self, repo: Path, name: str, base_url: str, model: str,
+                     api_key: str | None) -> Job:
+        """A review job: `polycheck review` against the project's own
+        report dir; the API key travels in the child's environment only
+        (never argv, never the log file, never disk)."""
+        import sys
+
+        import polycheck
+
+        pkg_parent = str(Path(polycheck.__file__).parent.parent)
+        self.child_env["PYTHONPATH"] = (
+            pkg_parent + os.pathsep + os.environ.get("PYTHONPATH", "")
+        )
+        argv = [
+            sys.executable, "-m", "polycheck", "review", str(repo),
+            "--report-dir", str(self.root / name),
+            "--base-url", base_url, "--model", model,
+        ]
+        extra_env = ({"POLYCHECK_REVIEW_API_KEY": api_key}
+                     if api_key else None)
+        return self._spawn(repo, name, argv, "review", extra_env)
+
+    def _spawn(self, repo: Path, name: str, argv: list[str],
+               profile: str, extra_env: dict[str, str] | None) -> Job:
         with self._lock:
             running = [j for j in self.jobs.values() if j.status == "running"]
             if running:
@@ -207,11 +280,11 @@ class JobRunner:
             logs = self.root / "logs"
             logs.mkdir(parents=True, exist_ok=True)
             log_file = logs / f"{name}-{job_id}.log"
-            argv = self._command_builder(repo, name, profile, tool=tool)
+            env = {**self.child_env, **(extra_env or {})}
             proc = subprocess.Popen(
                 argv, cwd=str(repo),
                 stdout=open(log_file, "w"), stderr=subprocess.STDOUT,
-                env=self.child_env,
+                env=env,
             )
             job = Job(
                 id=job_id, project=name, repo=str(repo), profile=profile,
@@ -400,6 +473,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._api_stop()
         if self.path == "/api/run-runtime":
             return self._api_run_runtime()
+        if self.path == "/api/review":
+            return self._api_review()
+        if self.path == "/api/review/models":
+            return self._api_review_models()
         if self.path != "/api/new-scan":
             self.send_error(404)
             return
@@ -438,6 +515,42 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"ok": False, "error": str(exc)}, code=400)
         except RuntimeError as exc:
             self._json({"ok": False, "error": str(exc)}, code=409)
+
+    def _api_review(self):
+        """Start an LLM review job for a known project. The API key
+        lives in the child's environment for the duration of the job —
+        it is never written to disk, logged, or echoed."""
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            repo, name, base_url, model, api_key = (
+                validate_review_request(self.root, payload))
+            job = self.runner.start_review(repo, name, base_url, model, api_key)
+            self._json({"ok": True, "job": self.runner.job_dict(job)})
+        except ValueError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=400)
+        except RuntimeError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=409)
+
+    def _api_review_models(self):
+        """Proxy a /models request to the user-provided endpoint so the
+        card's model dropdown lists what the endpoint actually serves.
+        The key is used for this one call and dropped."""
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            base_url = validate_review_endpoint(str(payload.get("base_url") or ""))
+            api_key = str(payload.get("api_key") or "")
+            if not api_key:
+                raise ValueError("api_key is required")
+            from .llm import list_models
+
+            models = list_models(base_url, api_key, timeout=30.0)
+            self._json({"ok": True, "models": models})
+        except ValueError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=400)
+        except RuntimeError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=502)
 
 
 def serve(root: Path, port: int = 8137, binary: str | None = None) -> None:

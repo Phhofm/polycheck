@@ -633,3 +633,33 @@ def test_dashboard_has_no_runtime_section_for_static_repos(tmp_path: Path):
                      "default", repo="py", repo_path=str(tmp_path))
     html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
     assert "Runtime" not in html.split("Findings")[0] or "runruntime" not in html
+
+
+def test_dashboard_renders_review_section_with_history(tmp_path: Path):
+    from polycheck.history import snapshot_history
+    from polycheck.review import save_review
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    save_review(tmp_path, {"model": "test-model", "status": "ok",
+                           "parse_ok": True,
+                           "suggestions": [
+                               {"category": "docs", "title": "Update README",
+                                "detail": "stale claim", "priority": "high"}]})
+    html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
+    assert "LLM Review" in html
+    assert "Update README" in html and "stale claim" in html
+    assert 'id="rvrun"' in html          # serve-mode form (repo_path present)
+    assert 'id="rvkey"' in html          # key input, browser memory only
+
+
+def test_dashboard_review_section_static_mode_has_no_form(tmp_path: Path):
+    from polycheck.history import snapshot_history
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py")  # no repo_path → static
+    html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
+    assert "LLM Review" in html
+    assert 'id="rvrun"' not in html      # static page: no form, history only

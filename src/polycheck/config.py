@@ -54,6 +54,11 @@ class Config:
     # serve the built app — {"url": ..., "port": ..., "serve_dir": ...,
     # "page": ...}. Empty dict = polycheck serves the repo root.
     runtime: dict[str, Any] = field(default_factory=dict)
+    # LLM review lane: {"base_url": ..., "model": ..., "max_chars": ...,
+    # "max_files": ..., "extra_notes": ...}. The API key NEVER lives
+    # here — it comes from the POLYCHECK_REVIEW_API_KEY environment
+    # variable or the dashboard card (server memory only).
+    review: dict[str, Any] = field(default_factory=dict)
     source: Path | None = None         # path to the file the config was loaded from
 
     @classmethod
@@ -121,6 +126,8 @@ class Config:
             "output": self._apply_output,
             "runtime": lambda v: setattr(
                 self, "runtime", dict(v) if isinstance(v, dict) else {}),
+            "review": lambda v: setattr(
+                self, "review", dict(v) if isinstance(v, dict) else {}),
         }
         for key, apply in handlers.items():
             if key in data:

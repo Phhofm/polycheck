@@ -83,6 +83,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 | MCP server | Two tools (`polycheck.run`, `polycheck.audit_run`) + five resources; reports stay file-backed per Code Mode |
 | Docs verifiers | `markdownlint-cli2`, `lychee`, and `docs-drift` — stale badges, broken links, and claims that no longer match the repo |
 | Runtime lane | `lighthouse` + `axe-core` audit the built web app in the deep profile; the dashboard gains a Runtime section with per-tool cards and a Run button |
+| LLM review lane | A dashboard card that asks an OpenAI-compatible endpoint for judgment-based improvements structure/docs/architecture/UX — curated bundle, credential guard, separate history, never in the score |
 
 **Want the full coding harness?** **[vibecode-harness](https://github.com/Phhofm/vibecode-harness)** installs `polycheck` + `vibecode-skill` together in one command.
 
