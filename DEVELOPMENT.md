@@ -250,6 +250,26 @@ Verdict: ACCEPTED — local Qwen4-35B-A3B delivers API-class review
 quality on this hardware. OpenRouter stays for frontier anchoring
 (DeepSeek V4.1 Flash 1214) and pre-screening.
 
+## Feature + experiment: map-then-dive review (2026-12-18)
+
+Built: `review_dive.py` — read_file agent loop (sandboxed to the repo,
+24k/file cap, 150k total budget, 40 turns, progress JSON per step for
+the dashboard live view), local server auto-start/stop in the review
+CLI (--dive; never kills a server it didn't start), dashboard deep-dive
+checkbox + live progress (phase, current, files read, coverage bar).
+539 tests green; live dive against the local qwen4: 5 turns, 10 files,
+150k chars, 959 s, 8 suggestions parsed clean.
+Quality signal: findings the bundle mode could NOT make — README java
+tool entry duplicated/miscounted, timestamp-collision helper duplicated
+between history.py and review.py (cross-file insight; real, created
+today), ~100-line triage prompt in mcp_server.py → move to a resource,
+stale DOCS runtime note, _LAST_RUN module state. The dive critiqued
+today's own code (review.py/review_dive.py relationship) — honest.
+Verdict: ACCEPTED as the default review lane for local runs; bundle
+mode stays for API/frontier anchoring. Next: apply the dive's quick
+fixes (docs row, timestamp dedup), then map-then-dive over the whole
+repo in chunks.
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
