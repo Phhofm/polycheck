@@ -165,7 +165,7 @@ def _project_repo_or_error(root: Path, name: str) -> Path:
 
 
 def validate_review_request(root: Path, payload: dict) -> tuple[
-        Path, str, str, str, str | None]:
+        Path, str, str, str, str | None, str]:
     """Validate a Review request → (repo, project, base_url, model, key).
 
     The project and repo come from the projects root's own history, the
@@ -182,7 +182,10 @@ def validate_review_request(root: Path, payload: dict) -> tuple[
     api_key = str(payload.get("api_key") or "").strip() or None
     if api_key and len(api_key) > 1000:
         raise ValueError("api_key implausibly long")
-    return repo, name, base_url, model, api_key
+    mode = str(payload.get("mode") or "bundle")
+    if mode not in ("bundle", "dive"):
+        raise ValueError(f"unknown review mode: {mode!r}")
+    return repo, name, base_url, model, api_key, mode
 
 
 @dataclass
@@ -246,10 +249,12 @@ class JobRunner:
         return self._spawn(repo, name, argv, profile, None)
 
     def start_review(self, repo: Path, name: str, base_url: str, model: str,
-                     api_key: str | None) -> Job:
+                     api_key: str | None, mode: str = "bundle") -> Job:
         """A review job: `polycheck review` against the project's own
         report dir; the API key travels in the child's environment only
-        (never argv, never the log file, never disk)."""
+        (never argv, never the log file, never disk). mode "dive" runs
+        the map-then-dive loop (the child starts/stops the local
+        llama-server itself)."""
         import sys
 
         import polycheck
@@ -263,6 +268,8 @@ class JobRunner:
             "--report-dir", str(self.root / name),
             "--base-url", base_url, "--model", model,
         ]
+        if mode == "dive":
+            argv.append("--dive")
         extra_env = ({"POLYCHECK_REVIEW_API_KEY": api_key}
                      if api_key else None)
         return self._spawn(repo, name, argv, "review", extra_env)
@@ -389,6 +396,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             generate_projects_index(self.root)  # fresh cards on every view
         if self.path.endswith((_DASHBOARD_HTML, _INDEX_HTML)):
             self._refresh_dashboard()
+        if self.path.startswith("/api/review/progress"):
+            return self._api_review_progress()
         if self.path.startswith("/api/browse"):
             return self._api_browse()
         if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
@@ -516,6 +525,25 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except RuntimeError as exc:
             self._json({"ok": False, "error": str(exc)}, code=409)
 
+    def _api_review_progress(self):
+        """Live state of the map-then-dive review: phase, current file,
+        files read, coverage. Read from the project's dive-progress
+        file, which the review child rewrites after every step."""
+        from urllib.parse import parse_qs, urlparse
+
+        qs = parse_qs(urlparse(self.path).query)
+        name = (qs.get("project") or [""])[0]
+        if not NAME_RE.match(name):
+            return self._json({"ok": False, "error": "invalid project"},
+                              code=400)
+        from .review_dive import load_progress
+
+        progress = load_progress(self.root / name)
+        if progress is None:
+            self._json({"ok": True, "active": False})
+            return
+        self._json({"ok": True, "active": True, **progress})
+
     def _api_review(self):
         """Start an LLM review job for a known project. The API key
         lives in the child's environment for the duration of the job —
@@ -523,9 +551,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
-            repo, name, base_url, model, api_key = (
+            repo, name, base_url, model, api_key, mode = (
                 validate_review_request(self.root, payload))
-            job = self.runner.start_review(repo, name, base_url, model, api_key)
+            job = self.runner.start_review(repo, name, base_url, model,
+                                           api_key, mode=mode)
             self._json({"ok": True, "job": self.runner.job_dict(job)})
         except ValueError as exc:
             self._json({"ok": False, "error": str(exc)}, code=400)

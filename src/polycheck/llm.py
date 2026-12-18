@@ -71,22 +71,28 @@ def list_models(base_url: str, api_key: str, timeout: float = 30.0) -> list[str]
     )
 
 
-def chat(base_url: str, model: str, api_key: str, system: str, user: str,
-         timeout: float = 300.0, temperature: float = 0.2) -> str:
-    """One chat completion; returns the assistant message content.
-    Retries retriable failures (429/5xx/unreachable) with backoff, then
-    surfaces the last error — a silent empty answer is forbidden.
-    temperature is configurable per call: Qwen4's thinking mode wants
-    1.0 (vendor spec), triage-style calls want low temperature."""
-    payload = {
+def chat_messages(base_url: str, model: str, api_key: str, messages: list,
+                  tools: list | None = None, timeout: float = 300.0,
+                  temperature: float = 0.2,
+                  extra_body: dict | None = None) -> dict:
+    """One chat completion over a full message history; returns
+    ``{"content": str, "tool_calls": list, "usage": dict}``. Supports
+    the OpenAI tool-calling shape (the map-then-dive review loop) and
+    ``extra_body`` passthrough (e.g. ``chat_template_kwargs`` to
+    disable thinking on hybrid-reasoning models). Retries retriable
+    failures (429/5xx/unreachable) with backoff, then surfaces the
+    last error — a silent empty answer is forbidden."""
+    payload: dict[str, object] = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+        "messages": messages,
         "temperature": temperature,
     }
+    if tools:
+        payload["tools"] = tools
+    if extra_body:
+        payload.update(extra_body)
     last: Exception | None = None
+    doc: dict = {}
     for attempt in range(_RETRIES + 1):
         if attempt:
             time.sleep(_BACKOFF_S * attempt)
@@ -103,9 +109,27 @@ def chat(base_url: str, model: str, api_key: str, system: str, user: str,
     else:
         raise RuntimeError(f"LLM endpoint failed after retries: {last}")
     try:
-        content = doc["choices"][0]["message"]["content"]
+        message = doc["choices"][0]["message"]
     except (KeyError, IndexError, TypeError):
         raise RuntimeError("LLM response has no assistant message") from None
-    if not isinstance(content, str) or not content.strip():
+    content = message.get("content")
+    tool_calls = message.get("tool_calls") or []
+    if (not isinstance(content, str) or not content.strip()) and not tool_calls:
         raise RuntimeError("LLM response content is empty")
-    return content
+    return {"content": content or "", "tool_calls": tool_calls,
+            "usage": doc.get("usage") or {}}
+
+
+def chat(base_url: str, model: str, api_key: str, system: str, user: str,
+         timeout: float = 300.0, temperature: float = 0.2) -> str:
+    """One chat completion; returns the assistant message content.
+    Retries retriable failures (429/5xx/unreachable) with backoff, then
+    surfaces the last error — a silent empty answer is forbidden.
+    temperature is configurable per call: Qwen4's thinking mode wants
+    1.0 (vendor spec), triage-style calls want low temperature."""
+    result = chat_messages(
+        base_url, model, api_key,
+        [{"role": "system", "content": system},
+         {"role": "user", "content": user}],
+        timeout=timeout, temperature=temperature)
+    return result["content"]

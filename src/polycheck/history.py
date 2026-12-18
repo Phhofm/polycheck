@@ -649,7 +649,10 @@ def _review_section(report_dir: Path, run_enabled: bool) -> str:
     for entry in reversed(index[-8:]):
         ts = entry.get("ts", "")
         doc = load_review(report_dir, ts) or {}
-        suggestions = doc.get("suggestions") or []
+        suggestions = sorted(
+            doc.get("suggestions") or [],
+            key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(
+                str(s.get("priority", "low")), 3))
         items = "".join(
             f'<div class="rvitem">'
             f'<span class="chip {(_esc(str(s.get("priority", "low")))).lower()}">'
@@ -669,24 +672,46 @@ def _review_section(report_dir: Path, run_enabled: bool) -> str:
     history = "".join(cards) or (
         '<div class="dim">no reviews yet — judgment calls the static '
         'analyzers cannot make</div>')
+    from .review_dive import load_progress as _dive_progress
+
+    dive_live = ""
+    progress = _dive_progress(report_dir)
+    if run_enabled and progress:
+        pct = min(100, round(100 * int(progress.get("files_read", 0))
+                             / max(int(progress.get("files_estimate", 30)), 1)))
+        live_state = (
+            f'<div class="dim">{_esc(str(progress.get("phase", "")))}'
+            f' · {_esc(str(progress.get("current", "")))}</div>')
+        dive_live = (
+            f'<div class="rtcard" id="rvlive"><b>Live</b> {live_state}'
+            f'<div class="rvbar"><div class="rvbarfill" style="width:{pct}%"></div></div>'
+            f'<div class="dim">{progress.get("files_read", 0)} files read · '
+            f'{progress.get("chars_read", 0):,} chars · {pct}% est. coverage</div>'
+            f'<div class="mono rvfiles">{_esc(" · ".join(progress.get("files_read_list", [])[-6:]))}</div></div>')
+    elif run_enabled:
+        dive_live = '<div class="rtcard" id="rvlive" hidden></div>'
     form = ""
     if run_enabled:
         form = (
             '<div class="rtcard">'
-            '<input id="rvbase" class="rvin" placeholder="https://openrouter.ai/api/v1" '
-            'autocomplete="off">'
+            '<input id="rvbase" class="rvin" placeholder="https://openrouter.ai/api/v1 '
+            'or http://127.0.0.1:8138/v1" autocomplete="off">'
             '<input id="rvmodel" class="rvin" list="rvmodels" '
             'placeholder="model id (or pick below)" autocomplete="off">'
             '<datalist id="rvmodels"></datalist>'
             '<button type="button" id="rvload">Load models</button>'
             '<input id="rvkey" class="rvin" type="password" '
-            'placeholder="API key (kept in this tab only)" autocomplete="off">'
+            'placeholder="API key (empty for local/keyless)" autocomplete="off">'
+            '<label class="dim"><input type="checkbox" id="rvdive"> deep dive '
+            '(model explores the repo itself — local server auto-starts '
+            'and is stopped after)</label>'
             '<button type="button" id="rvrun">Run review</button>'
             '<span id="rvstatus" class="dim"></span>'
-            '<div class="dim">sends a curated bundle (tree, docs, largest files, '
-            'scan summary) to the endpoint — refused if it matches a credential '
-            'pattern; suggestions never enter the baseline or the score</div>'
-            '</div>')
+            '<div class="dim">bundle mode sends a curated bundle; deep dive lets '
+            'the model request files itself — refused if a credential pattern '
+            'matches; suggestions never enter the baseline or the score</div>'
+            '</div>'
+            + dive_live)
     return (
         '<div class="runtime" id="reviewsection"><h2>LLM Review</h2>'
         + form + history + '</div>'
@@ -960,6 +985,9 @@ def _dashboard_doc(ctx: dict) -> str:
   .rvitem .msg{{color:var(--muted);font-size:12.5px;margin-top:2px}}
   .rvraw{{font-family:var(--mono);font-size:11px;color:var(--muted);
     white-space:pre-wrap;border:1px solid var(--line);padding:8px;overflow-x:auto}}
+  .rvbar{{height:6px;background:var(--line);margin:8px 0 4px}}
+  .rvbarfill{{height:6px;background:var(--amber);transition:width .6s}}
+  .rvfiles{{font-size:10.5px;color:var(--dim);word-break:break-all}}
   h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
   table{{width:100%;border-collapse:collapse;font-size:13.5px}}
   th{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:left;font-weight:400;padding:0 10px 8px 0}}
@@ -1144,12 +1172,26 @@ if (rvrun) rvrun.addEventListener('click', function(){{
     body: JSON.stringify({{project: PC.project,
       base_url: document.getElementById('rvbase').value.trim(),
       model: document.getElementById('rvmodel').value.trim(),
-      api_key: document.getElementById('rvkey').value}})}})
+      api_key: document.getElementById('rvkey').value,
+      mode: document.getElementById('rvdive') && document.getElementById('rvdive').checked ? 'dive' : 'bundle'}})}})
   .then(function(r){{ return r.json(); }}).then(function(d){{
     if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); rvrun.disabled = false; return; }}
+    var live = document.getElementById('rvlive');
     var poll = setInterval(function(){{
       fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(jd){{
         var job = (jd.jobs || []).filter(function(x){{ return x.id === d.job.id; }})[0];
+        if (d.job.profile === 'review' && live) {{
+          fetch('/api/review/progress?project=' + encodeURIComponent(PC.project))
+            .then(function(r){{ return r.json(); }}).then(function(pd){{
+            if (!pd.ok || !pd.active) return;
+            live.hidden = false;
+            var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
+            live.innerHTML = '<b>Live</b> <div class=dim>' + (pd.phase || '') + ' · ' + (pd.current || '') + '</div>'
+              + '<div class=rvbar><div class=rvbarfill style="width:' + pct + '%"></div></div>'
+              + '<div class=dim>' + (pd.files_read || 0) + ' files read · ' + (pd.chars_read || 0).toLocaleString() + ' chars · ' + pct + '% est. coverage</div>'
+              + '<div class="mono rvfiles">' + ((pd.files_read_list || []).slice(-6).join(' · ')) + '</div>';
+          }});
+        }}
         if (job && job.status === 'running') return;
         clearInterval(poll);
         location.reload();

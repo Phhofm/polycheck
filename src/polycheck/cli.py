@@ -768,6 +768,11 @@ def review(
     dry_run: bool = typer.Option(
         False, "--dry-run",
         help="Build and show the bundle, never call the endpoint."),
+    dive: bool = typer.Option(
+        False, "--dive",
+        help="Map-then-dive: the model explores the repo itself via a "
+        "read_file tool instead of judging a fixed bundle. With a local "
+        "server (review.local) it is started on demand and stopped after."),
     report_dir: Path = typer.Option(
         None, "--report-dir", help="Report dir (default: <repo>/polycheck-reports)."),
 ) -> None:
@@ -824,6 +829,39 @@ def review(
                       f"{bundle['stats']['files_included']} files, "
                       f"{len(bundle['tree'])} tree entries, "
                       f"{len(bundle['docs'])} docs, secret scan clean")
+        return
+
+    if dive:
+        from .review import load_reviews
+        from .review_dive import DiveReview, ensure_local_server
+
+        base_url_val = base_url_val or rcfg.get("base_url")
+        model_val = model or rcfg.get("model")
+        if not base_url_val or not model_val:
+            console.print("[red]dive needs base_url and model too — "
+                          "review.base_url / review.model in .polycheck.yml "
+                          "or --flags.[/red]")
+            raise typer.Exit(code=2)
+        base_url_val, stop_server = ensure_local_server(rcfg.get("local") or {})
+        try:
+            bundle = build_bundle(repo, rcfg, snapshot)
+            dive_review = DiveReview(
+                repo, report_path, str(base_url_val), str(model_val),
+                api_key=os.environ.get("POLYCHECK_REVIEW_API_KEY", ""),
+                temperature=float(rcfg.get("temperature", 1.0)),
+                extra_notes=str(rcfg.get("extra_notes", "")))
+            doc = dive_review.run(bundle)
+            doc["base_url"] = str(base_url_val)
+            save_review(report_path, doc)
+            console.print(
+                f"[green]dive review saved:[/green] {len(doc['suggestions'])} "
+                f"suggestions · {doc['files_read']} files read · "
+                f"{doc['chars_read']:,} chars · {doc['duration_s']}s "
+                f"→ {len(load_reviews(report_path))} reviews in history")
+        finally:
+            if stop_server:
+                console.print("[dim]local server stopped — VRAM/RAM freed[/dim]")
+                stop_server()
         return
 
     api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY")
