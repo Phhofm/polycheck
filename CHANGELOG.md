@@ -24,6 +24,11 @@ Added — detection expansion + score v1.2 + docs overhaul:
     a million unbaselined LOW findings no longer score 99 behind the
     cap; the 99-cap, severity caps, and triviality cap stay. A single
     LOW in a large repo still cannot reach 100.
+  * **Baseline-aware score**: baselined findings are accepted
+    decisions, not open work — they no longer move the score (per-scan
+    scores exclude the baseline present at scan time; the current
+    dashboard grades against the current baseline; historical pages
+    keep their recorded score).
   * **Severity + triviality caps on the rating** (unreleased since the
     0.3.45 tree): an open CRITICAL caps at 49 (D), an open HIGH at 89
     (B), any open finding at 99, and repos below 100 source lines cap

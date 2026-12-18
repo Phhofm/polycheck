@@ -23,9 +23,15 @@ against the current tree (persistent background process).
    steps, 34-tool matrix (tiger-style + pmd rows), CLI verbs
    (detected/dashboard/explain), version bumped, CHANGELOG written,
    committed, pushed, CI watched.
-3. `pipx upgrade polycheck`, rescan, baseline the LOW tail (score v1.2
-   effect on polycheck itself: ~3156 unbaselined LOW → ~83/B until
-   baselined, then ~99/A).
+3. ~~`pipx upgrade polycheck`, rescan, baseline the LOW tail~~ —
+   IN PROGRESS 2026-12-18: found + fixed a spec gap first — the score
+   read the RAW snapshot, so baselining could never move it (the spec's
+   "the feature that makes you baseline" was dead). Now baseline-aware:
+   per-scan scores exclude the baseline present at scan time, the
+   current dashboard grades against the current baseline, historical
+   pages keep their recorded score. Tests: all-baselined → 100/A
+   (triviality cap still binds below 100 LOC), 1 open LOW → 99/A,
+   old snapshots without rows fall back to raw counts.
 4. dev branch `dev/runtime-lane`: Lighthouse + axe-core adapters
    (spec below in "Detection expansion" item 5), then TS/JS slop
    batches B–D (spec in the scb-rule porting backlog).

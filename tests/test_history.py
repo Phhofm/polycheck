@@ -519,3 +519,67 @@ def test_low_and_info_carry_density_weight():
     out = score_from_snapshot(snap, 1000)
     assert out["weighted"] == 3
     assert out["score"] == 94 and out["grade"] == "A"
+
+
+def _snap_with_low_rows(n: int) -> dict:
+    rows = [
+        {"tool": "ruff", "rule": f"F{i}", "severity": "LOW", "file": "a.py",
+         "line": i, "fingerprint": f"fp{i}", "message": "m", "doc_url": None}
+        for i in range(n)
+    ]
+    return {"total": n, "by_severity": {"LOW": n}, "findings": rows}
+
+
+def test_score_excludes_baselined_findings():
+    # the score measures the untriaged state: baselined fingerprints are
+    # triaged decisions, not open work
+    snap = _snap_with_low_rows(5)
+    out = score_from_snapshot(snap, 1000, exclude={f"fp{i}" for i in range(5)})
+    assert out["score"] == 100 and out["grade"] == "A"
+    out = score_from_snapshot(snap, 1000, exclude={f"fp{i}" for i in range(4)})
+    assert out["score"] == 99 and out["grade"] == "A"  # 1 open LOW: 99-cap
+
+
+def test_score_without_findings_rows_ignores_exclude():
+    # old snapshots carry no per-finding rows — the exclusion cannot
+    # apply, the raw severity counts stay the score's basis
+    snap = {"total": 5, "by_severity": {"LOW": 5}}
+    out = score_from_snapshot(snap, 1000, exclude={"fp0"})
+    assert out["score"] == 99 and out["grade"] == "A"
+
+
+def test_snapshot_score_reflects_baseline(tmp_path):
+    from polycheck.runner import save_baseline
+
+    # 120 LOC: above the triviality cap, so the score reflects the
+    # baseline exclusion alone
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    findings = [_finding("ruff", "C901", severity=Severity.LOW)
+                for _ in range(3000)]
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 3000)],
+                     None, "default", repo="demo", repo_path=str(tmp_path))
+    first = load_index(tmp_path)[-1]
+    assert first["score"] < 90  # unbaselined LOW tail hurts
+
+    save_baseline(tmp_path, findings)
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 3000)],
+                     None, "default", repo="demo", repo_path=str(tmp_path))
+    second = load_index(tmp_path)[-1]
+    assert second["score"] == 100  # all triaged → honest 100
+
+
+def test_dashboard_score_excludes_baselined_findings(tmp_path):
+    from polycheck.runner import save_baseline
+
+    # 120 LOC: above the triviality cap, so the score reflects the
+    # baseline exclusion alone
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    findings = [_finding("ruff", "C901", severity=Severity.LOW)
+                for _ in range(3000)]
+    snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 3000)],
+                     None, "default", repo="demo", repo_path=str(tmp_path))
+    save_baseline(tmp_path, findings)
+    html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
+    # the ring grades the untriaged state: A with everything baselined,
+    # even though the raw scan still lists the 3000 LOW findings
+    assert "Codebase rating</b><br>A " in html

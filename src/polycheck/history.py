@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .finding import fingerprint as _finding_fingerprint
-from .runner import BASELINE_FILENAME
+from .runner import BASELINE_FILENAME, load_baseline
 
 SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 SEV_SHORT = {"CRITICAL": "CRIT", "HIGH": "HIGH", "MEDIUM": "MED", "LOW": "LOW", "INFO": "INFO"}
@@ -112,7 +112,8 @@ def snapshot_history(
     }
     if repo_path:
         snap["repo_loc"] = count_source_lines(repo_path)
-        snap["score"] = score_from_snapshot(snap, snap["repo_loc"])
+        snap["score"] = score_from_snapshot(
+            snap, snap["repo_loc"], exclude=load_baseline(report_dir))
     (history_dir / f"{ts}.json").write_text(
         json.dumps(snap, ensure_ascii=False), encoding="utf-8"
     )
@@ -303,7 +304,23 @@ def _triviality_cap(repo_loc: int | None, score: int) -> int:
     return score
 
 
-def score_from_snapshot(snap: dict, repo_loc: int | None) -> dict:
+def _score_for_page(
+    report_dir: Path, snap: dict, historical: bool,
+) -> dict:
+    """The page's score: the untriaged state against the CURRENT baseline
+    for the current dashboard; historical pages keep the score recorded
+    at scan time (that scan's baseline, not today's)."""
+    if historical:
+        recorded = snap.get("score")
+        if isinstance(recorded, dict) and recorded.get("score") is not None:
+            return recorded
+    return score_from_snapshot(
+        snap, snap.get("repo_loc"), exclude=load_baseline(report_dir))
+
+
+def score_from_snapshot(
+    snap: dict, repo_loc: int | None, exclude: set[str] | None = None,
+) -> dict:
     """Codebase rating, Lighthouse-style but with a documented formula:
 
     weighted findings = CRIT×10 + HIGH×3 + MED×0.5 + LOW×0.1 + INFO×0.05
@@ -312,11 +329,23 @@ def score_from_snapshot(snap: dict, repo_loc: int | None) -> dict:
     v1 calibration constant — see DOCS)
     Grades: ≥90 A · ≥75 B · ≥50 C · <50 D.
 
+    ``exclude`` is the set of baselined fingerprints: the score measures
+    the *untriaged* state, so baselined findings (accepted decisions)
+    are not open work and do not move the score. Requires the snapshot's
+    per-finding rows; without them the raw severity counts stay the
+    basis.
+
     Honest scope: v1 counts every untriaged finding — config-noise
     (cspell/markdownlint on unconfigured repos) dominates until
     baselined; the score is designed to move as you triage.
     """
-    sev = snap.get("by_severity", {})
+    sev: dict = snap.get("by_severity", {})
+    if exclude:
+        rows = snap.get("findings") or []
+        if rows:
+            open_rows = [r for r in rows
+                         if r.get("fingerprint") not in exclude]
+            sev = dict(Counter(r.get("severity") for r in open_rows))
     weighted = (
         sev.get("CRITICAL", 0) * 10
         + sev.get("HIGH", 0) * 3
@@ -556,7 +585,7 @@ def _dashboard_ctx(
     has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
     label, action = _next_action(total, has_history)
     rows = _findings_rows(snap)
-    score_info = score_from_snapshot(snap, snap.get("repo_loc"))
+    score_info = _score_for_page(report_dir, snap, historical)
     report_abs = str(report_dir.resolve())
     tools = snap.get("tools", [])
     ok_n, err_n, na_n = _tool_status_counts(tools)
@@ -633,7 +662,7 @@ def _chrome_ctx(
         f'this is not the current state — <a href="../../dashboard.html">open the current dashboard</a></div>'
         if historical else ""
     )
-    score = score_from_snapshot(snap, snap.get("repo_loc"))["score"]
+    score = _score_for_page(report_dir, snap, historical)["score"]
     return {
         "nested": nested,
         "rescan_html": rescan_html,

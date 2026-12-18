@@ -443,7 +443,9 @@ The dashboard's score is a documented formula, not a black box:
   earn a perfect rating
 - **grades**: ≥90 A · ≥75 B · ≥50 C · <50 D
 
-The score measures the *untriaged* state: config-noise tools (cspell /
-markdownlint on an unconfigured repo) dominate until you baseline them —
-the score is designed to move as you triage, and the history table shows
-it per scan.
+The score measures the *untriaged* state: baselined findings are accepted
+decisions, not open work — they don't move the score (the dashboard always
+grades against the current baseline; historical pages keep the score
+recorded at scan time). Config-noise tools (cspell / markdownlint on an
+unconfigured repo) dominate until you baseline them — the score is designed
+to move as you triage, and the history table shows it per scan.
