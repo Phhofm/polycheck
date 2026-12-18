@@ -38,6 +38,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
         │  Security   gitleaks · semgrep · zizmor · actionlint         │
         │  Universal  scb-check · sonarless (SonarQube, Docker)        │
         │             cspell · shellcheck · hadolint                   │
+        │  Runtime    lighthouse · axe-core (the built app, Chrome)    │
         │  Docs       markdownlint-cli2 · lychee · docs-drift          │
         └──────────────┬───────────────────────────────────────────────┘
                        ▼
@@ -69,7 +70,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 
 | Feature | What you get |
 |---------|--------------|
-| Analyzer fleet | One command runs 34 bundled analyzers across Python, JS/TS, Vue, Rust, Go, Java, shell, Docker, GitHub Actions, docs — no per-tool setup |
+| Analyzer fleet | One command runs 36 bundled analyzers across Python, JS/TS, Vue, Rust, Go, Java, shell, Docker, GitHub Actions, docs — no per-tool setup |
 | Profiles | `--profile deep` for repo onboarding, `--profile pr` for fast changed-file pre-push gates |
 | Scan history | Every run snapshots findings with fingerprints into `<report-dir>/history/` and computes new/fixed deltas against the previous scan |
 | Dashboard + GUI | Static `dashboard.html` (Signal design) or the interactive GUI server: project state machine, severity-filterable findings, rescan button, live progress |
@@ -80,6 +81,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 | Seeded verification | `polycheck verify-tools` catches silently broken analyzers before they give a false bill of health |
 | MCP server | Two tools (`polycheck.run`, `polycheck.audit_run`) + five resources; reports stay file-backed per Code Mode |
 | Docs verifiers | `markdownlint-cli2`, `lychee`, and `docs-drift` — stale badges, broken links, and claims that no longer match the repo |
+| Runtime lane | `lighthouse` + `axe-core` audit the built web app in the deep profile; the dashboard gains a Runtime section with per-tool cards and a Run button |
 
 **Want the full coding harness?** **[vibecode-harness](https://github.com/Phhofm/vibecode-harness)** installs `polycheck` + `vibecode-skill` together in one command.
 
@@ -118,7 +120,7 @@ Then restart your coding assistant and run `/polycheck` (or `polycheck run .` in
 - **No AI Slop Manifesto** ([slopmanifesto.com](https://www.slopmanifesto.com/)) — Resolution 12: anything a linter or automated check can catch, let it catch.
 - **Code Mode** ([Cloudflare](https://blog.cloudflare.com/code-mode/)) — tiny MCP tool surface, file-backed reports, CLI for composition.
 - **TigerStyle** ([TigerBeetle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md), [tigerstyle.dev](https://tigerstyle.dev)) — safety, performance, developer experience as explicit coding rules; polycheck ships a detectable subset as the `tiger-style` rule pack.
-- **Runtime lane note:** polycheck is static analysis — it sees the code, not the running app. For web apps, run **Lighthouse** (Core Web Vitals, payload, render-blocking) and **axe-core** (accessibility) against the built app in addition; dedicated adapters are on the roadmap.
+- **Runtime lane:** polycheck is static analysis — it sees the code, not the running app. For web apps, the `lighthouse` and `axe-core` adapters audit the **built app** (Core Web Vitals + accessibility) in the deep profile, with a Runtime section on the dashboard.
 
 ## Documentation
 

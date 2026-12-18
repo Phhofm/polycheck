@@ -583,3 +583,53 @@ def test_dashboard_score_excludes_baselined_findings(tmp_path):
     # the ring grades the untriaged state: A with everything baselined,
     # even though the raw scan still lists the 3000 LOW findings
     assert "Codebase rating</b><br>A " in html
+
+
+def test_tool_row_carries_metrics(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from polycheck.history import snapshot_history
+
+    (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    result = SimpleNamespace(
+        tool="lighthouse", status="ok", finding_count=10, duration_sec=8.0,
+        metrics={"score_accessibility": 0.48, "lcp_ms": 602.6})
+    snapshot_history(tmp_path, [], [result], None, "deep", repo="web",
+                     repo_path=str(tmp_path))
+    entry = load_index(tmp_path)[-1]
+    row = entry["tools"][0]
+    assert row["metrics"] == {"score_accessibility": 0.48, "lcp_ms": 602.6}
+
+
+def test_dashboard_renders_runtime_section_for_runtime_tools(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from polycheck.history import snapshot_history
+
+    (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    results = [
+        SimpleNamespace(tool="ruff", status="ok", finding_count=0,
+                        duration_sec=0.1, metrics=None),
+        SimpleNamespace(tool="lighthouse", status="ok", finding_count=10,
+                        duration_sec=8.0,
+                        metrics={"score_performance": 0.99,
+                                 "score_accessibility": 0.44}),
+        SimpleNamespace(tool="axe-core", status="ok", finding_count=6,
+                        duration_sec=3.0, metrics={"violations": 6}),
+    ]
+    snapshot_history(tmp_path, [], results, None, "deep", repo="web",
+                     repo_path=str(tmp_path))
+    html = generate_dashboard(tmp_path, project="web").read_text(encoding="utf-8")
+    assert "Runtime" in html
+    assert "Lighthouse" in html
+    assert "axe-core" in html
+    assert "0.99" in html and "0.44" in html   # card summaries
+    assert 'id="runruntime-lighthouse"' in html  # per-card Run buttons
+
+
+def test_dashboard_has_no_runtime_section_for_static_repos(tmp_path: Path):
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
+    assert "Runtime" not in html.split("Findings")[0] or "runruntime" not in html

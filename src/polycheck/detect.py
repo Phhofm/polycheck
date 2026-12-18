@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .tools.base import iter_source_files
+from .tools.runtime import is_web_app
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,8 @@ LANGUAGES: tuple[Language, ...] = (
              ()),  # matched by file extension elsewhere
     Language("vue", "Vue",
              ()),  # matched by file extension elsewhere
+    Language("web", "Web app",
+             ()),  # matched by the web-app marker probe below
 )
 
 
@@ -87,8 +90,22 @@ def detect(repo: Path) -> list[Language]:
 
     found = _detect_by_markers(repo)
     _detect_by_file_extension(repo, found)
+    _detect_web_app(repo, found)
 
     return found
+
+
+def _detect_web_app(repo: Path, found: list[Language]) -> None:
+    """The runtime lane (lighthouse, axe-core) only makes sense on a
+    deployable web surface — see tools/runtime.is_web_app."""
+    slug = "web"
+    if any(lang.slug == slug for lang in found):
+        return
+    if not is_web_app(repo):
+        return
+    web = next((lang for lang in LANGUAGES if lang.slug == slug), None)
+    if web is not None:
+        found.append(web)
 
 
 def _detect_by_markers(repo: Path) -> list[Language]:

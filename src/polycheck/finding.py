@@ -62,6 +62,8 @@ class Category(enum.Enum):
     DEPS = "deps"
     FORMAT = "format"
     TEST_COVERAGE = "test-coverage"
+    PERFORMANCE = "performance"
+    ACCESSIBILITY = "accessibility"
     OTHER = "other"
 
 

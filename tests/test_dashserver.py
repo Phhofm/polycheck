@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from polycheck.dashserver import JobRunner, validate_scan_request
+from polycheck.dashserver import JobRunner, make_server, validate_scan_request
 
 
 def test_validate_request_happy_path(tmp_path: Path):
@@ -97,7 +98,7 @@ def test_validate_request_rejects_scanning_the_root_itself(tmp_path: Path):
 
 def _fake_builder(script: str):
     """A command builder that runs a tiny python script as the 'scan'."""
-    def build(repo: Path, name: str, profile: str) -> list[str]:
+    def build(repo: Path, name: str, profile: str, tool: str | None = None) -> list[str]:
         return [sys.executable, "-c", script]
     return build
 
@@ -404,3 +405,56 @@ def test_elapsed_since_handles_midnight_rollover():
     stamp = (datetime.now() - timedelta(hours=2)).strftime("%H:%M:%S")
     assert 7100 <= _elapsed_since(stamp) <= 7300
     assert _elapsed_since("not-a-time") == 0
+
+
+def test_run_runtime_endpoint_runs_single_tool(tmp_path: Path):
+    """The Runtime card's Run button: POST /api/run-runtime starts a
+    deep scan restricted to the allowlisted tool, with the repo path
+    coming from the project's own scan history."""
+    (tmp_path / "webproj").mkdir()
+    (tmp_path / "webproj" / "scan-index.json").write_text(json.dumps([
+        {"ts": "1", "repo_path": str(tmp_path / "therepo"),
+         "total": 0, "by_severity": {}, "tools": [], "new": [], "fixed": [],
+         "prev_total": 0, "loc": None, "score": None, "grade": None,
+         "profile": "default", "repo": "therepo",
+         "file": "history/1.json", "ts_display": "x"}]), encoding="utf-8")
+    (tmp_path / "therepo").mkdir()
+    calls: list[list[str]] = []
+
+    def build(repo, name, profile, tool=None):
+        calls.append([str(repo), name, profile, tool])
+        return [sys.executable, "-c", "print('ok')"]
+
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path, command_builder=build))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/run-runtime",
+        data=json.dumps({"project": "webproj", "tool": "lighthouse"}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        body = json.loads(resp.read())
+    assert body["ok"] is True
+    assert calls == [[str(tmp_path / "therepo"), "webproj", "deep", "lighthouse"]]
+    assert _wait_http_job_done(port, body["job"]["id"]) == "done"
+
+
+def test_run_runtime_rejects_unknown_tool_and_project(tmp_path: Path):
+    (tmp_path / "webproj").mkdir()
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    for payload, expect in (
+        ({"project": "webproj", "tool": "curl"}, "unknown runtime tool"),
+        ({"project": "nope", "tool": "lighthouse"}, "unknown project"),
+    ):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/run-runtime",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raised = None
+        except urllib.error.HTTPError as exc:
+            raised = json.loads(exc.read())["error"]
+        assert raised is not None and expect in raised, (payload, raised)

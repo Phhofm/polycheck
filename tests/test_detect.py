@@ -1,6 +1,7 @@
 """Tests for the language detector."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -49,3 +50,20 @@ def test_detect_ignores_vendored_extensions(tmp_path: Path):
     assert "python" not in slugs
 
 
+
+
+def test_web_detected_for_root_index_html(tmp_path: Path):
+    (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    assert "web" in {lang.slug for lang in detect(tmp_path)}
+
+
+def test_web_detected_for_serve_script(tmp_path: Path):
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"serve": "vite preview"}}), encoding="utf-8")
+    assert "web" in {lang.slug for lang in detect(tmp_path)}
+
+
+def test_web_not_detected_for_plain_package_json(tmp_path: Path):
+    (tmp_path / "package.json").write_text(
+        json.dumps({"name": "lib", "main": "index.js"}), encoding="utf-8")
+    assert "web" not in {lang.slug for lang in detect(tmp_path)}

@@ -47,6 +47,8 @@ def _tool_row(r) -> dict:
         "findings": count,
         "duration_sec": round(getattr(r, "duration_sec", 0.0) or 0.0, 2),
         "message": getattr(r, "message", "") or "",
+        "metrics": (dict(getattr(r, "metrics", None) or {})
+                    if isinstance(getattr(r, "metrics", None), dict) else None),
     }
 
 
@@ -627,6 +629,66 @@ def _triage_prompt(report_abs: str) -> str:
 
 
 
+RUNTIME_TOOLS = ("lighthouse", "axe-core")
+
+_RUNTIME_LABELS = {"lighthouse": "Lighthouse", "axe-core": "axe-core"}
+
+_RUNTIME_SUMMARY_KEYS = {
+    # metrics keys → card summary, in render order
+    "lighthouse": ("score_performance", "score_accessibility",
+                   "score_best-practices", "score_seo"),
+    "axe-core": ("violations",),
+}
+
+
+def _runtime_card_summary(tool: str, metrics: dict | None) -> str:
+    """The card's last-result summary: Lighthouse category scores,
+    axe-core's violation count — 'the last result summary' from the
+    scan history's own tool rows."""
+    if not metrics:
+        return ""
+    if tool == "axe-core":
+        v = metrics.get("violations")
+        return f"{v} violation{'s' if v != 1 else ''}" if v is not None else ""
+    parts = []
+    labels = {"score_performance": "perf", "score_accessibility": "a11y",
+              "score_best-practices": "bp", "score_seo": "seo"}
+    for key in _RUNTIME_SUMMARY_KEYS.get(tool, ()):
+        if key in metrics:
+            parts.append(f"{labels[key]} {metrics[key]}")
+    return " · ".join(parts)
+
+
+def _runtime_html(tools: list[dict], run_enabled: bool) -> str:
+    """The Runtime section: cards for the runtime analyzers the scan
+    ran, each with the last result summary and (serve mode) a Run
+    button. A repo whose scans never included a runtime tool sees
+    nothing — no dead UI on static repos."""
+    rows = [t for t in tools if t.get("name") in RUNTIME_TOOLS]
+    if not rows:
+        return ""
+    cards = []
+    for t in rows:
+        summary = _runtime_card_summary(t["name"], t.get("metrics"))
+        summary_html = f'<div class="rtsum">{_esc(summary)}</div>' if summary else ""
+        btn = (f'<button type="button" class="runtime-run" '
+               f'data-tool="{_esc(t["name"])}" '
+               f'id="runruntime-{_esc(t["name"])}">Run</button>'
+               if run_enabled else "")
+        cards.append(
+            f'<div class="rtcard"><b>{_esc(_RUNTIME_LABELS.get(t["name"], t["name"]))}</b> '
+            f'<span class="dim">{_esc(t.get("status", ""))} · '
+            f'{t.get("findings", 0)} findings</span>'
+            f'{summary_html}{btn}</div>'
+        )
+    return (
+        '<div class="runtime"><h2>Runtime</h2>'
+        + "".join(cards)
+        + '<div class="dim">audits the built app — static analysis sees '
+          'the code, this sees what the browser does with it</div></div>'
+    )
+
+
 def _rescan_html(snap: dict, historical: bool) -> str:
     """The Rescan button + status span; hidden for archive pages and
     repos without a recorded path (the server cannot rescan those)."""
@@ -663,9 +725,11 @@ def _chrome_ctx(
         if historical else ""
     )
     score = _score_for_page(report_dir, snap, historical)["score"]
+    run_enabled = bool(snap.get("repo_path")) and not historical
     return {
         "nested": nested,
         "rescan_html": rescan_html,
+        "runtime_section": _runtime_html(snap.get("tools", []), run_enabled),
         "back_html": back_html,
         "hist_banner": hist_banner,
         "stepper": _stepper_html(compute_state(report_dir, snap, index)),
@@ -734,6 +798,7 @@ def _dashboard_doc(ctx: dict) -> str:
     score_info = ctx["score_info"]
     grade = ctx["grade"]
     rescan_html = ctx["rescan_html"]
+    runtime_section = ctx.get("runtime_section", "")
     counts = ctx["counts"]
     tool_rows = ctx["tool_rows"]
     hist_rows = ctx["hist_rows"]
@@ -812,6 +877,14 @@ def _dashboard_doc(ctx: dict) -> str:
     border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;padding:10px}}
   #rescanbtn{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
     font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
+  .runtime{{margin-top:6px}}
+  .rtcard{{border:1px solid var(--line);padding:10px 12px;margin-bottom:8px}}
+  .rtcard b{{font-size:13px}}
+  .rtcard .dim{{font-size:11.5px;margin-left:6px}}
+  .rtsum{{font-family:var(--mono);font-size:12px;color:var(--amber);margin-top:4px}}
+  .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
+    font-family:var(--sans);font-size:11.5px;padding:4px 12px;cursor:pointer;margin-top:6px}}
+  .runtime-run:disabled{{opacity:.5;cursor:default}}
   h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
   table{{width:100%;border-collapse:collapse;font-size:13.5px}}
   th{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:left;font-weight:400;padding:0 10px 8px 0}}
@@ -905,6 +978,7 @@ def _dashboard_doc(ctx: dict) -> str:
     </table>
   </div>
   <div>
+    {runtime_section}
     <h2>Start here</h2>
     <div class="start">
       {"".join(
@@ -965,6 +1039,20 @@ document.getElementById('cptpath').addEventListener('click', function(){{
 }});
 var rescanbtn = document.getElementById('rescanbtn');
 var activeJobId = null;
+document.querySelectorAll('.runtime-run').forEach(function(b){{
+  b.addEventListener('click', function(){{
+    var st = document.getElementById('rescanstatus');
+    b.disabled = true;
+    fetch('/api/run-runtime', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+      body: JSON.stringify({{project: PC.project, tool: b.dataset.tool}})}})
+    .then(function(r){{ return r.json(); }}).then(function(d){{
+      if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); b.disabled = false; return; }}
+      activeJobId = d.job.id;
+      document.getElementById('scanlive').classList.remove('hidden');
+      pollScan(activeJobId);
+    }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; b.disabled = false; }});
+  }});
+}});
 if (rescanbtn) rescanbtn.addEventListener('click', function(){{
   var st = document.getElementById('rescanstatus');
   st.textContent = 'Starting rescan…';

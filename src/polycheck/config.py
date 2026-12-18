@@ -50,6 +50,10 @@ class Config:
     timeout: int = 300                 # per-tool seconds
     output: OutputConfig = field(default_factory=OutputConfig)
     extra_args: dict[str, list[str]] = field(default_factory=dict)
+    # Runtime lane (lighthouse, axe-core): the URL to audit, or how to
+    # serve the built app — {"url": ..., "port": ..., "serve_dir": ...,
+    # "page": ...}. Empty dict = polycheck serves the repo root.
+    runtime: dict[str, Any] = field(default_factory=dict)
     source: Path | None = None         # path to the file the config was loaded from
 
     @classmethod
@@ -115,6 +119,8 @@ class Config:
             "timeout": lambda v: setattr(self, "timeout", int(v)),
             "extra_args": self._apply_extra_args,
             "output": self._apply_output,
+            "runtime": lambda v: setattr(
+                self, "runtime", dict(v) if isinstance(v, dict) else {}),
         }
         for key, apply in handlers.items():
             if key in data:

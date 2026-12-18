@@ -11,7 +11,7 @@ from pathlib import Path
 from .registry import ToolRegistry, default_registry
 from .tools.base import Tool, guarded_applicable
 
-HEAVY_TOOLS = {"sonarless", "semgrep", "pip-audit", "npm-audit", "cargo-audit", "govulncheck"}
+HEAVY_TOOLS = {"sonarless", "semgrep", "pip-audit", "npm-audit", "cargo-audit", "govulncheck", "lighthouse", "axe-core"}
 
 # --- Rust / Go seed fixtures -------------------------------------------------
 # The Cargo.lock must be a REAL generated lockfile: cargo-audit silently
@@ -138,6 +138,11 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     "vue-tsc": 1,     # the SFC type error (number assigned a string, inside <script setup lang="ts">)
     "markdownlint-cli2": 4,  # heading jump + duplicate heading + bare URL + trailing space
     "lychee": 1,      # README links to a deleted local file (network-free defect)
+    # runtime lane: the served fixture page carries an unlabeled button
+    # and an img without alt — axe reports both as critical; Lighthouse
+    # fails the button-name/image-alt audits (>= 2 findings)
+    "axe-core": 2,
+    "lighthouse": 2,
 }
 
 
@@ -671,6 +676,22 @@ def _seed_go(repo: Path) -> None:
     (repo / "main.go").write_text(_GO_MAIN, encoding="utf-8")
 
 
+def _seed_web(repo: Path) -> None:
+    """Runtime-lane seed: a served page with an obvious accessibility
+    defect pair — an unlabeled button and an img without alt. The
+    adapters serve the repo root themselves (no runtime.url configured),
+    so the verification needs no external server."""
+    (repo / "index.html").write_text(
+        "<!DOCTYPE html>\n"
+        "<html><head><title>verify</title></head>\n"
+        "<body>\n"
+        "<button></button>\n"
+        '<img src="missing.png">\n'
+        "</body></html>\n",
+        encoding="utf-8",
+    )
+
+
 # Per-tool seed extras, applied after the shared synthetic repo.
 _EXTRA_SEEDS = {
     "tiger-style": _seed_tiger_style,
@@ -687,4 +708,6 @@ _EXTRA_SEEDS = {
     "cargo-audit": _seed_rust,
     "golangci-lint": _seed_go,
     "govulncheck": _seed_go,
+    "lighthouse": _seed_web,
+    "axe-core": _seed_web,
 }

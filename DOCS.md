@@ -15,7 +15,7 @@ Complete reference for `polycheck` CLI, profiles, configuration, analyzers, MCP 
 5. [CLI Reference](#cli-reference)
 6. [The Daily Loop (Baseline, Suppressions, Pre-Push, Reviewer)](#the-daily-loop)
 7. [Configuration (`.polycheck.yml`)](#configuration)
-8. [Tool Matrix (34 Analyzers)](#tool-matrix)
+8. [Tool Matrix (36 Analyzers)](#tool-matrix)
 9. [Architecture & `sonarless` (Docker)](#architecture--sonarless-docker)
 10. [MCP Server Reference & Manual Setup](#mcp-server-reference)
 11. [Standalone LLM Skill](#use-polycheck-from-an-llm-skill)
@@ -251,7 +251,36 @@ disable:
 | Java | `pmd` | PMD 7 `errorprone` rules — swallowed errors, broken assignments (manual install: `brew install pmd` or a release zip; no checksum file, so no auto-install) |
 | Java/TS/JS/Py/Go/Rust | `tiger-style` | TigerBeetle's coding standard as an ast-grep pack — compound conditions, compound assertions, Rust `.unwrap()`, Java empty catch / `printStackTrace` |
 | Docs | `docs-drift` | Documentation claims verified against the repo — stale badges, missing tools, moved files |
+| Web (runtime lane) | `lighthouse` | Core Web Vitals + accessibility/best-practices/seo of the **built app** (`deep` profile, needs Chrome + npx; audits the served URL or serves the repo root itself) |
+| Web (runtime lane) | `axe-core` | Accessibility audit of the **built app** via `@axe-core/cli` (`deep` profile, needs Chrome + a chromedriver; impact → severity: critical→HIGH, serious→MEDIUM) |
 | Hygiene | `cspell` | Spell checking for code and docs — catches hallucinated identifiers, with fix suggestions |
+
+### The runtime lane
+
+Static analyzers see the code; the two runtime adapters see what the
+browser does with the built app. Both run in `--profile deep` on web-app
+repos (an `index.html` at the root, or a `package.json` with a
+serve/build/start/dev script), report into scan history like every other
+tool row, and publish their numbers as scan metrics. The dashboard shows
+a **Runtime** section with a card per runtime tool — last result summary
+plus a Run button in `--serve` mode (a deep scan restricted to that
+tool) — and non-web repos render nothing.
+
+Point the adapters at an already-running app, or let them serve the repo
+root (or a build output directory) themselves:
+
+```yaml
+runtime:
+  url: http://localhost:3000   # audit an already-running app, or:
+  serve_dir: dist              # serve this directory instead of the repo root
+  port: 4173                   # static server port (default: a free loopback port)
+  page: index.html             # the page to audit
+```
+
+The JSON parsers are pinned against real tool output (Lighthouse 12,
+@axe-core/cli 4.14.1) in the test suite; `polycheck verify-tools
+--include-heavy` exercises both against a seeded fixture page with an
+unlabeled button and an img without alt.
 
 The JSON report's `summary.severity_by_tool` carries the per-tool
 C/H/M/L/I breakdown computed from the report's own post-dedupe
@@ -377,7 +406,7 @@ System binaries (`gitleaks`, `actionlint`, `hadolint`, `shellcheck`) are never d
 - **LLMs are a second pass, not a substitute.**
 - **No magic.** Thin subprocess wrapper; reports (`polycheck-reports/`) are plain text and diffable.
 
-Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 34 analyzers listed above.
+Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 36 analyzers listed above.
 
 **License:** MIT
 

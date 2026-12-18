@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
-from .history import generate_dashboard, generate_projects_index
+from .history import RUNTIME_TOOLS, generate_dashboard, generate_projects_index
 
 _INDEX_HTML = "/index.html"
 _DASHBOARD_HTML = "dashboard.html"
@@ -102,6 +102,43 @@ def validate_scan_request(root: Path, payload: dict) -> tuple[Path, str, str]:
     return repo, name, profile
 
 
+def validate_runtime_request(root: Path, payload: dict) -> tuple[Path, str, str]:
+    """Validate a Run-runtime request → (repo_path, project_name, tool).
+
+    The tool is allowlisted (no arbitrary CLI args reach the child), the
+    project must already exist under the projects root, and the repo
+    path comes from that project's own scan history — never from the
+    request.
+    """
+    root = Path(root).resolve()
+    name = str(payload.get("project") or "")
+    if not NAME_RE.match(name):
+        raise ValueError(f"invalid project name: {name!r}")
+    tool = str(payload.get("tool") or "")
+    if tool not in RUNTIME_TOOLS:
+        raise ValueError(f"unknown runtime tool: {tool!r}")
+    project_dir = root / name
+    if not project_dir.is_dir():
+        raise ValueError(f"unknown project: {name}")
+    index_path = project_dir / "scan-index.json"
+    if not index_path.exists():
+        raise ValueError(f"project has no scan history: {name}")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        raise ValueError(f"unreadable scan history: {name}") from None
+    repo_path = (index[-1].get("repo_path") or "").strip() if index else ""
+    repo = Path(repo_path).expanduser().resolve() if repo_path else None
+    if repo is None or not repo.is_dir():
+        raise ValueError(
+            f"project has no rescan-able repo path recorded: {name}")
+    if root == repo:
+        raise ValueError(
+            "that is the projects root itself — scanning it would recurse"
+        )
+    return repo, name, tool
+
+
 @dataclass
 class Job:
     id: str
@@ -136,7 +173,8 @@ class JobRunner:
         }
         self._command_builder = command_builder or self._default_command
 
-    def _default_command(self, repo: Path, name: str, profile: str) -> list[str]:
+    def _default_command(self, repo: Path, name: str, profile: str,
+                         tool: str | None = None) -> list[str]:
         """Run polycheck via `python -m polycheck` with THIS server's own
         code (PYTHONPATH pinned) — never a stale installed binary: the
         GUI's scans must use the same feature set the GUI itself has."""
@@ -152,9 +190,12 @@ class JobRunner:
                 "--report-dir", str(self.root / name)]
         if profile and profile != "default":
             argv += ["--profile", profile]
+        if tool:
+            argv += ["--tool", tool]
         return argv
 
-    def start(self, repo: Path, name: str, profile: str) -> Job:
+    def start(self, repo: Path, name: str, profile: str,
+              tool: str | None = None) -> Job:
         with self._lock:
             running = [j for j in self.jobs.values() if j.status == "running"]
             if running:
@@ -166,7 +207,7 @@ class JobRunner:
             logs = self.root / "logs"
             logs.mkdir(parents=True, exist_ok=True)
             log_file = logs / f"{name}-{job_id}.log"
-            argv = self._command_builder(repo, name, profile)
+            argv = self._command_builder(repo, name, profile, tool=tool)
             proc = subprocess.Popen(
                 argv, cwd=str(repo),
                 stdout=open(log_file, "w"), stderr=subprocess.STDOUT,
@@ -357,6 +398,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def do_POST(self):  # noqa: N802 — http.server dispatch requires this exact name
         if self.path == "/api/stop":
             return self._api_stop()
+        if self.path == "/api/run-runtime":
+            return self._api_run_runtime()
         if self.path != "/api/new-scan":
             self.send_error(404)
             return
@@ -376,6 +419,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
             repo, name, profile = validate_scan_request(self.root, payload)
             job = self.runner.start(repo, name, profile)
+            self._json({"ok": True, "job": self.runner.job_dict(job)})
+        except ValueError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=400)
+        except RuntimeError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=409)
+
+    def _api_run_runtime(self):
+        """Run one runtime analyzer (lighthouse / axe-core) against a
+        known project: a deep-profile scan restricted to that tool."""
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            repo, name, tool = validate_runtime_request(self.root, payload)
+            job = self.runner.start(repo, name, "deep", tool=tool)
             self._json({"ok": True, "job": self.runner.job_dict(job)})
         except ValueError as exc:
             self._json({"ok": False, "error": str(exc)}, code=400)

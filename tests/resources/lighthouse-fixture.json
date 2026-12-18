@@ -1,0 +1,476 @@
+{
+ "fetchTime": "2026-12-18T13:47:20.008Z",
+ "lighthouseVersion": "12.8.2",
+ "finalDisplayedUrl": "http://127.0.0.1:8899/index.html",
+ "requestedUrl": "http://127.0.0.1:8899/index.html",
+ "runWarnings": [],
+ "categories": {
+  "performance": {
+   "id": "performance",
+   "score": 1,
+   "title": "Performance",
+   "auditRefs": [
+    "first-contentful-paint",
+    "largest-contentful-paint",
+    "total-blocking-time",
+    "cumulative-layout-shift",
+    "speed-index",
+    "cache-insight",
+    "cls-culprits-insight",
+    "document-latency-insight",
+    "dom-size-insight",
+    "duplicated-javascript-insight",
+    "font-display-insight",
+    "forced-reflow-insight",
+    "image-delivery-insight",
+    "inp-breakdown-insight",
+    "lcp-breakdown-insight",
+    "lcp-discovery-insight",
+    "legacy-javascript-insight",
+    "modern-http-insight",
+    "network-dependency-tree-insight",
+    "render-blocking-insight",
+    "third-parties-insight",
+    "viewport-insight",
+    "interactive",
+    "max-potential-fid",
+    "first-meaningful-paint",
+    "render-blocking-resources",
+    "uses-responsive-images",
+    "offscreen-images",
+    "unminified-css",
+    "unminified-javascript",
+    "unused-css-rules",
+    "unused-javascript",
+    "uses-optimized-images",
+    "modern-image-formats",
+    "uses-text-compression",
+    "uses-rel-preconnect",
+    "server-response-time",
+    "redirects",
+    "uses-http2",
+    "efficient-animated-content",
+    "duplicated-javascript",
+    "legacy-javascript",
+    "prioritize-lcp-image",
+    "total-byte-weight",
+    "uses-long-cache-ttl",
+    "dom-size",
+    "critical-request-chains",
+    "user-timings",
+    "bootup-time",
+    "mainthread-work-breakdown",
+    "font-display",
+    "third-party-summary",
+    "third-party-facades",
+    "largest-contentful-paint-element",
+    "lcp-lazy-loaded",
+    "layout-shifts",
+    "uses-passive-event-listeners",
+    "no-document-write",
+    "long-tasks",
+    "non-composited-animations",
+    "unsized-images",
+    "viewport",
+    "bf-cache",
+    "network-requests",
+    "network-rtt",
+    "network-server-latency",
+    "main-thread-tasks",
+    "diagnostics",
+    "metrics",
+    "screenshot-thumbnails",
+    "final-screenshot",
+    "script-treemap-data",
+    "resource-summary"
+   ]
+  },
+  "accessibility": {
+   "id": "accessibility",
+   "score": 0.48,
+   "title": "Accessibility",
+   "auditRefs": [
+    "accesskeys",
+    "aria-allowed-attr",
+    "aria-allowed-role",
+    "aria-command-name",
+    "aria-conditional-attr",
+    "aria-deprecated-role",
+    "aria-dialog-name",
+    "aria-hidden-body",
+    "aria-hidden-focus",
+    "aria-input-field-name",
+    "aria-meter-name",
+    "aria-progressbar-name",
+    "aria-prohibited-attr",
+    "aria-required-attr",
+    "aria-required-children",
+    "aria-required-parent",
+    "aria-roles",
+    "aria-text",
+    "aria-toggle-field-name",
+    "aria-tooltip-name",
+    "aria-treeitem-name",
+    "aria-valid-attr-value",
+    "aria-valid-attr",
+    "button-name",
+    "bypass",
+    "color-contrast",
+    "definition-list",
+    "dlitem",
+    "document-title",
+    "duplicate-id-aria",
+    "form-field-multiple-labels",
+    "frame-title",
+    "heading-order",
+    "html-has-lang",
+    "html-lang-valid",
+    "html-xml-lang-mismatch",
+    "image-alt",
+    "image-redundant-alt",
+    "input-button-name",
+    "input-image-alt",
+    "label",
+    "link-in-text-block",
+    "link-name",
+    "list",
+    "listitem",
+    "meta-refresh",
+    "meta-viewport",
+    "object-alt",
+    "select-name",
+    "skip-link",
+    "tabindex",
+    "table-duplicate-name",
+    "target-size",
+    "td-headers-attr",
+    "th-has-data-cells",
+    "valid-lang",
+    "video-caption",
+    "focusable-controls",
+    "interactive-element-affordance",
+    "logical-tab-order",
+    "visual-order-follows-dom",
+    "focus-traps",
+    "managed-focus",
+    "use-landmarks",
+    "offscreen-content-hidden",
+    "custom-controls-labels",
+    "custom-controls-roles",
+    "empty-heading",
+    "identical-links-same-purpose",
+    "landmark-one-main",
+    "label-content-name-mismatch",
+    "table-fake-caption",
+    "td-has-header"
+   ]
+  },
+  "best-practices": {
+   "id": "best-practices",
+   "score": 0.86,
+   "title": "Best Practices",
+   "auditRefs": [
+    "is-on-https",
+    "redirects-http",
+    "geolocation-on-start",
+    "notification-on-start",
+    "csp-xss",
+    "has-hsts",
+    "origin-isolation",
+    "clickjacking-mitigation",
+    "trusted-types-xss",
+    "paste-preventing-inputs",
+    "image-aspect-ratio",
+    "image-size-responsive",
+    "viewport",
+    "font-size",
+    "doctype",
+    "charset",
+    "js-libraries",
+    "deprecations",
+    "third-party-cookies",
+    "errors-in-console",
+    "valid-source-maps",
+    "inspector-issues"
+   ]
+  },
+  "seo": {
+   "id": "seo",
+   "score": 0.82,
+   "title": "SEO",
+   "auditRefs": [
+    "is-crawlable",
+    "document-title",
+    "meta-description",
+    "http-status-code",
+    "link-text",
+    "crawlable-anchors",
+    "robots-txt",
+    "image-alt",
+    "hreflang",
+    "canonical",
+    "structured-data"
+   ]
+  }
+ },
+ "audits": {
+  "first-contentful-paint": {
+   "id": "first-contentful-paint",
+   "title": "First Contentful Paint",
+   "description": "First Contentful Paint marks the time at which the first text or image is painted. [Learn more about the First Contentful Paint metric](https://developer.chrome.com/docs/lighthouse/performance/first-contentful-paint/).",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "numericValue": 600.57255,
+   "numericUnit": "millisecond",
+   "displayValue": "0.6\u00a0s",
+   "scoringOptions": {
+    "p10": 1800,
+    "median": 3000
+   }
+  },
+  "largest-contentful-paint": {
+   "id": "largest-contentful-paint",
+   "title": "Largest Contentful Paint",
+   "description": "Largest Contentful Paint marks the time at which the largest text or image is painted. [Learn more about the Largest Contentful Paint metric](https://developer.chrome.com/docs/lighthouse/performance/lighthouse-largest-contentful-paint/)",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "numericValue": 901.1451,
+   "numericUnit": "millisecond",
+   "displayValue": "0.9\u00a0s",
+   "scoringOptions": {
+    "p10": 2500,
+    "median": 4000
+   }
+  },
+  "total-blocking-time": {
+   "id": "total-blocking-time",
+   "title": "Total Blocking Time",
+   "description": "Sum of all time periods between FCP and Time to Interactive, when task length exceeded 50ms, expressed in milliseconds. [Learn more about the Total Blocking Time metric](https://developer.chrome.com/docs/lighthouse/performance/lighthouse-total-blocking-time/).",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "numericValue": 11,
+   "numericUnit": "millisecond",
+   "displayValue": "10\u00a0ms",
+   "scoringOptions": {
+    "p10": 200,
+    "median": 600
+   }
+  },
+  "cumulative-layout-shift": {
+   "id": "cumulative-layout-shift",
+   "title": "Cumulative Layout Shift",
+   "description": "Cumulative Layout Shift measures the movement of visible elements within the viewport. [Learn more about the Cumulative Layout Shift metric](https://web.dev/articles/cls).",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "numericValue": 0,
+   "numericUnit": "unitless",
+   "displayValue": "0",
+   "scoringOptions": {
+    "p10": 0.1,
+    "median": 0.25
+   },
+   "details": {
+    "type": "debugdata",
+    "items": [
+     {
+      "cumulativeLayoutShiftMainFrame": 0,
+      "newEngineResult": {
+       "cumulativeLayoutShift": 0,
+       "cumulativeLayoutShiftMainFrame": 0
+      },
+      "newEngineResultDiffered": false
+     }
+    ]
+   }
+  },
+  "speed-index": {
+   "id": "speed-index",
+   "title": "Speed Index",
+   "description": "Speed Index shows how quickly the contents of a page are visibly populated. [Learn more about the Speed Index metric](https://developer.chrome.com/docs/lighthouse/performance/speed-index/).",
+   "score": 1,
+   "scoreDisplayMode": "numeric",
+   "numericValue": 600.57255,
+   "numericUnit": "millisecond",
+   "displayValue": "0.6\u00a0s",
+   "scoringOptions": {
+    "p10": 3387,
+    "median": 5800
+   }
+  },
+  "button-name": {
+   "id": "button-name",
+   "title": "Buttons do not have an accessible name",
+   "description": "When a button doesn't have an accessible name, screen readers announce it as \"button\", making it unusable for users who rely on screen readers. [Learn how to make buttons more accessible](https://dequeuniversity.com/rules/axe/4.10/button-name).",
+   "score": 0,
+   "scoreDisplayMode": "binary",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "subItemsHeading": {
+       "key": "relatedNode",
+       "valueType": "node"
+      },
+      "label": "Failing Elements"
+     }
+    ],
+    "items": [
+     {
+      "node": {
+       "type": "node",
+       "lhId": "1-0-BUTTON",
+       "path": "1,HTML,1,BODY,0,BUTTON",
+       "selector": "body > button",
+       "boundingRect": {
+        "top": 21,
+        "bottom": 27,
+        "left": 8,
+        "right": 24,
+        "width": 16,
+        "height": 6
+       },
+       "snippet": "<button>",
+       "nodeLabel": "body > button",
+       "explanation": "Fix any of the following:\n  Element does not have inner text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\""
+      }
+     }
+    ],
+    "debugData": {
+     "type": "debugdata",
+     "impact": "critical",
+     "tags": [
+      "cat.name-role-value",
+      "wcag2a",
+      "wcag412",
+      "section508",
+      "section508.22.a",
+      "TTv5",
+      "TT6.a",
+      "EN-301-549",
+      "EN-9.4.1.2",
+      "ACT",
+      "RGAAv4",
+      "RGAA-11.9.1"
+     ]
+    }
+   }
+  },
+  "image-alt": {
+   "id": "image-alt",
+   "title": "Image elements do not have `[alt]` attributes",
+   "description": "Informative elements should aim for short, descriptive alternate text. Decorative elements can be ignored with an empty alt attribute. [Learn more about the `alt` attribute](https://dequeuniversity.com/rules/axe/4.10/image-alt).",
+   "score": 0,
+   "scoreDisplayMode": "binary",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "subItemsHeading": {
+       "key": "relatedNode",
+       "valueType": "node"
+      },
+      "label": "Failing Elements"
+     }
+    ],
+    "items": [
+     {
+      "node": {
+       "type": "node",
+       "lhId": "1-2-IMG",
+       "path": "1,HTML,1,BODY,1,IMG",
+       "selector": "body > img",
+       "boundingRect": {
+        "top": 8,
+        "bottom": 24,
+        "left": 28,
+        "right": 44,
+        "width": 16,
+        "height": 16
+       },
+       "snippet": "<img src=\"big.png\">",
+       "nodeLabel": "body > img",
+       "explanation": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\""
+      }
+     }
+    ],
+    "debugData": {
+     "type": "debugdata",
+     "impact": "critical",
+     "tags": [
+      "cat.text-alternatives",
+      "wcag2a",
+      "wcag111",
+      "section508",
+      "section508.22.a",
+      "TTv5",
+      "TT7.a",
+      "TT7.b",
+      "EN-301-549",
+      "EN-9.1.1.1",
+      "ACT",
+      "RGAAv4",
+      "RGAA-1.1.1"
+     ]
+    }
+   }
+  },
+  "document-title": {
+   "id": "document-title",
+   "title": "Document has a `<title>` element",
+   "description": "The title gives screen reader users an overview of the page, and search engine users rely on it heavily to determine if a page is relevant to their search. [Learn more about document titles](https://dequeuniversity.com/rules/axe/4.10/document-title).",
+   "score": 1,
+   "scoreDisplayMode": "binary",
+   "details": {
+    "type": "table",
+    "headings": [
+     {
+      "key": "node",
+      "valueType": "node",
+      "subItemsHeading": {
+       "key": "relatedNode",
+       "valueType": "node"
+      },
+      "label": "Failing Elements"
+     }
+    ],
+    "items": []
+   }
+  },
+  "uses-responsive-images": {
+   "id": "uses-responsive-images",
+   "title": "Properly size images",
+   "description": "Serve images that are appropriately-sized to save cellular data and improve load time. [Learn how to size images](https://developer.chrome.com/docs/lighthouse/performance/uses-responsive-images/).",
+   "score": 1,
+   "scoreDisplayMode": "metricSavings",
+   "numericValue": 0,
+   "numericUnit": "millisecond",
+   "displayValue": "",
+   "metricSavings": {
+    "FCP": 0,
+    "LCP": 0
+   },
+   "details": {
+    "type": "opportunity",
+    "headings": [],
+    "items": [],
+    "overallSavingsMs": 0,
+    "overallSavingsBytes": 0,
+    "sortedBy": [
+     "wastedBytes"
+    ],
+    "debugData": {
+     "type": "debugdata",
+     "metricSavings": {
+      "FCP": 0,
+      "LCP": 0
+     }
+    }
+   },
+   "guidanceLevel": 2
+  }
+ }
+}
