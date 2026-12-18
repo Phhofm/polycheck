@@ -49,11 +49,14 @@ class ToolResult:
 def normalize_finding_paths(findings: list[Finding], repo: Path) -> None:
     """Tools that print absolute paths under the scanned repo (observed
     live: ruff when the repo sits outside the invoking cwd) get
-    normalized repo-relative; paths outside the repo are left alone."""
+    normalized repo-relative; paths outside the repo are left alone.
+    Windows tool output (clippy on CI, 2026-12-18) reports backslash
+    separators — the report schema's file field is POSIX-style."""
     base = repo.resolve()
     for f in findings:
         if not f.file:
             continue
+        f.file = f.file.replace("\\", "/")
         p = Path(f.file)
         if not p.is_absolute():
             continue

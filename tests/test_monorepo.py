@@ -92,6 +92,24 @@ def test_runner_normalizes_absolute_paths(tmp_path: Path):
     assert findings[3].file is None
 
 
+def test_runner_normalizes_windows_backslash_paths():
+    """Windows tool output (clippy on CI, live 2026-12-18) reports
+    backslash separators; the report schema's file field is POSIX-style
+    so dashboards, fingerprints, and path assertions stay portable."""
+    from polycheck.finding import Finding
+    from polycheck.runner import normalize_finding_paths
+
+    findings = [
+        Finding(tool="t", rule="r", severity=Severity.LOW, category=Category.LINT,
+                message="m", file="src\\main.rs", line=1),
+        Finding(tool="t", rule="r", severity=Severity.LOW, category=Category.LINT,
+                message="m", file="nested\\dir\\app.py", line=1),
+    ]
+    normalize_finding_paths(findings, Path("."))
+    assert findings[0].file == "src/main.rs"
+    assert findings[1].file == "nested/dir/app.py"
+
+
 def test_knip_runs_per_subpackage_and_prefixes_paths(monkeypatch, tmp_path: Path):
     """One knip run per package.json-bearing subpackage, cwd set to the
     subpackage, findings prefixed with the subpackage dir."""

@@ -580,7 +580,10 @@ def _dashboard_ctx(
 
 
 def _triage_prompt(report_abs: str) -> str:
-    """The copyable triage prompt for the dashboard's copy button."""
+    """The copyable triage prompt for the dashboard's copy button.
+    Paths are pasted into shells and LLM chats on any platform — the
+    report path is normalized to forward slashes."""
+    report_abs = report_abs.replace("\\", "/")
     return (
         "Triage the polycheck report for this project.\n\n"
         "Report files:\n"

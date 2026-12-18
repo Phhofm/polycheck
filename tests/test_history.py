@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from polycheck.finding import Category, Finding, Severity
 from polycheck.history import (
+    _triage_prompt,
     delta_content_keys,
     generate_dashboard,
     generate_projects_index,
@@ -298,6 +299,16 @@ def test_dashboard_status_labels_and_reasons(tmp_path: Path):
     assert "Docker is not running" in html
 
 
+def test_triage_prompt_paths_are_forward_slashed():
+    """The prompt is pasted into shells and LLM chats on any platform —
+    a Windows report path must not carry backslash separators (CI,
+    live 2026-12-18: the mixed-separator path broke the dashboard test
+    and reads wrong in the prompt)."""
+    prompt = _triage_prompt("C:\\Users\\r\\repo\\polycheck-reports")
+    assert "C:/Users/r/repo/polycheck-reports/polycheck-report.json" in prompt
+    assert "\\" not in prompt
+
+
 def test_dashboard_triage_prompt_rescan_and_scan_counter(tmp_path: Path):
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     findings = [_finding("ruff", "F401")]
@@ -306,7 +317,10 @@ def test_dashboard_triage_prompt_rescan_and_scan_counter(tmp_path: Path):
     snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)],
                      None, "deep", repo="demo", repo_path=str(tmp_path))
     html = generate_dashboard(tmp_path, project="demo").read_text(encoding="utf-8")
-    expected_report = str((tmp_path).resolve() / "polycheck-report.json")
+    # the triage prompt embeds the report path with forward slashes on
+    # every platform (pasted into shells/LLMs on Windows too)
+    expected_report = (str(tmp_path.resolve()).replace("\\", "/")
+                       + "/polycheck-report.json")
     assert expected_report in html   # absolute report path
     assert "Copy triage prompt" in html
     assert "stroke-dasharray" in html                         # score ring (loc known)

@@ -110,13 +110,18 @@ def test_skips_non_message_and_non_diagnostic_lines():
 
 def test_e2e_real_clippy_on_seeded_crate(tmp_path: Path):
     """Local Rust toolchain required (cargo + clippy component); the
-    seeded `flag == true` must yield the bool_comparison lint."""
+    seeded `flag == true` must yield the bool_comparison lint. The
+    findings run through the runner's path normalization — on Windows
+    cargo reports backslash separators (CI, live 2026-12-18)."""
+    from polycheck.runner import normalize_finding_paths
+
     if __import__("shutil").which("cargo") is None:
         __import__("pytest").skip("cargo not on PATH")
     (tmp_path / "Cargo.toml").write_text(_CARGO_TOML, encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "main.rs").write_text(_MAIN_RS, encoding="utf-8")
     findings = ClippyTool().run(tmp_path)
+    normalize_finding_paths(findings, tmp_path)
     assert any(
         f.rule == "clippy::bool_comparison" and f.file == "src/main.rs"
         for f in findings

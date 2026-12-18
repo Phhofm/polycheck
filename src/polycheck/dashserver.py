@@ -129,6 +129,10 @@ class JobRunner:
         self.child_env = {
             **os.environ,
             "PYTHONUNBUFFERED": "1",
+            # the progress lines carry ✓ and —; on Windows a redirected
+            # pipe defaults to cp1252 and the child would die with
+            # UnicodeEncodeError at the first progress print
+            "PYTHONIOENCODING": "utf-8",
         }
         self._command_builder = command_builder or self._default_command
 

@@ -112,6 +112,16 @@ def test_job_lifecycle_running_to_done(tmp_path: Path):
     assert "DONE-LINE" in runner.log_tail(job)
 
 
+def test_scan_child_gets_utf8_io_encoding():
+    """The scan child prints the progress lines with ✓ and — (0.3.40);
+    on Windows a redirected pipe defaults to cp1252, so without
+    PYTHONIOENCODING=utf-8 the child dies with UnicodeEncodeError at the
+    first progress line (CI, live 2026-12-18)."""
+    runner = JobRunner(Path("."), command_builder=_fake_builder("print('x')"))
+    assert runner.child_env["PYTHONIOENCODING"] == "utf-8"
+    assert runner.child_env["PYTHONUNBUFFERED"] == "1"
+
+
 def test_failed_scan_marks_failed(tmp_path: Path):
     runner = JobRunner(tmp_path, command_builder=_fake_builder(
         "import sys; print('boom-line'); sys.exit(1)"))
