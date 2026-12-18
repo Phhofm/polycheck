@@ -199,10 +199,12 @@ def _bundle_user_text(bundle: dict) -> str:
 
 def parse_suggestions(raw: str) -> tuple[list[dict], bool]:
     """(suggestions, parse_ok) — the prompt demands a JSON array; real
-    models still wrap it in fences or prose, so extract the first
-    top-level array. A parse failure keeps the raw text visible in the
-    dashboard instead of vanishing."""
-    text = raw.strip()
+    models still wrap it in fences, prose, or reasoning blocks, so
+    strip thinking spans first (qwen3-style ``<think>`` blocks can
+    contain brackets of their own), then extract the first top-level
+    array. A parse failure keeps the raw text visible in the dashboard
+    instead of vanishing."""
+    text = re.sub(r"<think[\s\S]*?</think>", "", raw.strip())
     if text.startswith("```"):
         text = re.sub(r"^```[a-z]*\n", "", text)
         text = re.sub(r"\n```$", "", text)

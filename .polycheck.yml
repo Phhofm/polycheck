@@ -60,3 +60,11 @@ suppress:
   # cli.py: the tracks list is iterated three times (tracked/untracked/
   # ignored counts) - a list is required, not a generator.
   - sonar:smell:python:S7500@src/polycheck/cli.py
+
+# LLM review lane (Stage 1 smoke test): local Ollama, keyless.
+# max_chars keeps the bundle inside small local context windows.
+review:
+  base_url: http://127.0.0.1:11434/v1
+  model: qwen3:4b
+  max_chars: 12000
+  extra_notes: ""

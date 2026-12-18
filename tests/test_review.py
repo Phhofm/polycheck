@@ -190,3 +190,12 @@ def test_cli_review_keyless_local_endpoint(tmp_path: Path, monkeypatch):
                                  "--model", "local"])
     assert result.exit_code == 0, result.output
     assert seen["api_key"] == ""
+
+
+def test_parse_suggestions_survives_think_blocks():
+    """qwen3-style reasoning spans carry brackets of their own — they
+    must be stripped before the JSON extraction (live 2026-12-18)."""
+    arr = [{"category": "docs", "title": "t", "detail": "d", "priority": "high"}]
+    raw = "<think>the repo has [many] files; plan: scan</think>" + json.dumps(arr)
+    suggestions, ok = parse_suggestions(raw)
+    assert ok and suggestions == arr
