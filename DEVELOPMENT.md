@@ -24,14 +24,24 @@ against the current tree (persistent background process).
    (detected/dashboard/explain), version bumped, CHANGELOG written,
    committed, pushed, CI watched.
 3. ~~`pipx upgrade polycheck`, rescan, baseline the LOW tail~~ —
-   IN PROGRESS 2026-12-18: found + fixed a spec gap first — the score
-   read the RAW snapshot, so baselining could never move it (the spec's
-   "the feature that makes you baseline" was dead). Now baseline-aware:
+   DONE 2026-12-18. First found + fixed a spec gap: the score read the
+   RAW snapshot, so baselining could never move it (the spec's "the
+   feature that makes you baseline" was dead). Now baseline-aware:
    per-scan scores exclude the baseline present at scan time, the
    current dashboard grades against the current baseline, historical
-   pages keep their recorded score. Tests: all-baselined → 100/A
-   (triviality cap still binds below 100 LOC), 1 open LOW → 99/A,
-   old snapshots without rows fall back to raw counts.
+   pages keep their recorded score. Then: v0.3.46 tagged + published
+   (Trusted Publishing, PyPI serves 0.3.46), `pipx upgrade polycheck`
+   → 0.3.46, deep rescan via the GUI server (3258 findings: 3237 LOW
+   + 21 MEDIUM; cspell 2552, markdownlint 526 dominate), score
+   93/A (v1.1) → **83/B, weighted 334** (v1.2 untriaged — honest),
+   `polycheck baseline . --severity LOW` → 3188 fingerprints baselined
+   (mirrored into the GUI fieldtest report dir), dashboard now
+   **99/A, weighted 7, density 0.18** — the open tail is 71 LOW
+   (coverage 70 + deptry 1: real signal, deliberately not baselined).
+   LESSON: the GUI server process caches its polycheck modules at
+   start — after a code change it must be RESTARTED, else dashboard
+   regeneration silently uses the old formula (caught: weighted 10/
+   density 0.27 = v1.1 MEDIUM-only math after the v1.2 release).
 4. dev branch `dev/runtime-lane`: Lighthouse + axe-core adapters
    (spec below in "Detection expansion" item 5), then TS/JS slop
    batches B–D (spec in the scb-rule porting backlog).
