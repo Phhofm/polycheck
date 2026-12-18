@@ -210,3 +210,52 @@ def test_npm_audit_binary_is_npm(monkeypatch):
         lambda name: "/usr/bin/npm" if name == "npm" else None,
     )
     assert NpmAuditTool().is_installed() is True
+
+
+def test_shipped_rules_include_batches_b_and_c():
+    import yaml
+
+    docs = list(yaml.safe_load_all(
+        TsSlopTool()._rules_path().read_text(encoding="utf-8")))
+    ids = {d["id"] for d in docs}
+    # batch B (defensive family) + batch C (conditionals/loops/dicts),
+    # ported from scb-check and live-probed per rule (batch discipline)
+    expected = {
+        "ts-null-check-chain", "js-null-check-chain",
+        "ts-null-continue-in-loop", "js-null-continue-in-loop",
+        "ts-parse-fallback", "js-parse-fallback",
+        "ts-wrap-raise-template", "js-wrap-raise-template",
+        "ts-sentinel-fallback-function", "js-sentinel-fallback-function",
+        "ts-manual-min-max", "js-manual-min-max",
+        "ts-duplicate-wrapper-assign-branches",
+        "js-duplicate-wrapper-assign-branches",
+        "ts-for-in-object-keys", "js-for-in-object-keys",
+        "ts-membership-list-literal", "js-membership-list-literal",
+    }
+    assert expected <= ids
+
+
+def test_batches_b_and_c_fire_on_live_fixture(tmp_path: Path):
+    """Live probe (batch discipline): the real ast-grep must match the
+    batch B/C patterns on a seeded fixture — a rule that never matches
+    silently is exactly the batch-A lesson."""
+    (tmp_path / "sloppy2.ts").write_text(
+        "function sentinel(s: string): string[] {\n"
+        "  try { return work(s) } catch { return [] }\n"
+        "}\n"
+        "function chain(x: any) {\n"
+        "  if (x === null || x === undefined || x == null) { return }\n"
+        "}\n"
+        "function mm(a: number, b: number) {\n"
+        "  if (a > b) { a = b }\n"
+        "  for (const k in Object.keys(o)) { console.log(k) }\n"
+        "  const hit = [1, 2, 3].includes(2)\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    rules = {f.rule for f in TsSlopTool().run(tmp_path)}
+    assert {
+        "ts-sentinel-fallback-function", "ts-null-check-chain",
+        "ts-manual-min-max", "ts-for-in-object-keys",
+        "ts-membership-list-literal",
+    } <= rules

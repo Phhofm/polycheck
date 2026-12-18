@@ -26,7 +26,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
                         └──────────────┬──────────────────────────────┘
                                        ▼
         ┌──────────────────────────────────────────────────────────────┐
-        │ 34 bundled adapters (each one Tool: run → parse → Finding)   │
+        │ 37 bundled adapters (each one Tool: run → parse → Finding)   │
         │                                                              │
         │  Python     ruff · mypy · vulture · pip-audit · deptry       │
         │             tach · coverage · test-slop                      │
@@ -39,6 +39,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
         │  Universal  scb-check · sonarless (SonarQube, Docker)        │
         │             cspell · shellcheck · hadolint                   │
         │  Runtime    lighthouse · axe-core (the built app, Chrome)    │
+│  Java       pmd · tiger-style · java-slop                    │
         │  Docs       markdownlint-cli2 · lychee · docs-drift          │
         └──────────────┬───────────────────────────────────────────────┘
                        ▼
@@ -70,7 +71,7 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
 
 | Feature | What you get |
 |---------|--------------|
-| Analyzer fleet | One command runs 36 bundled analyzers across Python, JS/TS, Vue, Rust, Go, Java, shell, Docker, GitHub Actions, docs — no per-tool setup |
+| Analyzer fleet | One command runs 37 bundled analyzers across Python, JS/TS, Vue, Rust, Go, Java, shell, Docker, GitHub Actions, docs — no per-tool setup |
 | Profiles | `--profile deep` for repo onboarding, `--profile pr` for fast changed-file pre-push gates |
 | Scan history | Every run snapshots findings with fingerprints into `<report-dir>/history/` and computes new/fixed deltas against the previous scan |
 | Dashboard + GUI | Static `dashboard.html` (Signal design) or the interactive GUI server: project state machine, severity-filterable findings, rescan button, live progress |

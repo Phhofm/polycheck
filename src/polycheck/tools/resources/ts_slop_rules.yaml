@@ -311,3 +311,241 @@ rule:
   any:
     - pattern: "$X => $F($X)"
     - pattern: "($X) => $F($X)"
+---
+# --- TS/JS batch B: defensive family (scb-check port, 2026-12-18) -----------
+id: ts-null-check-chain
+language: ts
+severity: warning
+message: "3-link null-check chain on one value - pick one null idiom (scb-check defensive family, ported)"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($X === null || $X === undefined) { $$$B }"
+    - pattern: "if ($X === null || $X === undefined || $X == null) { $$$B }"
+    - pattern: "if ($X === undefined || $X === null) { $$$B }"
+---
+id: js-null-check-chain
+language: js
+severity: warning
+message: "3-link null-check chain on one value - pick one null idiom (scb-check defensive family, ported)"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($X === null || $X === undefined) { $$$B }"
+    - pattern: "if ($X === null || $X === undefined || $X == null) { $$$B }"
+    - pattern: "if ($X === undefined || $X === null) { $$$B }"
+---
+id: ts-null-continue-in-loop
+language: ts
+severity: warning
+message: "null-check-and-continue inside a loop - filter nulls before the loop instead"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($X === null) { continue }"
+    - pattern: "if ($X === undefined) { continue }"
+    - pattern: "if ($X == null) { continue }"
+  inside:
+    stopBy: end
+    any:
+      - kind: for_statement
+      - kind: for_in_statement
+      - kind: while_statement
+---
+id: js-null-continue-in-loop
+language: js
+severity: warning
+message: "null-check-and-continue inside a loop - filter nulls before the loop instead"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($X === null) { continue }"
+    - pattern: "if ($X === undefined) { continue }"
+    - pattern: "if ($X == null) { continue }"
+  inside:
+    stopBy: end
+    any:
+      - kind: for_statement
+      - kind: for_in_statement
+      - kind: while_statement
+---
+id: ts-parse-fallback
+language: ts
+severity: warning
+message: "catch-and-default assignment swallows the parse error - let it propagate or handle it explicitly (scb-check parse-and-fallback, ported)"
+metadata:
+  category: slop
+rule:
+  kind: catch_clause
+  has:
+    stopBy: end
+    any:
+      - kind: assignment_expression
+      - kind: lexical_declaration
+      - kind: variable_declaration
+---
+id: js-parse-fallback
+language: js
+severity: warning
+message: "catch-and-default assignment swallows the parse error - let it propagate or handle it explicitly (scb-check parse-and-fallback, ported)"
+metadata:
+  category: slop
+rule:
+  kind: catch_clause
+  has:
+    stopBy: end
+    any:
+      - kind: assignment_expression
+      - kind: lexical_declaration
+      - kind: variable_declaration
+---
+id: ts-wrap-raise-template
+language: ts
+severity: warning
+message: "catch wraps the error into a new template-string Error - prefer rethrow with cause (TigerStyle: errors must stay traceable)"
+metadata:
+  category: slop
+rule:
+  kind: throw_statement
+  pattern: "throw new Error(`$$$M`)"
+  inside:
+    kind: catch_clause
+    stopBy: end
+---
+id: js-wrap-raise-template
+language: js
+severity: warning
+message: "catch wraps the error into a new template-string Error - prefer rethrow with cause (TigerStyle: errors must stay traceable)"
+metadata:
+  category: slop
+rule:
+  kind: throw_statement
+  pattern: "throw new Error(`$$$M`)"
+  inside:
+    kind: catch_clause
+    stopBy: end
+---
+id: ts-sentinel-fallback-function
+language: ts
+severity: warning
+message: "whole function body is try/return/catch/return-default - errors vanish behind a sentinel value"
+metadata:
+  category: slop
+rule:
+  kind: function_declaration
+  any:
+    - pattern: "function $F($$$P) { try { return $$$A } catch { return $$$D } }"
+    - pattern: "function $F($$$P): $R { try { return $$$A } catch { return $$$D } }"
+---
+id: js-sentinel-fallback-function
+language: js
+severity: warning
+message: "whole function body is try/return/catch/return-default - errors vanish behind a sentinel value"
+metadata:
+  category: slop
+rule:
+  kind: function_declaration
+  pattern: "function $F($$$P) { try { return $$$A } catch { return $$$D } }"
+---
+# --- TS/JS batch C: conditionals + loops + dicts (scb-check port) -----------
+id: ts-manual-min-max
+language: ts
+severity: warning
+message: "manual min/max via compare-and-reassign - use Math.min / Math.max"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($A > $B) { $A = $B }"
+    - pattern: "if ($A < $B) { $A = $B }"
+    - pattern: "if ($A > $B) { $B = $A }"
+    - pattern: "if ($A < $B) { $B = $A }"
+---
+id: js-manual-min-max
+language: js
+severity: warning
+message: "manual min/max via compare-and-reassign - use Math.min / Math.max"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($A > $B) { $A = $B }"
+    - pattern: "if ($A < $B) { $A = $B }"
+    - pattern: "if ($A > $B) { $B = $A }"
+    - pattern: "if ($A < $B) { $B = $A }"
+---
+id: ts-duplicate-wrapper-assign-branches
+language: ts
+severity: warning
+message: "if/else assigns the same target - collapse to `x = cond ? a : b`"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($C) { $V = $$$A } else { $V = $$$B }"
+    - pattern: "if ($C) { $V.push($$$A) } else { $V.push($$$B) }"
+    - pattern: "if ($C) { $V[$$$A] = $$$B } else { $V[$$$C] = $$$D }"
+---
+id: js-duplicate-wrapper-assign-branches
+language: js
+severity: warning
+message: "if/else assigns the same target - collapse to `x = cond ? a : b`"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($C) { $V = $$$A } else { $V = $$$B }"
+    - pattern: "if ($C) { $V.push($$$A) } else { $V.push($$$B) }"
+    - pattern: "if ($C) { $V[$$$A] = $$$B } else { $V[$$$C] = $$$D }"
+---
+id: ts-for-in-object-keys
+language: ts
+severity: warning
+message: "`for (const k in Object.keys(o))` - iterate `for (const k in o)` directly"
+metadata:
+  category: slop
+rule:
+  kind: for_in_statement
+  pattern: "for (const $K in Object.keys($O)) $$$B"
+---
+id: js-for-in-object-keys
+language: js
+severity: warning
+message: "`for (const k in Object.keys(o))` - iterate `for (const k in o)` directly"
+metadata:
+  category: slop
+rule:
+  kind: for_in_statement
+  pattern: "for (const $K in Object.keys($O)) $$$B"
+---
+id: ts-membership-list-literal
+language: ts
+severity: warning
+message: "`[a, b, c].includes(x)` allocates per call - use a Set or explicit comparison"
+metadata:
+  category: slop
+rule:
+  kind: call_expression
+  pattern: "[$$$A].includes($X)"
+---
+id: js-membership-list-literal
+language: js
+severity: warning
+message: "`[a, b, c].includes(x)` allocates per call - use a Set or explicit comparison"
+metadata:
+  category: slop
+rule:
+  kind: call_expression
+  pattern: "[$$$A].includes($X)"

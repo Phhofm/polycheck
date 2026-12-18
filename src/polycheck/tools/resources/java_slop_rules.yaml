@@ -1,0 +1,40 @@
+---
+id: java-debug-print
+language: java
+severity: warning
+message: "System.out/err print left in the code - debug output belongs in a logger, not on stdout"
+metadata:
+  category: slop
+rule:
+  kind: method_invocation
+  any:
+    - pattern: "System.out.println($$$A)"
+    - pattern: "System.err.println($$$A)"
+    - pattern: "System.out.print($$$A)"
+    - pattern: "System.err.print($$$A)"
+---
+id: java-boolean-return-ladder
+language: java
+severity: warning
+message: "if/else returning booleans - return the expression directly"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  any:
+    - pattern: "if ($C) { return true } else { return false }"
+    - pattern: "if ($C) { return false } else { return true }"
+---
+id: java-else-after-return
+language: java
+severity: warning
+message: "else after a return in the then-branch - the else nesting is redundant, flatten it"
+metadata:
+  category: slop
+rule:
+  kind: if_statement
+  pattern: "if ($C) { return $$$R } else { $$$B }"
+  not:
+    any:
+      - pattern: "if ($C) { return true } else { return false }"
+      - pattern: "if ($C) { return false } else { return true }"

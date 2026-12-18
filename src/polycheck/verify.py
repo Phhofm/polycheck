@@ -143,6 +143,7 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     # fails the button-name/image-alt audits (>= 2 findings)
     "axe-core": 2,
     "lighthouse": 2,
+    "java-slop": 3,  # debug println + else-after-return + boolean ladder
 }
 
 
@@ -692,6 +693,31 @@ def _seed_web(repo: Path) -> None:
     )
 
 
+def _seed_java_slop(repo: Path) -> None:
+    """java-slop seed: the three batch-D defects — a debug println, an
+    else after return, and a boolean-return ladder."""
+    (repo / "JavaSlop.java").write_text(
+        "public class JavaSlop {\n"
+        "    void debug(String s) {\n"
+        "        System.out.println(\"debug: \" + s);\n"
+        "        if (s.isEmpty()) {\n"
+        "            return;\n"
+        "        } else {\n"
+        "            log(s);\n"
+        "        }\n"
+        "    }\n"
+        "    boolean isEven(int n) {\n"
+        "        if (n % 2 == 0) {\n"
+        "            return true;\n"
+        "        } else {\n"
+        "            return false;\n"
+        "        }\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+
 # Per-tool seed extras, applied after the shared synthetic repo.
 _EXTRA_SEEDS = {
     "tiger-style": _seed_tiger_style,
@@ -708,6 +734,7 @@ _EXTRA_SEEDS = {
     "cargo-audit": _seed_rust,
     "golangci-lint": _seed_go,
     "govulncheck": _seed_go,
+    "java-slop": _seed_java_slop,
     "lighthouse": _seed_web,
     "axe-core": _seed_web,
 }

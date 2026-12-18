@@ -15,7 +15,7 @@ Complete reference for `polycheck` CLI, profiles, configuration, analyzers, MCP 
 5. [CLI Reference](#cli-reference)
 6. [The Daily Loop (Baseline, Suppressions, Pre-Push, Reviewer)](#the-daily-loop)
 7. [Configuration (`.polycheck.yml`)](#configuration)
-8. [Tool Matrix (36 Analyzers)](#tool-matrix)
+8. [Tool Matrix (37 Analyzers)](#tool-matrix)
 9. [Architecture & `sonarless` (Docker)](#architecture--sonarless-docker)
 10. [MCP Server Reference & Manual Setup](#mcp-server-reference)
 11. [Standalone LLM Skill](#use-polycheck-from-an-llm-skill)
@@ -248,6 +248,7 @@ disable:
 | Rust | `cargo-audit` | RustSec CVE scan in `Cargo.lock` |
 | Go | `golangci-lint` | Go lint aggregator — errcheck, govet, staticcheck, unused |
 | Go | `govulncheck` | Go vulnerability analysis — called vs. imported CVEs in stdlib and modules |
+| Java | `java-slop` | Polycheck-authored Java slop rules (`ast-grep`) — debug println, else-after-return, boolean-return ladders |
 | Java | `pmd` | PMD 7 `errorprone` rules — swallowed errors, broken assignments (manual install: `brew install pmd` or a release zip; no checksum file, so no auto-install) |
 | Java/TS/JS/Py/Go/Rust | `tiger-style` | TigerBeetle's coding standard as an ast-grep pack — compound conditions, compound assertions, Rust `.unwrap()`, Java empty catch / `printStackTrace` |
 | Docs | `docs-drift` | Documentation claims verified against the repo — stale badges, missing tools, moved files |
@@ -406,7 +407,7 @@ System binaries (`gitleaks`, `actionlint`, `hadolint`, `shellcheck`) are never d
 - **LLMs are a second pass, not a substitute.**
 - **No magic.** Thin subprocess wrapper; reports (`polycheck-reports/`) are plain text and diffable.
 
-Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 36 analyzers listed above.
+Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 37 analyzers listed above.
 
 **License:** MIT
 
