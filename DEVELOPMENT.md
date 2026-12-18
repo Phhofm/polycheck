@@ -228,6 +228,28 @@ Verdict: ACCEPTED as direction — Qwen4-35B-A3B is the local candidate
 to measure the local-vs-API gap). Nemotron Bolt 74B-A9B is NOT served
 on OpenRouter (local-only test later if wanted).
 
+## Experiment: LOCAL Qwen4-35B-A3B vs API — same bundle (2026-12-18)
+
+Setup: UD-Q4_K_XL (36.2 GB, SHA-verified) on the SSD; llama-server
+b13171, 64k ctx, KV q8_0, -ngl 99 + exps=CPU (attention on the 12 GB
+GPU, experts in RAM). Same 105k bundle, temp 0.7 (non-thinking spec).
+Result: 11 suggestions, parsed clean, 803 s INCLUDING the full 29k
+cold prefill (1578 out tokens ≈ 15 tok/s decode; warm slot cache
+skips the prefill next run). Zero literal overlap with the API run of
+the same model — but identical theme coverage, and the local run was
+MORE file-specific (named cli.py/mcp_server.py as the duplication
+sites). Lessons: (1) HF snapshot_download hung twice at finalize —
+recovered by verifying the .incomplete blob against the LFS sha256
+and finalizing manually, then a broken hand-made symlink (4 ups
+instead of 3) made the unsloth server resolver truncate the blob to
+0 — plain-dir download via curl -C - is the robust path; (2) the
+stock unsloth prebuilt was too old for qwen4 (unknown pre-tokenizer),
+`unsloth studio update` fixed it; (3) thinking mode burned 25 min —
+disabled via chat_template_kwargs enable_thinking=false.
+Verdict: ACCEPTED — local Qwen4-35B-A3B delivers API-class review
+quality on this hardware. OpenRouter stays for frontier anchoring
+(DeepSeek V4.1 Flash 1214) and pre-screening.
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
