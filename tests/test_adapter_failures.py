@@ -45,12 +45,24 @@ def repo_with_python(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_ruff_crash_surfaces_as_error(tmp_path: Path, monkeypatch):
+_CRASH_CASES = [
+    ("ruff", RuffTool, "echo 'config error' >&2; exit 2"),
+    ("semgrep", SemgrepTool, "echo 'segfault' >&2; exit 2"),
+    ("mypy", MypyTool, "echo 'mypy: fatal' >&2; exit 2"),
+]
+
+
+@pytest.mark.parametrize(("tool_name", "tool_cls", "script"), _CRASH_CASES)
+def test_crash_surfaces_as_error(
+    tmp_path: Path, monkeypatch, tool_name: str, tool_cls, script: str,
+):
+    """A crashed analyzer surfaces its stderr as an error, never as a
+    clean scan (one parametrized case per adapter)."""
     stub_path(monkeypatch, tmp_path)
     repo = repo_with_python(tmp_path)
-    stub_bin(tmp_path, "ruff", "echo 'config error' >&2; exit 2")
-    with pytest.raises(RuntimeError, match="ruff exited 2"):
-        RuffTool(config=Config()).run(repo)
+    stub_bin(tmp_path, tool_name, script)
+    with pytest.raises(RuntimeError, match=f"{tool_name} exited 2"):
+        tool_cls(config=Config()).run(repo)
 
 
 def test_ruff_invalid_json_surfaces_as_error(tmp_path: Path, monkeypatch):
@@ -66,22 +78,6 @@ def test_ruff_clean_exit0_still_parses_clean(tmp_path: Path, monkeypatch):
     repo = repo_with_python(tmp_path)
     stub_bin(tmp_path, "ruff", "echo '[]'; exit 0")
     assert RuffTool(config=Config()).run(repo) == []
-
-
-def test_semgrep_crash_surfaces_as_error(tmp_path: Path, monkeypatch):
-    stub_path(monkeypatch, tmp_path)
-    repo = repo_with_python(tmp_path)
-    stub_bin(tmp_path, "semgrep", "echo 'segfault' >&2; exit 2")
-    with pytest.raises(RuntimeError, match="semgrep exited 2"):
-        SemgrepTool(config=Config()).run(repo)
-
-
-def test_mypy_fatal_surfaces_as_error(tmp_path: Path, monkeypatch):
-    stub_path(monkeypatch, tmp_path)
-    repo = repo_with_python(tmp_path)
-    stub_bin(tmp_path, "mypy", "echo 'mypy: fatal' >&2; exit 2")
-    with pytest.raises(RuntimeError, match="mypy exited 2"):
-        MypyTool(config=Config()).run(repo)
 
 
 def test_eslint_fatal_surfaces_as_error(tmp_path: Path, monkeypatch):

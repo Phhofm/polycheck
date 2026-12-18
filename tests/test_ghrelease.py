@@ -18,6 +18,17 @@ import pytest
 from polycheck.tools import ghrelease
 
 
+def _fake_release_urls(monkeypatch, payload: dict) -> None:
+    """Stub requests.get for the release/checksum/asset triple."""
+    def fake_get(url, timeout=None):
+        if "releases/latest" in url:
+            return payload["release"]
+        if url.endswith("checksums.txt"):
+            return payload["checksum"]
+        return payload["asset"]
+
+    monkeypatch.setattr(ghrelease.requests, "get", fake_get)
+
 def _fake_release(assets: dict[str, bytes]):
     """A requests.Response stand-in via a simple object."""
     class _Resp:
@@ -82,14 +93,7 @@ def test_verified_install_extracts_and_places_binary(
         ),
     }
 
-    def fake_get(url, timeout=None):
-        if "releases/latest" in url:
-            return payload["release"]
-        if url.endswith("checksums.txt"):
-            return payload["checksum"]
-        return payload["asset"]
-
-    monkeypatch.setattr(ghrelease.requests, "get", fake_get)
+    _fake_release_urls(monkeypatch, payload)
 
     ok, message = ghrelease.install_github_release(
         "rhysd/actionlint",
@@ -120,14 +124,7 @@ def test_checksum_mismatch_is_refused(tmp_path: Path, monkeypatch):
         ),
     }
 
-    def fake_get(url, timeout=None):
-        if "releases/latest" in url:
-            return payload["release"]
-        if url.endswith("checksums.txt"):
-            return payload["checksum"]
-        return payload["asset"]
-
-    monkeypatch.setattr(ghrelease.requests, "get", fake_get)
+    _fake_release_urls(monkeypatch, payload)
 
     ok, message = ghrelease.install_github_release(
         "rhysd/actionlint",
@@ -206,14 +203,7 @@ def test_gitleaks_x64_arch_mapping(tmp_path: Path, monkeypatch):
         "checksum": _payload_res(f"{sha}  gitleaks_8.30.1_linux_x64.tar.gz\n".encode()),
     }
 
-    def fake_get(url, timeout=None):
-        if "releases/latest" in url:
-            return payload["release"]
-        if url.endswith("checksums.txt"):
-            return payload["checksum"]
-        return payload["asset"]
-
-    monkeypatch.setattr(ghrelease.requests, "get", fake_get)
+    _fake_release_urls(monkeypatch, payload)
 
     ok, message = ghrelease.install_github_release(
         "gitleaks/gitleaks",
@@ -244,6 +234,8 @@ def test_gitleaks_adapter_passes_x64_arch_map(tmp_path: Path, monkeypatch):
         return True, "ok"
 
     monkeypatch.setattr(gr, "install_github_release", fake_install)
+    # release_install probes PATH itself — force the not-installed path.
+    monkeypatch.setattr(gr.shutil, "which", lambda name: None)
     tool = GitleaksTool()
     monkeypatch.setattr(tool, "is_installed", lambda: False)
 

@@ -34,109 +34,27 @@ the package name (``npx -p @ast-grep/cli ast-grep``) because
 """
 from __future__ import annotations
 
-import json
-import shutil
-import subprocess
-from importlib import resources
 from pathlib import Path
 
-from ..finding import Category, Finding, Severity
-from .base import Tool, iter_source_files, npx_command
-
-_RULES_FILE = "ts_slop_rules.yaml"
-
-_SEVERITY_MAP = {
-    "error": Severity.MEDIUM,
-    "warning": Severity.LOW,
-    "hint": Severity.INFO,
-    "info": Severity.INFO,
-}
+from .astgrep import AstGrepSlopTool
+from .base import iter_source_files
 
 
-def _rules_path() -> Path:
-    """The shipped rule file as a real filesystem path."""
-    return Path(str(resources.files("polycheck.tools") / "resources" / _RULES_FILE))
-
-
-class TsSlopTool(Tool):
+class TsSlopTool(AstGrepSlopTool):
     name = "ts-slop"
-    category = Category.LINT
-    languages = ["typescript"]
-    installer = "npm:@ast-grep/cli"
+    languages = ["typescript", "javascript"]
+
+    _rules_file = "ts_slop_rules.yaml"
+    _default_rule_id = "ts-slop-violation"
 
     def is_applicable(self, repo: Path) -> bool:
+        # .js/.mjs/.cjs/.jsx are covered since 0.3.46: the four
+        # language-agnostic rules carry `language: js` variants (verified
+        # gap 2026-12-18 — a probe with identical slop patterns in .ts
+        # and .js was flagged only for the .ts file).
         return any(
-            file.suffix in (".ts", ".tsx")
-            for file in iter_source_files(repo, ("*.ts", "*.tsx"))
-        )
-
-    def is_installed(self) -> bool:
-        # Usable without a global install: npx can fetch and run the
-        # CLI package (the runner skips tools that report not-installed).
-        return (
-            shutil.which(self.binary) is not None
-            or shutil.which("npx") is not None
-        )
-
-    def _command(self, repo: Path) -> list[str]:
-        if shutil.which("ast-grep"):
-            return ["ast-grep", "scan", "--rule", str(_rules_path()), "--json"]
-        return [
-            *npx_command(), "-p", "@ast-grep/cli", "ast-grep",
-            "scan", "--rule", str(_rules_path()), "--json",
-        ]
-
-    def run(self, repo: Path) -> list[Finding]:
-        if shutil.which("ast-grep") is None and shutil.which("npx") is None:
-            return []
-        cmd = [*self._command(repo), *self.extra_args(), "."]
-        # The scan path is "." (relative, with cwd=repo): an absolute
-        # path makes ast-grep report ABSOLUTE file paths, which broke
-        # the track buckets (tracked files bucketed untracked), the
-        # pr change-scope matching, and fingerprint portability
-        # (live test #6).
-        out = subprocess.run(
-            cmd, cwd=repo, capture_output=True, text=True, timeout=300
-        )
-        # ast-grep scan exits 1 when findings exist (like grep); only
-        # worse exits are errors.
-        if out.returncode >= 2:
-            detail = (out.stderr or out.stdout).strip()[:200]
-            raise RuntimeError(
-                f"ts-slop (ast-grep) exited {out.returncode}: {detail}"
+            file.suffix in (".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx")
+            for file in iter_source_files(
+                repo, ("*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.jsx")
             )
-        if not out.stdout.strip():
-            return []
-        try:
-            data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            detail = out.stdout.strip()[:200] or out.stderr.strip()[:200]
-            raise RuntimeError(
-                f"ts-slop (ast-grep) produced no JSON report: {detail}"
-            ) from None
-        if not isinstance(data, list):
-            return []
-        return [self._parse_hit(hit) for hit in data if isinstance(hit, dict)]
-
-    def _parse_hit(self, hit: dict) -> Finding:
-        rule_id = hit.get("ruleId", "ts-slop-violation")
-        severity = _SEVERITY_MAP.get(
-            hit.get("severity", "warning"), Severity.LOW
-        )
-        start = hit.get("range", {}).get("start", {}) or {}
-        # ast-grep --json is 0-indexed; the Finding schema is 1-indexed.
-        line = (start.get("line") or 0) + 1
-        column = (start.get("column") or 0) + 1
-        return Finding(
-            tool=self.name,
-            rule=rule_id,
-            severity=severity,
-            category=Category.LINT,
-            message=hit.get("message", ""),
-            file=hit.get("file"),
-            line=line,
-            column=column,
-            fixable=False,
-            doc_url="https://ast-grep.github.io/guide/rule-config.html",
-            raw=hit,
         )

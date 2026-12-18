@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..finding import Category, Finding, Severity
 from .base import Tool, iter_source_files, parse_gcc_like
-from .ghrelease import install_github_release
+from .ghrelease import linux_arch_known, release_install
 
 _HADOLINT_LINE = re.compile(
     r"^(?P<file>[^:]+):(?P<line>\d+)\s*"
@@ -33,35 +33,17 @@ class HadolintTool(Tool):
 
     def can_auto_install(self) -> bool:
         # Checksums.sha256 ships with every hadolint release, so the
-        # verified-or-refused download path applies on Linux.
-        return self._asset_slug() is not None
-
-    def _asset_slug(self) -> tuple[str, str] | None:
-        import platform
-
-        if platform.system() != "Linux":
-            return None
-        machine = platform.machine().lower()
-        arch = {"x86_64": "x86_64", "aarch64": "arm64"}.get(machine)
-        return ("linux", arch) if arch else None
+        # verified-or-refused download path applies on Linux. hadolint
+        # names its assets x86_64 (not amd64) — its own arch map.
+        return linux_arch_known({"x86_64": "x86_64", "aarch64": "arm64"})
 
     def install(self) -> tuple[bool, str]:
-        if self.is_installed():
-            return True, "hadolint is already installed"
-        slug = self._asset_slug()
-        if slug is None:
-            return False, (
-                "no verified GitHub-release install for this platform - "
-                "install manually: brew install hadolint (macOS) or fetch "
-                "a binary from https://github.com/hadolint/hadolint/releases"
-            )
-        os_slug, arch = slug
-        return install_github_release(
+        return release_install(
             "hadolint/hadolint",
-            f"hadolint-{os_slug}-{arch}",
+            "hadolint-linux-{arch}",
             "checksums.sha256",
             "hadolint",
-            Path.home() / ".local" / "bin",
+            arch_map={"x86_64": "x86_64", "aarch64": "arm64"},
         )
 
     def run(self, repo: Path) -> list[Finding]:

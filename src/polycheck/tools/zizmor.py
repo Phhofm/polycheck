@@ -82,28 +82,28 @@ class ZizmorTool(Tool):
                 f"zizmor exited {result.returncode}: "
                 f"{(result.stderr or 'no output').strip()[:200]}"
             )
-        findings: list[Finding] = []
-        for issue in json.loads(result.stdout):
-            if issue.get("ignored"):
-                continue
-            det = issue.get("determinations", {})
-            location, row, verbatim = self._locate(issue)
-            findings.append(
-                Finding(
-                    tool=self.name,
-                    rule=str(issue.get("ident", "unknown")),
-                    severity=_SEVERITY.get(
-                        det.get("severity", "Low"), Severity.LOW
-                    ),
-                    category=self.category,
-                    message=(
-                        f"{issue.get('desc', 'workflow security issue')}"
-                        f"{f' — {location}' if location else ''}"
-                    ),
-                    file=verbatim.removeprefix("./") or None,
-                    line=(row + 1) if row is not None else None,
-                    doc_url=issue.get("url"),
-                    raw={"fixes": issue.get("fixes", [])},
-                )
-            )
-        return findings
+        return [
+            self._issue_finding(issue)
+            for issue in json.loads(result.stdout)
+            if not issue.get("ignored")
+        ]
+
+    def _issue_finding(self, issue: dict) -> Finding:
+        det = issue.get("determinations", {})
+        location, row, verbatim = self._locate(issue)
+        return Finding(
+            tool=self.name,
+            rule=str(issue.get("ident", "unknown")),
+            severity=_SEVERITY.get(
+                det.get("severity", "Low"), Severity.LOW
+            ),
+            category=self.category,
+            message=(
+                f"{issue.get('desc', 'workflow security issue')}"
+                f"{f' — {location}' if location else ''}"
+            ),
+            file=verbatim.removeprefix("./") or None,
+            line=(row + 1) if row is not None else None,
+            doc_url=issue.get("url"),
+            raw={"fixes": issue.get("fixes", [])},
+        )

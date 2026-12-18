@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, all_on_path, guard_exit
 
 
 class ClippyTool(Tool):
@@ -34,17 +34,13 @@ class ClippyTool(Tool):
         return (repo / "Cargo.toml").exists()
 
     def not_applicable_reason(self, repo: Path) -> str | None:
-        if self.is_applicable(repo):
-            return None
-        return "no Cargo.toml (no Rust manifest)"
+        return self._not_applicable(repo, "no Cargo.toml (no Rust manifest)")
 
     def is_installed(self) -> bool:
         # clippy rides the rustup toolchain: cargo present + the clippy
         # component (clippy-driver) installed. A cargo without the
         # component is a partial toolchain — point at the component.
-        return shutil.which("cargo") is not None and shutil.which(
-            "clippy-driver"
-        ) is not None
+        return all_on_path("cargo", "clippy-driver")
 
     def install_hint(self) -> str:
         if shutil.which("cargo") is None:
@@ -62,45 +58,55 @@ class ClippyTool(Tool):
         findings = self._parse_lines(
             line for line in (out.stdout or "").splitlines() if line.strip()
         )
-        if out.returncode not in (0, 101) and not findings:
-            detail = (out.stderr or out.stdout).strip()[:200]
-            raise RuntimeError(f"clippy exited {out.returncode}: {detail}")
+        guard_exit(self.name, out, (0, 101), findings)
         return findings
 
     def _parse_lines(self, lines) -> list[Finding]:
         findings: list[Finding] = []
         for line in lines:
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if obj.get("reason") != "compiler-message":
-                continue
-            message = obj.get("message") or {}
-            level = message.get("level")
-            if level not in ("warning", "error"):
-                continue  # note/help/failure-note are advice, not findings
-            code = (message.get("code") or {}).get("code")
-            if not code:
-                continue  # compile-abort summaries, not lint diagnostics
-            span = self._primary_span(message)
-            findings.append(
-                Finding(
-                    tool=self.name,
-                    rule=code,
-                    severity=Severity.HIGH if level == "error" else Severity.MEDIUM,
-                    category=self.category,
-                    message=(message.get("message") or "").split("\n")[0],
-                    file=span.get("file_name"),
-                    line=span.get("line_start"),
-                    column=span.get("column_start") or 0,
-                    fixable=False,
-                    fix_command=None,
-                    doc_url=None,
-                    raw=message,
-                )
-            )
+            finding = self._line_finding(line)
+            if finding is not None:
+                findings.append(finding)
         return findings
+
+    def _line_finding(self, line) -> Finding | None:
+        """One compiler-message JSON line as a finding; None for anything
+        that is not a lint diagnostic (note/help advice, compile-abort
+        summaries, non-JSON noise)."""
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if obj.get("reason") != "compiler-message":
+            return None
+        message = obj.get("message") or {}
+        code = self._lint_code(message)
+        if not code:
+            return None
+        span = self._primary_span(message)
+        return Finding(
+            tool=self.name,
+            rule=code,
+            severity=Severity.HIGH if message.get("level") == "error" else Severity.MEDIUM,
+            category=self.category,
+            message=(message.get("message") or "").split("\n")[0],
+            file=span.get("file_name"),
+            line=span.get("line_start"),
+            column=span.get("column_start") or 0,
+            fixable=False,
+            fix_command=None,
+            doc_url=None,
+            raw=message,
+        )
+
+    @staticmethod
+    def _lint_code(message: dict) -> str | None:
+        """The lint rule code; None when the level is advice-only or the
+        message carries no code (compile-abort summaries)."""
+        level = message.get("level")
+        if level not in ("warning", "error"):
+            return None
+        return (message.get("code") or {}).get("code")
 
     @staticmethod
     def _primary_span(message: dict) -> dict:

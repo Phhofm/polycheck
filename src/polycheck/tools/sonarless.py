@@ -56,6 +56,9 @@ SONAR_USER = "admin"
 SONAR_PASS = "Son@rless123"
 SONARLESS_INSTALL_URL = "https://raw.githubusercontent.com/gitricko/sonarless/main/install.sh"
 
+_SONAR_PROPERTIES = "sonar-project.properties"
+
+
 
 class SonarlessTool(Tool):
     name = "sonarless"
@@ -147,7 +150,7 @@ class SonarlessTool(Tool):
             if hidden:
                 self._unhide_properties_from_git(repo)
             if created:
-                (repo / "sonar-project.properties").unlink(missing_ok=True)
+                (repo / _SONAR_PROPERTIES).unlink(missing_ok=True)
         self._await_analysis(repo.name, scan_started)
         findings = self._query_issues(repo.name)
         # The server is disposable infrastructure: after the issues are
@@ -177,7 +180,7 @@ class SonarlessTool(Tool):
         none — the Java analyzer aborts on Capacitor's uncompiled .java
         files otherwise (live test #7). True when WE created it, so
         run() removes it afterwards."""
-        props_path = repo / "sonar-project.properties"
+        props_path = repo / _SONAR_PROPERTIES
         if props_path.exists():
             return False
         props_path.write_text(
@@ -189,7 +192,7 @@ class SonarlessTool(Tool):
         )
         return True
 
-    _PROPS_NAME = "sonar-project.properties"
+    _PROPS_NAME = _SONAR_PROPERTIES
 
     def _hide_properties_from_git(self, repo: Path) -> bool:
         """Keep OUR properties file out of git for the scan window.

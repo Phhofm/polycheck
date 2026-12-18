@@ -93,7 +93,6 @@ class ToolRegistry:
 
     def _register_tool_classes(self, tools_pkg) -> None:
         """Register all Tool subclasses from imported modules."""
-        import inspect
         import sys
 
         for module_name, module in sys.modules.items():
@@ -101,11 +100,17 @@ class ToolRegistry:
                 continue
             if module_name == tools_pkg.__name__ + ".base":
                 continue
-            for _name, obj in inspect.getmembers(module, inspect.isclass):
-                if obj is Tool or obj.__module__ != module_name:
-                    continue
-                if issubclass(obj, Tool):
-                    self.register(obj)
+            self._register_module(module_name, module)
+
+    def _register_module(self, module_name: str, module) -> None:
+        """Register the concrete Tool subclasses defined in one module."""
+        import inspect
+
+        for _name, obj in inspect.getmembers(module, inspect.isclass):
+            if obj is Tool or obj.__module__ != module_name:
+                continue
+            if issubclass(obj, Tool) and not inspect.isabstract(obj):
+                self.register(obj)
 
     def __iter__(self) -> Iterator[type[Tool]]:
         return iter(self._tools.values())

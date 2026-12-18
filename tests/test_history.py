@@ -12,6 +12,7 @@ from polycheck.history import (
     generate_projects_index,
     load_index,
     refresh_parent_index,
+    score_from_snapshot,
     snapshot_history,
 )
 
@@ -401,13 +402,103 @@ def test_score_density_based(tmp_path: Path):
     snap = {"by_severity": {"CRITICAL": 12, "HIGH": 1409, "MEDIUM": 10982,
                             "LOW": 20624, "INFO": 50},
             "total": 33077}
-    # impeccable: 436k LOC → weighted 9838 / 436 ≈ 22.6/kLOC → score 55
+    # impeccable: 436k LOC → weighted 11902.9 (v1.2: LOW×0.1 + INFO×0.05
+    # included) / 435.777 ≈ 27.31/kLOC → density score 45; 12 open
+    # CRITICAL findings also cap the grade at D (the density score grades
+    # inside the severity band, not above it).
     s = score_from_snapshot(snap, repo_loc=435777)
-    assert s["score"] == 55
-    assert s["grade"] == "C"
+    assert s["score"] == 45
+    assert s["grade"] == "D"
     # clean repo → 100
     clean = {"by_severity": {}, "total": 0}
     assert score_from_snapshot(clean, repo_loc=5000)["score"] == 100
     assert score_from_snapshot(clean, repo_loc=5000)["grade"] == "A"
     # unknown LOC → no score (None), the ring hides
     assert score_from_snapshot({"by_severity": {}}, repo_loc=None)["score"] is None
+
+
+def test_high_findings_open_score_reflects_density_and_cap():
+    snap = {"total": 5, "by_severity": {"HIGH": 3, "MEDIUM": 39, "LOW": 3000}}
+    out = score_from_snapshot(snap, 38000)
+    # v1.2: the 3000 LOW weigh (×0.1) — weighted 328.5, density 8.64/kLOC
+    # → density score 83; the HIGH cap (89) does not promote it.
+    assert out["score"] == 83 and out["grade"] == "B"
+    assert out["weighted"] == 328
+
+
+def test_score_caps_at_d_with_critical_findings_open():
+    snap = {"total": 1, "by_severity": {"CRITICAL": 1}}
+    out = score_from_snapshot(snap, 50000)
+    assert out["score"] <= 49 and out["grade"] == "D"
+
+
+def test_score_can_reach_a_when_no_high_or_critical():
+    snap = {"total": 0, "by_severity": {}}
+    out = score_from_snapshot(snap, 10000)
+    assert out["score"] == 100 and out["grade"] == "A"
+
+
+def test_snapshot_records_polycheck_version(tmp_path):
+    entry = snapshot_history(tmp_path, [], [], None, repo="r")
+    assert entry is not None
+    import json
+
+    snap = json.loads((tmp_path / "history" / (entry["ts"] + ".json")).read_text())
+    from polycheck import __version__
+
+    assert snap["polycheck_version"] == __version__
+
+
+def test_score_caps_at_99_with_any_open_finding_even_low():
+    # density would round up to 100 — the 99-cap makes 100 mean something
+    snap = {"total": 3, "by_severity": {"LOW": 3}}
+    out = score_from_snapshot(snap, 100000)
+    assert out["score"] == 99 and out["grade"] == "A"
+
+
+def test_score_100_requires_zero_findings_of_any_severity():
+    snap = {"total": 0, "by_severity": {}}
+    out = score_from_snapshot(snap, 5000)
+    assert out["score"] == 100 and out["grade"] == "A"
+
+
+def test_trivial_repo_caps_at_b():
+    snap = {"total": 0, "by_severity": {}}
+    out = score_from_snapshot(snap, 50)
+    assert out["score"] == 89 and out["grade"] == "B"
+    # None repo_loc (no repo path recorded) = no rating at all — the
+    # dashboard shows "—", which is even stricter than the triviality cap
+    out = score_from_snapshot(snap, None)
+    assert out["score"] is None and out["grade"] is None
+
+
+def test_tiger_style_low_tail_blocks_the_100():
+    # 49 LOW tiger-style findings on a clean codebase: 99, not 100
+    snap = {"total": 49, "by_severity": {"LOW": 49}}
+    out = score_from_snapshot(snap, 38000)
+    assert out["score"] == 99 and out["grade"] == "A"
+
+
+def test_score_1m_low_findings_must_not_score_99():
+    # score v1.2: LOW carries density weight — a million unbaselined LOW
+    # findings must crush the score, not hide behind the 99-cap
+    snap = {"total": 1_000_000, "by_severity": {"LOW": 1_000_000}}
+    out = score_from_snapshot(snap, 1_000_000)
+    assert out["score"] == 0 and out["grade"] == "D"
+
+
+def test_single_low_on_large_repo_caps_at_99():
+    # the weight alone would round 0.1 weighted / 1000 kLOC up to 100 —
+    # the 99-cap keeps 100 an achievement
+    snap = {"total": 1, "by_severity": {"LOW": 1}}
+    out = score_from_snapshot(snap, 1_000_000)
+    assert out["score"] == 99 and out["grade"] == "A"
+
+
+def test_low_and_info_carry_density_weight():
+    # 20 LOW + 20 INFO on 1000 LOC → weighted 3.0 → density 3 → score 94
+    # (under v1.1 this scored 99: LOW/INFO sat outside the density)
+    snap = {"total": 40, "by_severity": {"LOW": 20, "INFO": 20}}
+    out = score_from_snapshot(snap, 1000)
+    assert out["weighted"] == 3
+    assert out["score"] == 94 and out["grade"] == "A"

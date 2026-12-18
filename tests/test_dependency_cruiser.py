@@ -24,11 +24,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import expect_finding
 
 from polycheck.finding import Category, Severity
 from polycheck.tools.base import npx_command
+from polycheck.tools.dependency_cruiser import DependencyCruiserTool
 
 _CONFIG = '{"forbidden":[{"name":"no-circular","severity":"error","from":{},"to":{"circular":true}}]}'
+
 
 
 def _config_repo(tmp_path: Path) -> None:
@@ -36,7 +39,6 @@ def _config_repo(tmp_path: Path) -> None:
 
 
 def test_is_applicable_requires_dependency_cruiser_config(tmp_path: Path):
-    from polycheck.tools.dependency_cruiser import DependencyCruiserTool
 
     assert not DependencyCruiserTool().is_applicable(tmp_path)
     (tmp_path / ".dependency-cruiser.cjs").write_text("module.exports = {};")
@@ -46,13 +48,10 @@ def test_is_applicable_requires_dependency_cruiser_config(tmp_path: Path):
     assert DependencyCruiserTool().is_applicable(tmp_path)
 
 
-def test_binary_is_depcruise_and_npx_fallback_uses_package_name(
-    monkeypatch, tmp_path: Path,
-):
-    from polycheck.tools.dependency_cruiser import DependencyCruiserTool
 
-    _config_repo(tmp_path)
-    which_results = {"depcruise": None, "npx": "/usr/bin/npx"}
+
+def _capture_depcruise(monkeypatch, which_results: dict):
+    """Stub which + subprocess.run for the argv-shape tests."""
     monkeypatch.setattr(
         "polycheck.tools.dependency_cruiser.shutil.which",
         which_results.get,
@@ -66,6 +65,15 @@ def test_binary_is_depcruise_and_npx_fallback_uses_package_name(
     monkeypatch.setattr(
         "polycheck.tools.dependency_cruiser.subprocess.run", fake_run
     )
+    return captured
+
+def test_binary_is_depcruise_and_npx_fallback_uses_package_name(
+    monkeypatch, tmp_path: Path,
+):
+    _config_repo(tmp_path)
+    captured = _capture_depcruise(
+        monkeypatch, {"depcruise": None, "npx": "/usr/bin/npx"}
+    )
 
     DependencyCruiserTool().run(tmp_path)
 
@@ -76,21 +84,9 @@ def test_binary_is_depcruise_and_npx_fallback_uses_package_name(
 
 
 def test_prefers_local_depcruise_binary(monkeypatch, tmp_path: Path):
-    from polycheck.tools.dependency_cruiser import DependencyCruiserTool
-
     _config_repo(tmp_path)
-    monkeypatch.setattr(
-        "polycheck.tools.dependency_cruiser.shutil.which",
-        lambda name: "/usr/bin/depcruise" if name == "depcruise" else None,
-    )
-    captured: dict = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
-
-    monkeypatch.setattr(
-        "polycheck.tools.dependency_cruiser.subprocess.run", fake_run
+    captured = _capture_depcruise(
+        monkeypatch, {"depcruise": "/usr/bin/depcruise", "npx": None}
     )
 
     DependencyCruiserTool().run(tmp_path)
@@ -140,11 +136,11 @@ def test_parses_cycle_violation_from_real_shape(monkeypatch, tmp_path: Path):
 
     assert len(findings) == 1
     f = findings[0]
-    assert f.tool == "dependency-cruiser"
-    assert f.rule == "no-circular"
+    expect_finding(
+        f, tool="dependency-cruiser", rule="no-circular", file="a.js",
+        severity=Severity.MEDIUM,
+    )
     assert f.category is Category.ARCHITECTURE
-    assert f.severity is Severity.MEDIUM
-    assert f.file == "a.js"
     assert f.line is None  # dependency-level finding
     assert "b.js" in f.message and "a.js" in f.message
 

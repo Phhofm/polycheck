@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 from rich.console import Console
@@ -251,14 +252,18 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
         console.print(f"[dim]history/dashboard: {exc}[/dim]")
 
 
+
+def _fail(msg: str, code: int) -> NoReturn:
+    """The shared red-error exit: print and stop the command."""
+    console.print(f"[red]{msg}[/red]")
+    raise typer.Exit(code=code)
+
+
 def _apply_change_scope(profile_spec, repo: Path, findings: list) -> list:
     """pr profile: findings in files that did not change are out of scope."""
     changed = changed_files(repo)
     if changed is None:
-        console.print(
-            f"[red]--profile {profile_spec.name} requires a git repository.[/red]"
-        )
-        raise typer.Exit(code=2)
+        _fail(f"--profile {profile_spec.name} requires a git repository.", 2)
     console.print(
         f"[cyan]--profile {profile_spec.name}:[/cyan] "
         f"{len(changed)} changed tracked file(s) in scope"
@@ -499,13 +504,7 @@ def verify_tools_cmd(
     skips missing tools. Use --install to attempt automatic installs, and
     --include-heavy only when Docker/network access are acceptable.
     """
-    selected = list(tool or [])
-    known = {cls.name for cls in default_registry.all()}
-    unknown = [name for name in selected if name not in known]
-    if unknown:
-        console.print(f"[red]Unknown tool(s): {', '.join(unknown)}[/red]")
-        raise typer.Exit(2)
-
+    selected = _known_tool_names(list(tool or []))
     if install_missing and not yes:
         _confirm_missing_installs(selected)
 
@@ -516,7 +515,19 @@ def verify_tools_cmd(
         tools=selected,
     )
     _print_verify_table(results)
+    _fail_on_verify_failures(results)
 
+
+def _known_tool_names(selected: list[str]) -> list[str]:
+    """The selected names after the unknown-name check."""
+    known = {cls.name for cls in default_registry.all()}
+    unknown = [name for name in selected if name not in known]
+    if unknown:
+        _fail(f"Unknown tool(s): {', '.join(unknown)}", 2)
+    return selected
+
+
+def _fail_on_verify_failures(results) -> None:
     failed = [r for r in results if r.status in {"error", "timeout", "install-failed"}]
     if failed:
         console.print(
@@ -666,57 +677,65 @@ def init_cmd(
     ),
 ) -> None:
     """Initialize /polycheck for Kilo Code, OpenCode, and Claude Code."""
-    selected_scope = scope.lower()
-    if selected_scope not in {"global", "project"}:
-        console.print("[red]Invalid scope. Use --scope global or --scope project.[/red]")
-        raise typer.Exit(2)
+    selected_scope = _init_scope(scope)
     _reject_conflicting(no_mcp, mcp_only, "--no-mcp", "--mcp-only")
     _reject_conflicting(no_agents, agents_only, "--no-agents", "--agents-only")
-    if git_hook and git_hook not in GIT_HOOKS:
-        console.print(
-            f"[red]Unknown git hook '{git_hook}'. Supported: {', '.join(GIT_HOOKS)}.[/red]"
-        )
-        raise typer.Exit(2)
-    if git_hook and selected_scope != "project":
-        console.print(
-            "[red]--git-hook writes into .git/hooks and requires --scope project.[/red]"
-        )
-        raise typer.Exit(2)
+    _init_git_hook_guard(git_hook, selected_scope)
+    selected_hosts = _init_hosts(host)
 
-    try:
-        selected_hosts = normalize_hosts(host)
-    except ValueError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(2) from exc
-
-    project_root = Path.cwd().resolve()
-    home = Path.home().resolve()
     plan = build_plan(
         hosts=selected_hosts,
         scope=selected_scope,
-        project_root=project_root,
-        home=home,
+        project_root=Path.cwd().resolve(),
+        home=Path.home().resolve(),
         include_workflows=not mcp_only and not agents_only,
         include_mcp=not no_mcp and not agents_only,
         include_agents=not no_agents and not mcp_only,
         git_hook=git_hook,
     )
+    _print_plan(plan, selected_hosts, selected_scope, dry_run, yes, force)
 
+
+def _init_scope(scope: str) -> str:
+    selected_scope = scope.lower()
+    if selected_scope not in {"global", "project"}:
+        _fail("Invalid scope. Use --scope global or --scope project.", 2)
+    return selected_scope
+
+
+def _init_git_hook_guard(git_hook: str | None, selected_scope: str) -> None:
+    if not git_hook:
+        return
+    if git_hook not in GIT_HOOKS:
+        _fail(
+            f"Unknown git hook '{git_hook}'. Supported: {', '.join(GIT_HOOKS)}.", 2
+        )
+    if selected_scope != "project":
+        _fail("--git-hook writes into .git/hooks and requires --scope project.", 2)
+
+
+def _init_hosts(host: list[str] | None) -> list[str]:
+    try:
+        return normalize_hosts(host)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from exc
+
+
+def _print_plan(
+    plan, selected_hosts: list[str], selected_scope: str,
+    dry_run: bool, yes: bool, force: bool,
+) -> None:
     console.print(f"[bold]polycheck init[/bold] — {selected_scope} scope")
     for action in plan:
         console.print(format_action(action))
-
     if dry_run:
         console.print("\nDry run complete; no files were changed.")
         return
-
     if not yes and not typer.confirm("Write these files?"):
         raise typer.Abort()
-
-    results = apply_plan(plan, force=force, dry_run=False)
-    for action in results:
+    for action in apply_plan(plan, force=force, dry_run=False):
         console.print(format_action(action))
-
     _print_init_next_steps(selected_hosts, selected_scope)
 
 
@@ -841,18 +860,25 @@ def doctor(
     which are missing.
     """
     if as_json:
-        from .readiness import readiness
-
-        try:
-            cfg = Config.load(path)
-        except Exception:  # noqa: BLE001 — a broken config must not crash doctor
-            cfg = None
-        payload = readiness(default_registry, repo=path, config=cfg)
-        console.print_json(json.dumps(payload))
-        if payload["summary"]["missing"] and fail_on_missing:
-            raise typer.Exit(code=1)
+        _doctor_json(path, fail_on_missing)
         return
 
+    _doctor_table(fail_on_missing)
+
+
+def _doctor_json(path: Path, fail_on_missing: bool) -> None:
+    """The readiness-payload variant of doctor."""
+    from .readiness import readiness
+
+    cfg = Config.load_tolerant(path)
+    payload = readiness(default_registry, repo=path, config=cfg)
+    console.print_json(json.dumps(payload))
+    if payload["summary"]["missing"] and fail_on_missing:
+        raise typer.Exit(code=1)
+
+
+def _doctor_table(fail_on_missing: bool) -> None:
+    """The human table variant of doctor."""
     table = Table(title="polycheck doctor")
     table.add_column("Tool", style="cyan")
     table.add_column("Status")
@@ -930,8 +956,7 @@ def _resolve_named_tools(names: list[str]) -> list[type[Tool]]:
     for name in names:
         cls = default_registry.get(name)
         if cls is None:
-            console.print(f"[red]Unknown tool:[/red] {name}")
-            raise typer.Exit(code=1)
+            _fail(f"Unknown tool: {name}", 1)
         targets.append(cls)
     return targets
 
@@ -994,22 +1019,28 @@ def _missing_tools(
     """
     langs = detect(repo)
     lang_slugs = {lang.slug for lang in langs}
-    out: list[type[Tool]] = []
-    for cls in default_registry.all():
-        if cls.name in exclude:
-            continue
-        if only and cls.name not in only:
-            continue
-        if not _tool_enabled(cls, config):
-            continue
-        if not _language_matches(cls, lang_slugs):
-            continue
-        inst = cls()
-        if not inst.is_installed():
-            if not _tool_applicable(cls, repo):
-                continue
-            out.append(cls)
-    return out
+    return [
+        cls for cls in default_registry.all()
+        if _missing_candidate(cls, repo, lang_slugs, only, exclude, config)
+    ]
+
+
+def _missing_candidate(
+    cls: type[Tool],
+    repo: Path,
+    lang_slugs: set[str],
+    only: list[str] | None,
+    exclude: set[str],
+    config: Config | None,
+) -> bool:
+    """True for a tool that would apply to the repo but whose binary is
+    missing: name-selected, config-enabled, language-matching,
+    not-installed-but-applicable."""
+    if cls.name in exclude or (only and cls.name not in only):
+        return False
+    if not _tool_enabled(cls, config) or not _language_matches(cls, lang_slugs):
+        return False
+    return not cls().is_installed() and _tool_applicable(cls, repo)
 
 
 def _tool_enabled(cls: type[Tool], config: Config | None) -> bool:

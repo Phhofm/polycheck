@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from conftest import expect_finding, expect_not_applicable
 
 from polycheck.config import Config
 from polycheck.finding import Severity
@@ -53,6 +54,9 @@ _REAL_PAYLOAD = {
 }
 
 
+
+
+
 def test_parser_reads_real_payload():
     findings = parse_lychee_json(
         json.dumps(_REAL_PAYLOAD), tool="lychee"
@@ -62,12 +66,9 @@ def test_parser_reads_real_payload():
     by_url = {f.message: f for f in findings}
     assert len(by_url) == 2
     for f in findings:
-        assert f.file == "fofs.md"
-        assert f.rule == "dead-link"
-        assert f.severity == Severity.MEDIUM
+        expect_finding(f, file="fofs.md", rule="dead-link", severity=Severity.MEDIUM)
         assert f.line and f.line >= 1
-    lines = {f.line for f in findings}
-    assert lines == {3, 4}
+    assert {f.line for f in findings} == {3, 4}
 
 
 def test_network_errors_are_classified():
@@ -228,9 +229,7 @@ def test_lychee_is_deep_only():
 
 
 def test_not_applicable_without_documents(tmp_path: Path):
-    tool = LycheeTool(config=Config())
-    assert tool.is_applicable(tmp_path) is False
-    assert "markdown" in (tool.not_applicable_reason(tmp_path) or "")
+    expect_not_applicable(LycheeTool(config=Config()), tmp_path, "markdown")
 
 
 @_requires_lychee

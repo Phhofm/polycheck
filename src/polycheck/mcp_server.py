@@ -460,10 +460,7 @@ def _handle_doctor(arguments: dict) -> list:
         repo = Path(repo_arg).expanduser().resolve()
         if not repo.is_dir():
             return _text_content({"error": f"repo is not a directory: {repo}"})
-        try:
-            cfg = Config.load(repo)
-        except Exception:  # noqa: BLE001 — a broken config must not crash doctor
-            cfg = None
+        cfg = Config.load_tolerant(repo)
     from .readiness import readiness
 
     payload = readiness(default_registry, repo=repo, config=cfg)
@@ -689,6 +686,17 @@ def _scan_phase(
     return findings, results, coverage, None
 
 
+def _run_options(arguments: dict, profile_spec) -> tuple | list:
+    """severity/install options for a guided run; an error payload list
+    on invalid install_mode."""
+    install_mode = arguments.get("install_mode", "none")
+    if install_mode not in {"none", "tools_only"}:
+        return _text_content({"error": "install_mode must be none or tools_only"})
+    severity = arguments.get("severity", default_severity(profile_spec)).upper()
+    install_confirmed = bool(arguments.get("install_confirmed", False))
+    return severity, install_mode, install_confirmed
+
+
 def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], None] | None = None) -> list:
     """Run the guided workflow used by LLM coding assistants."""
     repo = _repo_from_arguments(arguments)
@@ -699,21 +707,22 @@ def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], N
     if isinstance(profile_spec, list):
         return profile_spec
 
+    options = _run_options(arguments, profile_spec)
+    if isinstance(options, list):
+        return options
+    severity, install_mode, install_confirmed = options
+
+    def tick(fraction: float, message: str) -> None:
+        if progress:
+            progress(fraction, message)
+
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     cfg = Config.load(repo)
-    severity = arguments.get(
-        "severity", default_severity(profile_spec)
-    ).upper()
-    install_mode = arguments.get("install_mode", "none")
-    if install_mode not in {"none", "tools_only"}:
-        return _text_content({"error": "install_mode must be none or tools_only"})
-    install_confirmed = bool(arguments.get("install_confirmed", False))
 
     append_event(repo, run_id, {"event": "dependency_check_started"})
     dependency = _dependency_check(repo, cfg, tools=arguments.get("tools"))
     append_event(repo, run_id, {"event": "dependency_check_finished", **dependency})
-    if progress:
-        progress(0.15, "dependency check finished")
+    tick(0.15, "dependency check finished")
 
     dependency, install_results = _install_phase(
         repo, run_id, cfg, arguments, install_mode, install_confirmed,
@@ -726,25 +735,17 @@ def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], N
     )
     if scope_error:
         return _text_content(scope_error)
-    if progress:
-        progress(0.7, "scan finished")
+    tick(0.7, "scan finished")
 
-    diff_requested = bool(arguments.get("diff", False))
-    baseline_info: dict | None = None
-    if diff_requested:
-        findings, baseline_info = _filter_to_new_findings(repo, cfg, findings)
+    findings, baseline_info = _maybe_diff(repo, cfg, arguments, findings)
 
     out_dir = _guided_report_dir(repo, cfg.output.report_dir, run_id)
     if isinstance(out_dir, list):
         return out_dir
     written = write_reports(cfg.output.formats, repo, findings, results,
                             out_dir, coverage=coverage)
-    if progress:
-        progress(0.9, "reports written")
-
-    _LAST_RUN["report_dir"] = str(out_dir)
-    _LAST_RUN["findings"] = [f.to_dict() for f in findings]
-    _LAST_RUN["repo"] = str(repo)
+    tick(0.9, "reports written")
+    _remember_run(out_dir, findings, repo)
 
     summary = _workflow_summary(
         repo=repo,
@@ -768,6 +769,22 @@ def _handle_polycheck(arguments: dict, progress: Callable[[float, str | None], N
 
     write_run_summary(repo, run_id, summary)
     return [TextContent(type="text", text=json.dumps(summary, indent=2, default=str))]
+
+
+def _maybe_diff(
+    repo: Path, cfg: Config, arguments: dict, findings: list
+) -> tuple[list, dict | None]:
+    """Diff mode: filter to findings newer than the baseline."""
+    if not arguments.get("diff", False):
+        return findings, None
+    return _filter_to_new_findings(repo, cfg, findings)
+
+
+def _remember_run(out_dir, findings: list, repo: Path) -> None:
+    """Record the run's report dir, findings and repo for later reads."""
+    _LAST_RUN["report_dir"] = str(out_dir)
+    _LAST_RUN["findings"] = [f.to_dict() for f in findings]
+    _LAST_RUN["repo"] = str(repo)
 
 
 def _filter_to_new_findings(
@@ -889,6 +906,45 @@ def _scan_coverage(results: list, missing_tools: list[dict], missing_system: lis
     }
 
 
+def _severity_counts(findings: list) -> dict:
+    """findings per severity name, all five levels always present."""
+    return {
+        severity_name: sum(1 for f in findings if f.severity.name == severity_name)
+        for severity_name in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+    }
+
+
+def _tool_counts(findings: list) -> dict:
+    """findings per tool, tools ordered by name."""
+    return {
+        tool_name: sum(1 for f in findings if f.tool == tool_name)
+        for tool_name in sorted({f.tool for f in findings})
+    }
+
+
+def _tools_run_rows(results: list) -> list[dict]:
+    """The per-tool run rows shared by the audit and workflow summaries."""
+    return [
+        {
+            "name": r.tool,
+            "status": r.status,
+            "finding_count": len(r.findings),
+            "duration_sec": round(r.duration_sec, 2),
+            "error": r.error,
+        }
+        for r in results
+    ]
+
+
+def _failed_tools(results: list) -> list[str]:
+    """Tools that errored or timed out."""
+    return [r.tool for r in results if r.status in ("error", "timeout")]
+
+
+def _summary_resources() -> list[str]:
+    return [_FINDINGS_MD_URI, _FINDINGS_JSON_URI, _SETUP_URI]
+
+
 def _audit_summary(
     *,
     repo: Path,
@@ -899,24 +955,9 @@ def _audit_summary(
     severity: str,
 ) -> dict:
     from .readiness import profile_guidance
-    by_severity = {
-        severity_name: sum(1 for f in findings if f.severity.name == severity_name)
-        for severity_name in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
-    }
-    by_tool = {
-        tool_name: sum(1 for f in findings if f.tool == tool_name)
-        for tool_name in sorted({f.tool for f in findings})
-    }
-    tools_run = [
-        {
-            "name": r.tool,
-            "status": r.status,
-            "finding_count": len(r.findings),
-            "duration_sec": round(r.duration_sec, 2),
-            "error": r.error,
-        }
-        for r in results
-    ]
+    by_severity = _severity_counts(findings)
+    by_tool = _tool_counts(findings)
+    tools_run = _tools_run_rows(results)
     return {
         "schema_version": 1,
         "status": "completed",
@@ -927,15 +968,11 @@ def _audit_summary(
         "by_severity": by_severity,
         "by_tool": by_tool,
         "tools_run": tools_run,
-        "tools_failed": [r.tool for r in results if r.status in ("error", "timeout")],
+        "tools_failed": _failed_tools(results),
         "missing_tools": dependency["missing_tools"],
         "missing_system_dependencies": dependency["missing_system_dependencies"],
         "reports": [str(p) for p in reports],
-        "resources": [
-            _FINDINGS_MD_URI,
-            _FINDINGS_JSON_URI,
-            _SETUP_URI,
-        ],
+        "resources": _summary_resources(),
         "profile_guidance": profile_guidance(),
     }
 
@@ -954,24 +991,9 @@ def _workflow_summary(
     run_id: str,
 ) -> dict:
     from .readiness import profile_guidance
-    by_severity = {
-        severity_name: sum(1 for f in findings if f.severity.name == severity_name)
-        for severity_name in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
-    }
-    by_tool = {
-        tool_name: sum(1 for f in findings if f.tool == tool_name)
-        for tool_name in sorted({f.tool for f in findings})
-    }
-    tools_run = [
-        {
-            "name": r.tool,
-            "status": r.status,
-            "finding_count": len(r.findings),
-            "duration_sec": round(r.duration_sec, 2),
-            "error": r.error,
-        }
-        for r in results
-    ]
+    by_severity = _severity_counts(findings)
+    by_tool = _tool_counts(findings)
+    tools_run = _tools_run_rows(results)
     missing_tools = dependency["missing_tools"]
     missing_system = dependency["missing_system_dependencies"]
     scan_coverage = _scan_coverage(results, missing_tools, missing_system)
@@ -1004,13 +1026,9 @@ def _workflow_summary(
         "install_requested": install_requested,
         "install_confirmed": install_confirmed,
         "install_results": install_results,
-        "tools_failed": [r.tool for r in results if r.status in ("error", "timeout")],
+        "tools_failed": _failed_tools(results),
         "reports": [str(p) for p in reports],
-        "resources": [
-            _FINDINGS_MD_URI,
-            _FINDINGS_JSON_URI,
-            _SETUP_URI,
-        ],
+        "resources": _summary_resources(),
         "profile_guidance": profile_guidance(),
     }
 
@@ -1030,21 +1048,32 @@ def _next_action(
         names = ", ".join(r.get("name", "tool") for r in failed_installs)
         return f"install failed for {names}; ask user to review the install message and rerun"
     if missing_tools or missing_system:
-        if install_requested and not install_confirmed:
-            return "ask user to confirm analyzer tool installation before continuing with polycheck.run"
-        if missing_system:
-            return (
-                "system dependencies are missing, so some analyzers did not run; "
-                "ask the user to install the listed system dependencies with their "
-                "LLM coding assistant or rerun with available tools"
-            )
-        return "ask user to approve installing missing analyzers, then rerun polycheck.run"
+        return _missing_tools_action(
+            missing_system, install_requested, install_confirmed
+        )
     if any(f.fixable for f in findings):
         return f"ask user whether to fix {severity}+ findings or skip fixes"
     if findings:
         return "no fixable findings; ask user whether to lower the severity threshold, install skipped tools, or end the workflow"
     return ""
 
+
+
+def _missing_tools_action(
+    missing_system: list[dict],
+    install_requested: bool,
+    install_confirmed: bool,
+) -> str:
+    """The next-action ladder for missing tools / system dependencies."""
+    if install_requested and not install_confirmed:
+        return "ask user to confirm analyzer tool installation before continuing with polycheck.run"
+    if missing_system:
+        return (
+            "system dependencies are missing, so some analyzers did not run; "
+            "ask the user to install the listed system dependencies with their "
+            "LLM coding assistant or rerun with available tools"
+        )
+    return "ask user to approve installing missing analyzers, then rerun polycheck.run"
 
 
 def _check_docker() -> dict:

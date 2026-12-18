@@ -7,13 +7,18 @@ vuln×package combo.
 """
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import PKG_MARKERS, Tool, discover_subpackages, npm_command
+from .base import (
+    PKG_MARKERS,
+    Tool,
+    discover_subpackages,
+    json_or_none,
+    npm_command,
+)
 
 # npm's severity string → our Severity
 _NPM_SEV = {
@@ -51,9 +56,8 @@ class NpmAuditTool(Tool):
             # npm audit exits non-zero on findings; we ignore that.
             if not out.stdout.strip():
                 continue
-            try:
-                data = json.loads(out.stdout)
-            except json.JSONDecodeError:
+            data = json_or_none(out.stdout)
+            if data is None:
                 continue
             findings.extend(self._parse_audit(data))
         return findings

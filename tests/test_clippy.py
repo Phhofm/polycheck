@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from conftest import expect_not_applicable
+
 from polycheck.tools.clippy import ClippyTool
 
 _CARGO_TOML = """\
@@ -68,15 +70,16 @@ _ERROR_LINE = json.dumps(
 )
 
 
+
+
+
 def test_applicable_with_cargo_toml(tmp_path: Path):
     (tmp_path / "Cargo.toml").write_text(_CARGO_TOML, encoding="utf-8")
     assert ClippyTool().is_applicable(tmp_path) is True
 
 
 def test_not_applicable_without_cargo_toml(tmp_path: Path):
-    assert ClippyTool().is_applicable(tmp_path) is False
-    reason = ClippyTool().not_applicable_reason(tmp_path)
-    assert reason and "Cargo.toml" in reason
+    expect_not_applicable(ClippyTool(), tmp_path, "Cargo.toml")
 
 
 def test_parses_clippy_warning_with_primary_span():

@@ -179,7 +179,7 @@ def test_tsc_per_tsconfig_subpackage(monkeypatch, tmp_path: Path):
         return _Out()
 
     monkeypatch.setattr("polycheck.tools.tsc.subprocess.run", fake_run)
-    monkeypatch.setattr("polycheck.tools.tsc.shutil.which",
+    monkeypatch.setattr("polycheck.tools.base.shutil.which",
                         lambda name: "/usr/bin/tsc")
 
     findings = TscTool(config=Config()).run(tmp_path)

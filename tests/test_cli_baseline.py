@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from conftest import cli_app as _app
+from conftest import make_finding
 from typer.testing import CliRunner
 
-from polycheck.finding import Category, Finding, Severity
+from polycheck.finding import Category, Finding
 from polycheck.registry import ToolRegistry
 from polycheck.tools.base import Tool
 
@@ -33,10 +35,10 @@ class _StubTool(Tool):
 
     @staticmethod
     def _finding(rule: str, line: int) -> Finding:
-        return Finding(
-            tool="stub", rule=rule, severity=Severity.MEDIUM,
-            category=Category.LINT, message=f"{rule}", file="a.py", line=line,
-        )
+        return make_finding(rule, line=line, tool="stub")
+
+
+
 
 
 def _register(monkeypatch) -> None:
@@ -60,11 +62,10 @@ def test_baseline_writes_fingerprint_file(tmp_path: Path, monkeypatch):
 
 def test_diff_reports_nothing_new_when_unchanged(tmp_path: Path, monkeypatch):
     _register(monkeypatch)
-    app = _app()
-    assert CliRunner().invoke(app, ["baseline", str(tmp_path), "--tool", "stub"]).exit_code == 0
+    assert CliRunner().invoke(_app(), ["baseline", str(tmp_path), "--tool", "stub"]).exit_code == 0
 
     result = CliRunner().invoke(
-        app, ["run", str(tmp_path), "--diff", "--tool", "stub"]
+        _app(), ["run", str(tmp_path), "--diff", "--tool", "stub"]
     )
 
     assert result.exit_code == 0, result.output
@@ -73,8 +74,7 @@ def test_diff_reports_nothing_new_when_unchanged(tmp_path: Path, monkeypatch):
 
 def test_diff_reports_new_finding_when_code_grew(tmp_path: Path, monkeypatch):
     _register(monkeypatch)
-    app = _app()
-    assert CliRunner().invoke(app, ["baseline", str(tmp_path), "--tool", "stub"]).exit_code == 0
+    assert CliRunner().invoke(_app(), ["baseline", str(tmp_path), "--tool", "stub"]).exit_code == 0
 
     class _Grown(_StubTool):
         def run(self, repo):
@@ -85,7 +85,7 @@ def test_diff_reports_new_finding_when_code_grew(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("polycheck.cli.default_registry", reg)
 
     result = CliRunner().invoke(
-        app, ["run", str(tmp_path), "--diff", "--tool", "stub"]
+        _app(), ["run", str(tmp_path), "--diff", "--tool", "stub"]
     )
 
     assert result.exit_code == 1, result.output  # new MEDIUM finding → fails gate
@@ -119,7 +119,3 @@ def test_suppress_removes_finding_from_run(tmp_path: Path, monkeypatch):
     rules = [f["rule"] for f in report["findings"]]
     assert rules == ["F821"]
 
-
-def _app():
-    from polycheck.cli import app
-    return app

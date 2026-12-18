@@ -11,3 +11,38 @@ rule:
     any:
       - has: { pattern: assert $X, stopBy: end }
       - has: { pattern: pytest.raises($$$X), stopBy: end }
+      # Delegated assertions: a test whose body calls an expect_*/assert_*/
+      # check_* helper (shared assertion fixtures, e.g. tests/conftest.py)
+      # does verify behavior - the helper's asserts run inside the test.
+      # Flagging those would punish factoring repeated field-assertions
+      # into one place (the 2026-12-17 wave-4 fixture refactor).
+      - has:
+          pattern: $FUNC($$$ARGS)
+          stopBy: end
+          regex: ^(expect_|assert_|check_)
+---
+id: skeleton-assert-true
+language: python
+severity: error
+message: "assert True proves nothing - assert the actual behavior instead (vibecode skill: no skeleton tests)"
+metadata:
+  category: slop
+rule:
+  pattern: "assert True"
+  inside:
+    kind: function_definition
+    stopBy: end
+    regex: ^def test_\w+
+---
+id: skeleton-bare-raises
+language: python
+severity: error
+message: "pytest.raises(Exception) without match= catches every error including typos - assert the specific exception"
+metadata:
+  category: slop
+rule:
+  pattern: "pytest.raises(Exception)"
+  inside:
+    kind: function_definition
+    stopBy: end
+    regex: ^def test_\w+

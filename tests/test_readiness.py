@@ -45,6 +45,12 @@ class _StructuralTool(_FastTool):
     structural = True
 
 
+
+
+def by_key(rows: list[dict], key: str) -> dict:
+    """Rows keyed by one field (the tool/dict-shape assertion helper)."""
+    return {row[key]: row for row in rows}
+
 def _registry() -> ToolRegistry:
     reg = ToolRegistry()
     for cls in (_FastTool, _HeavyTool, _StructuralTool):
@@ -123,13 +129,13 @@ def test_readiness_payload_shape(monkeypatch):
     monkeypatch.setattr(readiness.shutil, "which", lambda name: None)
     payload = readiness.readiness(_registry())
 
-    by_name = {t["name"]: t for t in payload["tools"]}
+    by_name = by_key(payload["tools"], "name")
     assert by_name["fast-stub"]["installed"] is True
     assert by_name["fast-stub"]["profiles"] == ["default", "pr", "deep"]
     assert by_name["pip-audit"]["profiles"] == ["default", "deep"]
 
-    docker = [d for d in payload["system_dependencies"] if d["name"] == "docker"]
-    assert docker and "sonarless" in docker[0]["needed_for"]
+    docker = by_key(payload["system_dependencies"], "name")["docker"]
+    assert "sonarless" in docker["needed_for"]
 
     assert set(payload["profile_guidance"]) == {"default", "pr", "deep"}
     assert payload["summary"]["installed"] == 3

@@ -50,6 +50,35 @@ def _tool_row(r) -> dict:
     }
 
 
+def _snapshot_ts(history_dir: Path) -> str:
+    """Collision-free snapshot timestamp: second precision, then -N."""
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = ts
+    n = 1
+    while (history_dir / f"{ts}.json").exists():
+        n += 1
+        ts = f"{base}-{n}"
+    return ts
+
+
+def _finding_rows_raw(findings: list) -> list[dict]:
+    """The snapshot finding rows: full findings with fingerprints — the
+    delta and the dashboard read from here; JSON reports stay untouched."""
+    return [
+        {
+            "tool": f.tool,
+            "rule": f.rule,
+            "severity": f.severity.name,
+            "file": f.file,
+            "line": f.line,
+            "fingerprint": f.fingerprint(),
+            "message": f.message,
+            "doc_url": f.doc_url,
+        }
+        for f in findings
+    ]
+
+
 def snapshot_history(
     report_dir: Path,
     findings: list,
@@ -63,18 +92,15 @@ def snapshot_history(
     report_dir = Path(report_dir)
     history_dir = report_dir / "history"
     history_dir.mkdir(parents=True, exist_ok=True)
-
-    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    base = ts
-    n = 1
-    while (history_dir / f"{ts}.json").exists():
-        n += 1
-        ts = f"{base}-{n}"
+    ts = _snapshot_ts(history_dir)
 
     by_sev: Counter = Counter(f.severity.name for f in findings)
+    from . import __version__ as polycheck_version
+
     snap: dict[str, Any] = {
         "ts": ts,
         "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M"),
+        "polycheck_version": polycheck_version,
         "profile": profile or "default",
         "repo": repo,
         "repo_path": repo_path,
@@ -82,21 +108,7 @@ def snapshot_history(
         "by_severity": dict(by_sev),
         "tools": [_tool_row(r) for r in results],
         "coverage": coverage,
-        # full findings with fingerprints — the delta and the dashboard
-        # read from here; JSON reports stay untouched.
-        "findings": [
-            {
-                "tool": f.tool,
-                "rule": f.rule,
-                "severity": f.severity.name,
-                "file": f.file,
-                "line": f.line,
-                "fingerprint": f.fingerprint(),
-                "message": f.message,
-                "doc_url": f.doc_url,
-            }
-            for f in findings
-        ],
+        "findings": _finding_rows_raw(findings),
     }
     if repo_path:
         snap["repo_loc"] = count_source_lines(repo_path)
@@ -104,20 +116,32 @@ def snapshot_history(
     (history_dir / f"{ts}.json").write_text(
         json.dumps(snap, ensure_ascii=False), encoding="utf-8"
     )
+    entry = _index_entry(report_dir, snap, by_sev, repo, repo_path)
+    index = load_index(report_dir)
+    index.append(entry)
+    (report_dir / SCAN_INDEX_FILENAME).write_text(
+        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return entry
 
+
+def _index_entry(
+    report_dir: Path, snap: dict, by_sev: Counter,
+    repo: str, repo_path: str,
+) -> dict:
+    """The scan-index row for a fresh snapshot (delta vs the previous)."""
     index = load_index(report_dir)
     prev_total = index[-1]["total"] if index else 0
     prev_findings = _entry_findings(report_dir, index[-1]) if index else []
-    snap_findings: list[dict[str, Any]] = snap["findings"]
-    new, fixed = delta_content_keys(snap_findings, prev_findings)
-    entry = {
-        "ts": ts,
+    new, fixed = delta_content_keys(snap["findings"], prev_findings)
+    return {
+        "ts": snap["ts"],
         "ts_display": snap["ts_display"],
-        "file": f"history/{ts}.json",
+        "file": f"history/{snap['ts']}.json",
         "profile": snap["profile"],
         "repo": repo,
         "repo_path": repo_path,
-        "total": len(findings),
+        "total": snap["total"],
         "by_severity": dict(by_sev),
         "tools": snap["tools"],
         "new": new,
@@ -127,11 +151,6 @@ def snapshot_history(
         "score": (snap.get("score") or {}).get("score"),
         "grade": (snap.get("score") or {}).get("grade"),
     }
-    index.append(entry)
-    (report_dir / SCAN_INDEX_FILENAME).write_text(
-        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
-    return entry
 
 
 def load_index(report_dir: Path) -> list[dict]:
@@ -215,12 +234,20 @@ class _LineCounter:
         """Consume one directory's entries; subdirectories go back on
         the walk stack (OSError from iterdir propagates to the walker)."""
         for entry in sorted(directory.iterdir()):
-            if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+            if self._skipped(entry):
                 continue
             if entry.is_dir():
                 stack.append(entry)
-            elif entry.suffix.lower() in TEXT_EXTS and self.files < 4000:
-                self._absorb_file(entry)
+            else:
+                self._absorb_text_file(entry)
+
+    @staticmethod
+    def _skipped(entry: Path) -> bool:
+        return entry.name.startswith(".") or entry.name in SKIP_DIRS
+
+    def _absorb_text_file(self, entry: Path) -> None:
+        if entry.suffix.lower() in TEXT_EXTS and self.files < 4000:
+            self._absorb_file(entry)
 
     def _absorb_file(self, entry: Path) -> None:
         try:
@@ -232,11 +259,54 @@ class _LineCounter:
             pass
 
 
+def _grade(score: int) -> str:
+    """The A/B/C/D grade ladder for a density score inside its
+    severity band."""
+    if score >= 90:
+        return "A"
+    if score >= 75:
+        return "B"
+    if score >= 50:
+        return "C"
+    return "D"
+
+
+def _severity_cap(sev: dict, score: int) -> int:
+    """Severity caps: density dilution must not promote open work.
+
+    - CRITICAL open → cap 49 (D)
+    - HIGH open → cap 89 (B)
+    - ANY finding open, even LOW → cap 99: a perfect 100 is reserved
+      for zero open findings of any severity. LOW findings are real
+      quality signal too (the tiger-style rules ride in the LOW tail),
+      so a spotless-but-for-LOW repo is a 99, not a 100 — 100 should be
+      an achievement, not a rounding artifact of the density formula
+      (which would otherwise round 99.5 up to 100 with a big enough
+      repo diluting the last few findings).
+    """
+    if sev.get("CRITICAL", 0):
+        return min(score, 49)
+    if sev.get("HIGH", 0):
+        return min(score, 89)
+    total_open = sum(sev.values())
+    if total_open:
+        return min(score, 99)
+    return score
+
+
+def _triviality_cap(repo_loc: int | None, score: int) -> int:
+    """An empty or near-empty codebase must not earn a perfect score:
+    there is nothing measured yet. Below 100 LOC the rating caps at B —
+    write some code, then earn the 100."""
+    if repo_loc is not None and repo_loc < 100:
+        return min(score, 89)
+    return score
+
+
 def score_from_snapshot(snap: dict, repo_loc: int | None) -> dict:
     """Codebase rating, Lighthouse-style but with a documented formula:
 
-    weighted findings = CRIT×10 + HIGH×3 + MED×0.5   (LOW/INFO = noise
-    floor — baseline them, they don't move the score)
+    weighted findings = CRIT×10 + HIGH×3 + MED×0.5 + LOW×0.1 + INFO×0.05
     density = weighted / kLOC
     score = max(0, 100 − round(density × 2))         (the 2× scale is the
     v1 calibration constant — see DOCS)
@@ -251,38 +321,61 @@ def score_from_snapshot(snap: dict, repo_loc: int | None) -> dict:
         sev.get("CRITICAL", 0) * 10
         + sev.get("HIGH", 0) * 3
         + sev.get("MEDIUM", 0) * 0.5
+        + sev.get("LOW", 0) * 0.1
+        + sev.get("INFO", 0) * 0.05
     )
     if not repo_loc or repo_loc <= 0:
         return {"score": None, "grade": None, "weighted": weighted, "density": None}
     density = weighted / max(1.0, repo_loc / 1000)
-    score = max(0, round(100 - density * 2))
-    grade = "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 50 else "D"
+    score = _severity_cap(sev, max(0, round(100 - density * 2)))
+    score = _triviality_cap(repo_loc, score)
+    grade = _grade(score)
     return {"score": score, "grade": grade, "weighted": int(weighted),
             "density": round(density, 2)}
 
 
 def compute_state(report_dir: Path, snap: dict, index: list[dict]) -> dict:
     """The workflow state, computed from data — not a static display."""
-    total = snap.get("total", 0)
-    if total == 0:
+    if snap.get("total", 0) == 0:
         return {"state": STATE_RESCAN_CLEAN, "escalation": True}
-    if len(index) > 1:
-        prev = _entry_findings(report_dir, index[-2])
-        if prev:
-            new, _ = delta_content_keys(snap.get("findings", []), prev)
-            if new == 0:
-                return {"state": "fixed", "escalation": False}
-    baseline = report_dir / BASELINE_FILENAME
-    if baseline.exists():
-        try:
-            base_fps = set(json.loads(baseline.read_text(encoding="utf-8"))
-                           .get("fingerprints", []))
-            cur_fps = {f["fingerprint"] for f in snap.get("findings", [])}
-            if cur_fps and cur_fps <= base_fps:
-                return {"state": "triaged / baselined", "escalation": False}
-        except (OSError, json.JSONDecodeError):
-            pass
+    fixed = _fixed_state(report_dir, snap, index)
+    if fixed:
+        return fixed
+    baselined = _baselined_state(report_dir, snap)
+    if baselined:
+        return baselined
     return {"state": "findings open", "escalation": False}
+
+
+def _fixed_state(
+    report_dir: Path, snap: dict, index: list[dict],
+) -> dict | None:
+    """'fixed' when a previous scan had findings and none recur."""
+    if len(index) < 2:
+        return None
+    prev = _entry_findings(report_dir, index[-2])
+    if not prev:
+        return None
+    new, _ = delta_content_keys(snap.get("findings", []), prev)
+    if new == 0:
+        return {"state": "fixed", "escalation": False}
+    return None
+
+
+def _baselined_state(report_dir: Path, snap: dict) -> dict | None:
+    """'triaged / baselined' when every current finding is baselined."""
+    baseline = report_dir / BASELINE_FILENAME
+    if not baseline.exists():
+        return None
+    try:
+        base_fps = set(json.loads(baseline.read_text(encoding="utf-8"))
+                       .get("fingerprints", []))
+        cur_fps = {f["fingerprint"] for f in snap.get("findings", [])}
+        if cur_fps and cur_fps <= base_fps:
+            return {"state": "triaged / baselined", "escalation": False}
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
 
 
 def _esc(s: Any) -> str:
@@ -331,7 +424,9 @@ def _next_action(total: int, has_history: bool) -> tuple[str, str]:
     return (
         "TRIAGE",
         "Triage with your LLM — work the CRITICAL findings first, then HIGH by "
-        "cluster. The LOW tail is baseline material, not homework.",
+        "cluster. The LOW tail is baseline material, not homework. Building a "
+        "web app? Runtime analyzers (Lighthouse, axe-core) catch what static "
+        "analysis cannot — performance and accessibility of the running app.",
     )
 
 
@@ -348,7 +443,12 @@ def _ring_svg(score: int) -> str:
     import math
     circ = 2 * math.pi * 36
     offset = round(circ * (1 - score / 100), 1)
-    ring_color = "#58a66b" if score >= 90 else "#f0b429" if score >= 50 else "#ff5d5d"
+    if score >= 90:
+        ring_color = "#58a66b"
+    elif score >= 50:
+        ring_color = "#f0b429"
+    else:
+        ring_color = "#ff5d5d"
     return (f'<svg width="84" height="84" viewBox="0 0 84 84">'
             f'<circle cx="42" cy="42" r="36" stroke="#26261f" stroke-width="8" fill="none"/>'
             f'<circle cx="42" cy="42" r="36" stroke="{ring_color}" stroke-width="8" fill="none" '
@@ -413,22 +513,75 @@ def _tool_rows_html(tools: list[dict]) -> str:
     return rows or '<tr><td colspan="4" class="dim">no tool results in this snapshot</td></tr>'
 
 
-def _write_dashboard(
+def _tool_status_counts(tools: list[dict]) -> tuple[int, int, int]:
+    """(ok, error/timeout, not-applicable) counts over the tool rows."""
+    return (
+        sum(1 for t in tools if t["status"] == "ok"),
+        sum(1 for t in tools if t["status"] in ("error", "timeout")),
+        sum(1 for t in tools if t["status"] == "not-applicable"),
+    )
+
+
+def _data_payload(
+    snap: dict, project: str, counts: dict, tools: list[dict],
+    index: list[dict], rows: list[dict], total: int, historical: bool,
+) -> dict:
+    """The window.__PC_DATA__ payload embedded for LLMs and scripts."""
+    return {
+        "project": project,
+        "ts": snap["ts"],
+        "ts_display": snap["ts_display"],
+        "profile": snap["profile"],
+        "total": total,
+        "by_severity": counts,
+        "tools": tools,
+        "history": list(reversed(index[-12:])),
+        "findings_embedded": len(rows),
+        "findings_total": total,
+        "repo_path": snap.get("repo_path", ""),
+        "scan_number": len(index),
+        "historical": historical,
+    }
+
+
+def _dashboard_ctx(
     report_dir: Path, snap: dict, index: list[dict], project: str,
-    ts: str | None = None,
-) -> Path:
+    ts: str | None,
+) -> dict:
+    """All computed values the dashboard template references."""
     historical = ts is not None and ts != index[-1]["ts"]
     total = snap["total"]
     sev = snap.get("by_severity", {})
+    counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
     has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
     label, action = _next_action(total, has_history)
     rows = _findings_rows(snap)
-    counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
-    state_info = compute_state(report_dir, snap, index)
     score_info = score_from_snapshot(snap, snap.get("repo_loc"))
-    score, grade = score_info["score"], score_info["grade"]
     report_abs = str(report_dir.resolve())
-    triage_prompt = (
+    tools = snap.get("tools", [])
+    ok_n, err_n, na_n = _tool_status_counts(tools)
+    data = _data_payload(snap, project, counts, tools, index, rows, total, historical)
+    ctx = _chrome_ctx(report_dir, snap, index, historical, ts)
+    ctx.update(_history_ctx(index, counts, total, ctx["nested"]))
+    ctx.update({
+        "snap": snap, "project": project, "index": index, "tools": tools,
+        "historical": historical, "total": total, "counts": counts,
+        "label": label, "action": action, "rows": rows,
+        "score_info": score_info,
+        "grade": score_info["grade"],
+        "ok_n": ok_n, "err_n": err_n, "na_n": na_n,
+        "report_abs": report_abs,
+        "triage_prompt": _triage_prompt(report_abs),
+        "finding_rows": _finding_rows_html(rows),
+        "tool_rows": _tool_rows_html(tools),
+        "data": data,
+    })
+    return ctx
+
+
+def _triage_prompt(report_abs: str) -> str:
+    """The copyable triage prompt for the dashboard's copy button."""
+    return (
         "Triage the polycheck report for this project.\n\n"
         "Report files:\n"
         f"- {report_abs}/polycheck-report.md (human-readable)\n"
@@ -439,32 +592,60 @@ def _write_dashboard(
         "3) Summarize what you fixed and what you rejected as false positives.\n"
         "4) Rerun the polycheck scan on this project so the dashboard shows the delta."
     )
-    tools = snap.get("tools", [])
-    ok_n = sum(1 for t in tools if t["status"] == "ok")
-    err_n = sum(1 for t in tools if t["status"] in ("error", "timeout"))
-    na_n = sum(1 for t in tools if t["status"] == "not-applicable")
-    hist_rows = list(reversed(index[-12:]))
-    rescan_html = (
-        '<button type="button" id="rescanbtn">Rescan</button>'
-        '<span id="rescanstatus" class="dim"></span>'
-        if snap.get("repo_path") and not historical else ""
-    )
-    nested = ts is not None  # per-scan pages sit one level deeper
-    back_html = (
-        f'<a class="back" href="{"../../" if nested else "../"}index.html">← projects</a>'
-        if _is_projects_index(report_dir.parent) else ""
-    )
+
+
+
+def _rescan_html(snap: dict, historical: bool) -> str:
+    """The Rescan button + status span; hidden for archive pages and
+    repos without a recorded path (the server cannot rescan those)."""
+    if snap.get("repo_path") and not historical:
+        return (
+            '<button type="button" id="rescanbtn">Rescan</button>'
+            '<span id="rescanstatus" class="dim"></span>'
+        )
+    return ""
+
+
+def _back_html(report_dir: Path, nested: bool) -> str:
+    """The projects back link, only when the parent really is a
+    projects index (a semantic check — stray index.html files must not
+    produce a dead link)."""
+    if not _is_projects_index(report_dir.parent):
+        return ""
+    parent = "../../" if nested else "../"
+    return f'<a class="back" href="{parent}index.html">← projects</a>'
+
+
+def _chrome_ctx(
+    report_dir: Path, snap: dict, index: list[dict],
+    historical: bool, ts: str | None,
+) -> dict:
+    """Page chrome: back link, rescan button, historical banner, stepper,
+    rating ring. Nested = per-scan pages sit one level deeper."""
+    nested = ts is not None
+    rescan_html = _rescan_html(snap, historical)
+    back_html = _back_html(report_dir, nested)
     hist_banner = (
         f'<div class="histbanner">HISTORICAL SCAN — {_esc(snap["ts_display"])} · '
         f'this is not the current state — <a href="../../dashboard.html">open the current dashboard</a></div>'
         if historical else ""
     )
-    stepper = _stepper_html(state_info)
-    ring = _ring_svg(score) if score is not None else ""
+    score = score_from_snapshot(snap, snap.get("repo_loc"))["score"]
+    return {
+        "nested": nested,
+        "rescan_html": rescan_html,
+        "back_html": back_html,
+        "hist_banner": hist_banner,
+        "stepper": _stepper_html(compute_state(report_dir, snap, index)),
+        "ring": _ring_svg(score) if score is not None else "",
+    }
 
-    finding_rows = _finding_rows_html(rows)
-    tool_rows = _tool_rows_html(tools)
 
+def _history_ctx(
+    index: list[dict], counts: dict, total: int, nested: bool,
+) -> dict:
+    """History table rows and the severity filter chips."""
+    hist_rows = list(reversed(index[-12:]))
     hist_html = "\n".join(
         f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}</a></td>'
         f'<td class="mono">{_esc(e["profile"])}</td>'
@@ -474,30 +655,63 @@ def _write_dashboard(
         f'<td class="num"><span class="f">{e.get("new", 0)}</span> new / <span class="g">{e.get("fixed", 0)}</span> fixed</td></tr>'
         for e in hist_rows
     )
-
     sev_counts = ", ".join(f"{k} {v:,}" for k, v in counts.items())
     filter_chips = f'<button class="fchip" data-sev="ALL">ALL {total:,}</button>' + "".join(
         f'<button class="fchip" data-sev="{k}">{SEV_SHORT[k]} {counts[k]:,}</button>'
         for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
         if counts.get(k)
     )
-
-    data = {
-        "project": project,
-        "ts": snap["ts"],
-        "ts_display": snap["ts_display"],
-        "profile": snap["profile"],
-        "total": total,
-        "by_severity": counts,
-        "tools": tools,
-        "history": hist_rows,
-        "findings_embedded": len(rows),
-        "findings_total": total,
-        "repo_path": snap.get("repo_path", ""),
-        "scan_number": len(index),
-        "historical": historical,
+    return {
+        "hist_rows": hist_rows,
+        "hist_html": hist_html,
+        "sev_counts": sev_counts,
+        "filter_chips": filter_chips,
     }
 
+
+def _write_dashboard(
+    report_dir: Path, snap: dict, index: list[dict], project: str,
+    ts: str | None = None,
+) -> Path:
+    ctx = _dashboard_ctx(report_dir, snap, index, project, ts)
+    doc = _dashboard_doc(ctx)
+    out = report_dir / ("dashboard.html" if ts is None
+                        else f"history/{ts}/dashboard.html")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
+def _dashboard_doc(ctx: dict) -> str:
+    """The dashboard HTML template; every value comes pre-computed in ctx."""
+    back_html = ctx["back_html"]
+    snap = ctx["snap"]
+    project = ctx["project"]
+    stepper = ctx["stepper"]
+    hist_banner = ctx["hist_banner"]
+    total = ctx["total"]
+    index = ctx["index"]
+    tools = ctx["tools"]
+    label = ctx["label"]
+    action = ctx["action"]
+    sev_counts = ctx["sev_counts"]
+    ok_n = ctx["ok_n"]
+    err_n = ctx["err_n"]
+    na_n = ctx["na_n"]
+    ring = ctx["ring"]
+    score_info = ctx["score_info"]
+    grade = ctx["grade"]
+    rescan_html = ctx["rescan_html"]
+    counts = ctx["counts"]
+    tool_rows = ctx["tool_rows"]
+    hist_rows = ctx["hist_rows"]
+    hist_html = ctx["hist_html"]
+    rows = ctx["rows"]
+    filter_chips = ctx["filter_chips"]
+    finding_rows = ctx["finding_rows"]
+    triage_prompt = ctx["triage_prompt"]
+    report_abs = ctx["report_abs"]
+    data = ctx["data"]
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -544,6 +758,7 @@ def _write_dashboard(
   .slrow{{font-family:var(--mono);font-size:11.5px;padding:2px 0}}
   .slrow.ok{{color:var(--ok)}}
   .slrow.pend{{color:var(--dim)}}
+  .slrow.run{{color:var(--amber)}}
   .slrow.err{{color:var(--crit)}}
   #slstop{{margin-top:8px;background:none;border:1px solid var(--crit);color:var(--crit);
     font-family:var(--mono);font-size:11px;padding:4px 10px;cursor:pointer}}
@@ -610,7 +825,7 @@ def _write_dashboard(
 <header>
   {back_html}
   <span class="wordmark">polycheck</span>
-  <span class="ver">v{_esc(snap.get("polycheck_version", "0.3.36"))} · {_esc(snap["profile"])} profile</span>
+  <span class="ver">v{_esc(snap.get("polycheck_version", "?"))} · {_esc(snap["profile"])} profile</span>
   <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
 </header>
 <div class="state">{stepper}</div>
@@ -624,7 +839,7 @@ def _write_dashboard(
       <p>{_esc(action)}</p>
     </div>
     <div id="scanlive" class="hidden">
-      <div class="sltitle">SCAN IN PROGRESS · <span id="slpct">0%</span></div>
+      <div class="sltitle">SCAN IN PROGRESS · <span id="slpct">0%</span> · <span id="slelapsed">0s</span></div>
       <div class="pbar"><div class="pfill" id="slfill"></div></div>
       <div id="sllist"></div>
       <button type="button" id="slstop">Stop scan</button>
@@ -760,13 +975,18 @@ function pollScan(jobId){{
         var pct = p.planned.length ? Math.round(p.done.length / p.planned.length * 100) : 0;
         document.getElementById('slpct').textContent = pct + '%';
         document.getElementById('slfill').style.width = pct + '%';
+        document.getElementById('slelapsed').textContent = (p.elapsed_sec || 0) + 's';
         var rows = '';
+        var currentShown = false;
         p.planned.forEach(function(name){{
           var done = null;
           p.done.forEach(function(x){{ if (x.tool === name) done = x; }});
           if (done) {{
             var cls = done.status === 'error' ? 'err' : 'ok';
             rows += '<div class="slrow ' + cls + '">✓ ' + name + ' — ' + done.findings + ' findings (' + done.duration_sec + 's)</div>';
+          }} else if (!currentShown) {{
+            currentShown = true;
+            rows += '<div class="slrow run">▶ ' + name + ' — running (' + (p.elapsed_sec || 0) + 's total)</div>';
           }} else {{
             rows += '<div class="slrow pend">○ ' + name + ' — pending</div>';
           }}
@@ -795,11 +1015,7 @@ document.querySelectorAll('.frow').forEach(function(row){{
 </body>
 </html>
 """
-    out = report_dir / ("dashboard.html" if ts is None
-                        else f"history/{ts}/dashboard.html")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(doc, encoding="utf-8")
-    return out
+    return doc
 
 
 def refresh_parent_index(report_dir: Path) -> Path | None:
@@ -822,39 +1038,36 @@ def _is_projects_index(directory: Path) -> bool:
         return False
 
 
-def generate_projects_index(root: Path) -> Path | None:
-    """Write index.html listing every subdirectory that has scan history."""
-    root = Path(root)
-    projects = []
-    for sub in sorted(p for p in root.iterdir() if p.is_dir()):
-        index = load_index(sub)
-        if not index and (sub / "polycheck-report.json").exists():
-            # a pre-0.3.37 report dir: ingest it so the card appears
-            try:
-                ingest_report_json(sub, repo=sub.name)
-                index = load_index(sub)
-            except Exception:  # noqa: BLE001 — a broken report must not kill the index
-                pass
-        if not index:
-            continue
+def _project_entry(sub: Path) -> dict | None:
+    """One project card's data — ingest a pre-0.3.37 report dir when
+    needed, keep the card's dashboard current, read the latest entry."""
+    index = load_index(sub)
+    if not index and (sub / "polycheck-report.json").exists():
         try:
-            generate_dashboard(sub, project=sub.name)  # keep each card's dashboard current
-        except Exception:  # noqa: BLE001 — a broken snapshot must not kill the index
+            ingest_report_json(sub, repo=sub.name)
+            index = load_index(sub)
+        except Exception:  # noqa: BLE001 — a broken report must not kill the index
             pass
-        latest = index[-1]
-        projects.append(
-            {
-                "name": sub.name,
-                "last": latest.get("ts_display", ""),
-                "total": latest.get("total", 0),
-                "crit": latest.get("by_severity", {}).get("CRITICAL", 0),
-                "high": latest.get("by_severity", {}).get("HIGH", 0),
-                "dashboard": f"{sub.name}/dashboard.html",
-            }
-        )
-    if not projects:
+    if not index:
         return None
-    cards = "\n".join(
+    try:
+        generate_dashboard(sub, project=sub.name)  # keep each card's dashboard current
+    except Exception:  # noqa: BLE001 — a broken snapshot must not kill the index
+        pass
+    latest = index[-1]
+    return {
+        "name": sub.name,
+        "last": latest.get("ts_display", ""),
+        "total": latest.get("total", 0),
+        "crit": latest.get("by_severity", {}).get("CRITICAL", 0),
+        "high": latest.get("by_severity", {}).get("HIGH", 0),
+        "dashboard": f"{sub.name}/dashboard.html",
+    }
+
+
+def _project_cards(projects: list[dict]) -> str:
+    """The index page's project cards."""
+    return "\n".join(
         f'<a class="card" href="{_esc(p["dashboard"])}">'
         f'<div class="pname">{_esc(p["name"])}</div>'
         f'<div class="pmeta">last scan {_esc(p["last"])}</div>'
@@ -862,6 +1075,19 @@ def generate_projects_index(root: Path) -> Path | None:
         f'<div class="pnext">open dashboard →</div></a>'
         for p in projects
     )
+
+
+def generate_projects_index(root: Path) -> Path | None:
+    """Write index.html listing every subdirectory that has scan history."""
+    root = Path(root)
+    projects = [
+        entry
+        for sub in sorted(p for p in root.iterdir() if p.is_dir())
+        if (entry := _project_entry(sub)) is not None
+    ]
+    if not projects:
+        return None
+    cards = _project_cards(projects)
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>

@@ -29,6 +29,16 @@ from polycheck.tools import sonarless
 from polycheck.tools.sonarless import SonarlessTool
 
 
+def _sonar_json_response(url: str, issues: list) -> dict:
+    """The mocked SonarQube API response: SUCCESS tasks after the scan,
+    then the issue payload."""
+    from datetime import datetime, timezone
+
+    if "ce/activity" in url:
+        now = datetime.now(timezone.utc).isoformat()
+        return {"tasks": [{"status": "SUCCESS", "submittedAt": now}]}
+    return {"issues": issues, "facets": [], "total": 0}
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -295,11 +305,7 @@ def test_project_is_deleted_after_the_issues_are_fetched(monkeypatch, tmp_path: 
                 return None
 
             def json(self):
-                if "ce/activity" in url:
-                    from datetime import datetime, timezone
-                    now = datetime.now(timezone.utc).isoformat()
-                    return {"tasks": [{"status": "SUCCESS", "submittedAt": now}]}
-                return {"issues": [], "facets": [], "total": 0}
+                return _sonar_json_response(url, [])
 
         return _R()
 
@@ -345,13 +351,12 @@ def test_project_deletion_failure_is_non_fatal(monkeypatch, tmp_path: Path):
                 return None
 
             def json(self):
-                if "ce/activity" in url:
-                    from datetime import datetime, timezone
-                    now = datetime.now(timezone.utc).isoformat()
-                    return {"tasks": [{"status": "SUCCESS", "submittedAt": now}]}
-                return {"issues": [{"rule": "python:S930", "severity": "BLOCKER",
-                                    "type": "BUG", "component": "p:app.py",
-                                    "line": 3, "message": "bug"}], "total": 1}
+                return _sonar_json_response(
+                    url,
+                    [{"rule": "python:S930", "severity": "BLOCKER",
+                      "type": "BUG", "component": "p:app.py",
+                      "line": 3, "message": "bug"}],
+                )
 
         return _R()
 

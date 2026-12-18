@@ -5,6 +5,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from conftest import cli_app as _app
+from conftest import make_finding
 from typer.testing import CliRunner
 
 from polycheck.finding import Category, Finding, Severity
@@ -12,11 +14,12 @@ from polycheck.registry import ToolRegistry
 from polycheck.tools.base import Tool
 
 
+def _invoke_run(tmp_path: Path, *args: str):
+    """`polycheck run <tmp_path> ...` through the CLI test runner."""
+    return CliRunner().invoke(_app(), ["run", str(tmp_path), *args])
+
 def _finding(rule: str, file: str, severity: Severity = Severity.MEDIUM) -> Finding:
-    return Finding(
-        tool="stub", rule=rule, severity=severity,
-        category=Category.LINT, message=rule, file=file, line=1,
-    )
+    return make_finding(rule, file=file, severity=severity, tool="stub")
 
 
 class _ScopedStub(Tool):
@@ -111,9 +114,7 @@ def test_profile_pr_without_upstream_gates_committed_high(tmp_path: Path, monkey
     reg.register(_High)
     monkeypatch.setattr("polycheck.cli.default_registry", reg)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "pr"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "pr")
 
     assert result.exit_code == 1, result.output
 
@@ -122,9 +123,7 @@ def test_profile_pr_scopes_findings_to_changed_files(tmp_path: Path, monkeypatch
     _register(monkeypatch, _ScopedStub)
     _git_repo(tmp_path)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "pr"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "pr")
 
     assert result.exit_code == 0, result.output  # MEDIUM finding is below the HIGH gate
     assert "changed tracked file(s)" in result.output
@@ -148,9 +147,7 @@ def test_profile_pr_fails_on_high_in_changed_file(tmp_path: Path, monkeypatch):
     reg.register(_High)
     monkeypatch.setattr("polycheck.cli.default_registry", reg)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "pr"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "pr")
 
     assert result.exit_code == 1, result.output  # HIGH gate
 
@@ -158,9 +155,7 @@ def test_profile_pr_fails_on_high_in_changed_file(tmp_path: Path, monkeypatch):
 def test_profile_pr_requires_git_repo(tmp_path: Path, monkeypatch):
     _register(monkeypatch, _ScopedStub)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "pr"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "pr")
 
     assert result.exit_code == 2
     assert "git repository" in result.output
@@ -170,9 +165,7 @@ def test_profile_pr_skips_heavy_tools(tmp_path: Path, monkeypatch):
     _register(monkeypatch, _HeavyStub)
     _git_repo(tmp_path)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "pr"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "pr")
 
     assert result.exit_code == 0, result.output
     assert "pip-audit" not in result.output  # skipped entirely
@@ -182,20 +175,18 @@ def test_profile_deep_runs_heavy_tools_and_never_gates(tmp_path: Path, monkeypat
     _register(monkeypatch, _HeavyStub)
     _git_repo(tmp_path)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "deep"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "deep")
 
     assert "pip-audit" in result.output  # heavy tool ran
     assert result.exit_code == 0  # no gate by default
 
 
 def test_profile_unknown_rejected(tmp_path: Path, monkeypatch):
+    """Same exit-2 shape as test_profile_pr_requires_git_repo, with the
+    unknown-profile message."""
     _register(monkeypatch, _ScopedStub)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "turbo"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "turbo")
 
     assert result.exit_code == 2
     assert "unknown profile" in result.output
@@ -205,13 +196,7 @@ def test_profile_pr_explicit_fail_on_overrides_preset(tmp_path: Path, monkeypatc
     _register(monkeypatch, _ScopedStub)
     _git_repo(tmp_path)
 
-    result = CliRunner().invoke(
-        _app(), ["run", str(tmp_path), "--profile", "pr", "--fail-on", "LOW"]
-    )
+    result = _invoke_run(tmp_path, "--profile", "pr", "--fail-on", "LOW")
 
     assert result.exit_code == 1, result.output  # explicit LOW gate beats HIGH preset
 
-
-def _app():
-    from polycheck.cli import app
-    return app

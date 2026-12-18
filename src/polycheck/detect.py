@@ -150,15 +150,19 @@ def _detect_by_file_extension(repo: Path, found: list[Language]) -> None:
     found_slugs = {lang.slug for lang in found}
     seen_ext: set[str] = set()
     for p in iter_source_files(repo, ("*",)):
-        suffix = p.suffix
-        if suffix in seen_ext:
+        if p.suffix in seen_ext:
             continue
-        seen_ext.add(suffix)
-        lang_slug = _EXT_TO_LANG.get(suffix)
-        if lang_slug and lang_slug not in found_slugs:
-            # Find the Language object for this slug
-            for lang in LANGUAGES:
-                if lang.slug == lang_slug:
-                    found.append(lang)
-                    found_slugs.add(lang_slug)
-                    break
+        seen_ext.add(p.suffix)
+        lang = _language_for_ext(p.suffix, found_slugs)
+        if lang is not None:
+            found.append(lang)
+            found_slugs.add(lang.slug)
+
+
+def _language_for_ext(suffix: str, known_slugs: set[str]) -> Language | None:
+    """The Language object for a file extension, when it maps to a
+    language not detected yet."""
+    lang_slug = _EXT_TO_LANG.get(suffix)
+    if not lang_slug or lang_slug in known_slugs:
+        return None
+    return next((lang for lang in LANGUAGES if lang.slug == lang_slug), None)

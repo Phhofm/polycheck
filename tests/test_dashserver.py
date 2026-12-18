@@ -37,6 +37,22 @@ def test_validate_request_explicit_profile_and_name(tmp_path: Path):
     assert profile == "deep"
 
 
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "r"
+    repo.mkdir()
+    return repo
+
+
+def _wait_settled(runner, job, status: str, timeout: float = 5.0) -> None:
+    """Poll until the job reaches status (or the deadline trips)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline and job.status == "running":
+        runner.poll()
+        time.sleep(0.05)
+    assert job.status == status
+
 def test_validate_request_rejects_missing_dir(tmp_path: Path):
     with pytest.raises(ValueError, match="not a directory"):
         validate_scan_request(tmp_path, {"repo_path": str(tmp_path / "nope")})
@@ -49,18 +65,17 @@ def test_validate_request_rejects_file_path(tmp_path: Path):
         validate_scan_request(tmp_path, {"repo_path": str(f)})
 
 
-def test_validate_request_rejects_bad_profile(tmp_path: Path):
-    repo = tmp_path / "r"
-    repo.mkdir()
-    with pytest.raises(ValueError, match="unknown profile"):
-        validate_scan_request(tmp_path, {"repo_path": str(repo), "profile": "ultra"})
-
-
-def test_validate_request_rejects_bad_name(tmp_path: Path):
-    repo = tmp_path / "r"
-    repo.mkdir()
-    with pytest.raises(ValueError, match="invalid project name"):
-        validate_scan_request(tmp_path, {"repo_path": str(repo), "name": "../escape"})
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"profile": "ultra"}, "unknown profile"),
+        ({"name": "../escape"}, "invalid project name"),
+    ],
+)
+def test_validate_request_rejects_bad_options(tmp_path: Path, extra: dict, match: str):
+    payload = {"repo_path": str(_repo(tmp_path)), **extra}
+    with pytest.raises(ValueError, match=match):
+        validate_scan_request(tmp_path, payload)
 
 
 def test_validate_request_allows_repo_inside_projects_root(tmp_path: Path):
@@ -90,14 +105,9 @@ def _fake_builder(script: str):
 def test_job_lifecycle_running_to_done(tmp_path: Path):
     runner = JobRunner(tmp_path, command_builder=_fake_builder(
         "import time; time.sleep(0.3); print('DONE-LINE')"))
-    (tmp_path / "r").mkdir()
-    job = runner.start(tmp_path / "r", "proj", "default")
+    job = runner.start(_repo(tmp_path), "proj", "default")
     assert job.status == "running"
-    deadline = time.time() + 5
-    while time.time() < deadline and job.status == "running":
-        runner.poll()
-        time.sleep(0.05)
-    assert job.status == "done"
+    _wait_settled(runner, job, "done")
     assert job.exit_code == 0
     assert "DONE-LINE" in runner.log_tail(job)
 
@@ -105,13 +115,8 @@ def test_job_lifecycle_running_to_done(tmp_path: Path):
 def test_failed_scan_marks_failed(tmp_path: Path):
     runner = JobRunner(tmp_path, command_builder=_fake_builder(
         "import sys; print('boom-line'); sys.exit(1)"))
-    (tmp_path / "r").mkdir()
-    job = runner.start(tmp_path / "r", "proj", "deep")
-    deadline = time.time() + 5
-    while time.time() < deadline and job.status == "running":
-        runner.poll()
-        time.sleep(0.05)
-    assert job.status == "failed"
+    job = runner.start(_repo(tmp_path), "proj", "deep")
+    _wait_settled(runner, job, "failed")
     assert job.exit_code == 1
     assert "boom-line" in runner.log_tail(job)
 
@@ -135,6 +140,36 @@ def test_job_serialization_for_the_gui(tmp_path: Path):
     assert data["status"] == "running"
     assert "log_tail" in data
 
+
+
+
+def _get_json(url: str, timeout: float = 5.0):
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def _wait_progress(port: int, job_id: str, timeout: float = 5.0) -> dict:
+    """Poll the job's progress until the plan line lands (the child needs
+    a moment to print)."""
+    deadline = time.time() + timeout
+    prog: dict = {"planned": []}
+    while time.time() < deadline and not prog["planned"]:
+        prog = _get_json(f"http://127.0.0.1:{port}/api/jobs/{job_id}/progress")
+        if prog["planned"]:
+            break
+        time.sleep(0.1)
+    return prog
+
+
+def _wait_http_job_done(port: int, job_id: str, timeout: float = 5.0) -> str:
+    """Poll /api/jobs until the job leaves 'running'; returns its status."""
+    deadline = time.time() + timeout
+    status = "running"
+    while time.time() < deadline and status == "running":
+        jobs = _get_json(f"http://127.0.0.1:{port}/api/jobs")["jobs"]
+        status = jobs[0]["status"]
+        time.sleep(0.05)
+    return status
 
 def test_http_gui_end_to_end(tmp_path: Path):
     """The real HTTP server on an ephemeral port: POST a scan, poll the
@@ -165,32 +200,12 @@ def test_http_gui_end_to_end(tmp_path: Path):
         assert body["job"]["project"] == "therepo"
 
         # live progress while the job runs: planned = pending + done
-        # (poll with a deadline — the child needs a moment to print)
-        prog: dict = {"planned": []}
-        deadline = time.time() + 5
-        while time.time() < deadline and not prog["planned"]:
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/api/jobs/{body['job']['id']}/progress",
-                timeout=5,
-            ) as resp:
-                prog = json.loads(resp.read())
-            if prog["planned"]:
-                break
-            time.sleep(0.1)
+        prog = _wait_progress(port, body["job"]["id"])
         assert prog["planned"] == ["alpha", "beta"]
         assert any(d["tool"] == "alpha" for d in prog["done"])
         assert "beta" in prog["pending"]
 
-        deadline = time.time() + 5
-        status = "running"
-        while time.time() < deadline and status == "running":
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/api/jobs", timeout=5
-            ) as resp:
-                jobs = json.loads(resp.read())["jobs"]
-            status = jobs[0]["status"]
-            time.sleep(0.05)
-        assert status == "done"
+        assert _wait_http_job_done(port, body["job"]["id"]) == "done"
 
         # a bad request gets a 400 with the reason
         bad = urllib.request.Request(
@@ -198,14 +213,10 @@ def test_http_gui_end_to_end(tmp_path: Path):
             data=json.dumps({"repo_path": "/does/not/exist"}).encode(),
             headers={"Content-Type": "application/json"},
         )
-        try:
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
             urllib.request.urlopen(bad, timeout=5)
-            raised = False
-        except urllib.error.HTTPError as exc:
-            raised = True
-            assert exc.code == 400
-            assert "not a directory" in json.loads(exc.read())["error"]
-        assert raised
+        assert exc_info.value.code == 400
+        assert "not a directory" in json.loads(exc_info.value.read())["error"]
     finally:
         httpd.shutdown()
 
@@ -267,7 +278,7 @@ def test_progress_from_log_parses_the_live_lines():
     tools = {d["tool"]: d for d in p["done"]}
     assert tools["ruff"]["findings"] == 12 and tools["ruff"]["status"] == "ok"
     assert tools["mypy"]["status"] == "error"
-    assert tools["clippy"]["duration_sec"] == 10.4
+    assert tools["clippy"]["duration_sec"] == pytest.approx(10.4)
     assert p["pending"] == ["govulncheck"]  # planned but not finished yet
 
 
@@ -359,3 +370,27 @@ def test_http_stop_endpoint(tmp_path: Path):
         assert jobs[0]["status"] == "stopped"
     finally:
         httpd.shutdown()
+
+
+def test_running_tool_is_first_unfinished_planned():
+    from polycheck.dashserver import _running_tool
+
+    progress = {"planned": ["a", "b", "c"], "done": [{"tool": "a"}]}
+    assert _running_tool(progress) == "b"
+
+
+def test_running_tool_none_when_all_done():
+    from polycheck.dashserver import _running_tool
+
+    progress = {"planned": ["a"], "done": [{"tool": "a"}]}
+    assert _running_tool(progress) is None
+
+
+def test_elapsed_since_handles_midnight_rollover():
+    from datetime import datetime, timedelta
+
+    from polycheck.dashserver import _elapsed_since
+
+    stamp = (datetime.now() - timedelta(hours=2)).strftime("%H:%M:%S")
+    assert 7100 <= _elapsed_since(stamp) <= 7300
+    assert _elapsed_since("not-a-time") == 0

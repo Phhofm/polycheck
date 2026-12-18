@@ -47,7 +47,7 @@ def test_is_applicable_requires_typescript_source(tmp_path: Path):
 
 def test_is_installed_accepts_npx_fallback(monkeypatch):
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
     assert TsSlopTool().is_installed() is True
@@ -56,11 +56,11 @@ def test_is_installed_accepts_npx_fallback(monkeypatch):
 def test_parses_real_hit_shape(monkeypatch, tmp_path: Path):
     (tmp_path / "service.ts").write_text("x\n")
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/ast-grep" if name == "ast-grep" else None,
     )
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.subprocess.run",
+        "polycheck.tools.astgrep.subprocess.run",
         lambda cmd, **kw: subprocess.CompletedProcess(
             cmd, 1, stdout=json.dumps([_REAL_HIT]), stderr="",
         ),
@@ -82,7 +82,7 @@ def test_parses_real_hit_shape(monkeypatch, tmp_path: Path):
 def test_severity_mapping(monkeypatch, tmp_path: Path):
     (tmp_path / "service.ts").write_text("x\n")
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/ast-grep" if name == "ast-grep" else None,
     )
     payloads = iter(
@@ -93,7 +93,7 @@ def test_severity_mapping(monkeypatch, tmp_path: Path):
     def fake_run(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 1, stdout=next(payloads), stderr="")
 
-    monkeypatch.setattr("polycheck.tools.ts_slop.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.astgrep.subprocess.run", fake_run)
     tool = TsSlopTool()
 
     assert tool.run(tmp_path)[0].severity is Severity.MEDIUM
@@ -105,11 +105,11 @@ def test_severity_mapping(monkeypatch, tmp_path: Path):
 def test_clean_repo_returns_empty(monkeypatch, tmp_path: Path):
     (tmp_path / "service.ts").write_text("export const ok = 1;\n")
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/ast-grep" if name == "ast-grep" else None,
     )
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.subprocess.run",
+        "polycheck.tools.astgrep.subprocess.run",
         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr=""),
     )
 
@@ -119,11 +119,11 @@ def test_clean_repo_returns_empty(monkeypatch, tmp_path: Path):
 def test_non_json_output_raises(monkeypatch, tmp_path: Path):
     (tmp_path / "service.ts").write_text("x\n")
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/ast-grep" if name == "ast-grep" else None,
     )
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.subprocess.run",
+        "polycheck.tools.astgrep.subprocess.run",
         lambda cmd, **kw: subprocess.CompletedProcess(
             cmd, 2, stdout="Error: bad rules", stderr="",
         ),
@@ -138,7 +138,7 @@ def test_npx_fallback_uses_package_name_form(monkeypatch, tmp_path: Path):
     the package explicitly: `npx -p @ast-grep/cli ast-grep`."""
     (tmp_path / "service.ts").write_text("x\n")
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
     captured: dict = {}
@@ -147,7 +147,7 @@ def test_npx_fallback_uses_package_name_form(monkeypatch, tmp_path: Path):
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.ts_slop.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.astgrep.subprocess.run", fake_run)
 
     TsSlopTool().run(tmp_path)
 
@@ -157,14 +157,21 @@ def test_npx_fallback_uses_package_name_form(monkeypatch, tmp_path: Path):
     assert "--json" in captured["cmd"]
 
 
-def test_shipped_rules_file_exists_and_has_only_ts_rules():
+def test_shipped_rules_file_exists_and_covers_ts_and_js():
     import yaml  # noqa: F401 — pyyaml is a runtime dependency
 
-    from polycheck.tools.ts_slop import _rules_path
+    _rules_path = TsSlopTool()._rules_path
 
     docs = list(yaml.safe_load_all(_rules_path().read_text(encoding="utf-8")))
-    assert len(docs) >= 9
-    assert all(d["language"] == "ts" for d in docs)
+    assert len(docs) >= 13
+    # ts rules carry the ts- prefix, the 0.3.46 js variants the js-
+    # prefix (language-agnostic patterns only — TS-syntax rules such as
+    # `as any` have no js counterpart).
+    assert all(
+        (d["language"] == "ts" and d["id"].startswith("ts-"))
+        or (d["language"] == "js" and d["id"].startswith("js-"))
+        for d in docs
+    )
     ids = {d["id"] for d in docs}
     assert {"ts-for-index", "ts-as-unknown-as", "ts-ignore-comment"} <= ids
 
@@ -176,7 +183,7 @@ def test_scan_path_is_relative_so_findings_are_relative(monkeypatch, tmp_path: P
     and baseline fingerprint portability across machines."""
     (tmp_path / "service.ts").write_text("x\n")
     monkeypatch.setattr(
-        "polycheck.tools.ts_slop.shutil.which",
+        "polycheck.tools.astgrep.shutil.which",
         lambda name: "/usr/bin/ast-grep" if name == "ast-grep" else None,
     )
     captured: dict = {}
@@ -185,7 +192,7 @@ def test_scan_path_is_relative_so_findings_are_relative(monkeypatch, tmp_path: P
         captured["cmd"] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
 
-    monkeypatch.setattr("polycheck.tools.ts_slop.subprocess.run", fake_run)
+    monkeypatch.setattr("polycheck.tools.astgrep.subprocess.run", fake_run)
 
     TsSlopTool().run(tmp_path)
 

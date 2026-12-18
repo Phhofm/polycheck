@@ -267,18 +267,17 @@ def test_init_writes_reviewer_agents_for_all_hosts(tmp_path: Path, monkeypatch):
     result = CliRunner().invoke(app, ["init", "--host", "all", "--scope", "project", "--yes"])
     assert result.exit_code == 0, result.output
 
-    kilo_agent = tmp_path / ".kilo" / "agent" / "polycheck-reviewer.md"
-    opencode_agent = tmp_path / ".opencode" / "agents" / "polycheck-reviewer.md"
-    claude_agent = tmp_path / ".claude" / "agents" / "polycheck-reviewer.md"
-    for agent in (kilo_agent, opencode_agent, claude_agent):
+    agents = [tmp_path / host / sub / "polycheck-reviewer.md" for host, sub in (
+        (".kilo", "agent"), (".opencode", "agents"), (".claude", "agents"),
+    )]
+    for agent in agents:
         assert agent.exists(), agent
 
-    body = kilo_agent.read_text(encoding="utf-8")
-    assert "mode: subagent" in body
-    assert "polycheck-review-checklist.md" in body
-    assert "REAL BUG" in body and "FALSE POSITIVE" in body
-    assert "suppress:" in body
-    claude_body = claude_agent.read_text(encoding="utf-8")
+    body = agents[0].read_text(encoding="utf-8")
+    for token in ("mode: subagent", "polycheck-review-checklist.md",
+                  "REAL BUG", "FALSE POSITIVE", "suppress:"):
+        assert token in body, token
+    claude_body = agents[2].read_text(encoding="utf-8")
     assert "name: polycheck-reviewer" in claude_body
     assert "tools:" in claude_body
 

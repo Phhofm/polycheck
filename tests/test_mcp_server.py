@@ -31,6 +31,20 @@ class _RunnerStub:
 
 
 
+
+
+def _runner_returning(findings: list, results: list):
+    """A Runner subclass whose run() returns the given outputs."""
+    class _FakeRunner(_RunnerStub):
+        def __init__(self, repo, config):
+            self.repo = repo
+            self.config = config
+
+        def run(self, parallel=False, tools=None, profile=None):
+            return list(findings), list(results)
+
+    return _FakeRunner
+
 def test_handle_polycheck_writes_reports_and_session(tmp_path: Path, monkeypatch):
     from polycheck import mcp_server
 
@@ -46,15 +60,8 @@ def test_handle_polycheck_writes_reports_and_session(tmp_path: Path, monkeypatch
     )
     result = ToolResult(tool="ruff", status="ok", findings=[finding], duration_sec=0.1)
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [finding], [result]
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([finding], [result])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -80,15 +87,8 @@ def test_handle_polycheck_writes_reports_and_session(tmp_path: Path, monkeypatch
 def test_handle_polycheck_partial_scan_needs_user_input(tmp_path: Path, monkeypatch):
     from polycheck import mcp_server
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [], []
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([], [])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -126,15 +126,8 @@ def test_handle_polycheck_partial_scan_needs_user_input(tmp_path: Path, monkeypa
 def test_handle_polycheck_returns_completed_when_no_findings_and_full_coverage(tmp_path: Path, monkeypatch):
     from polycheck import mcp_server
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [], []
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([], [])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -161,15 +154,8 @@ def test_handle_polycheck_rejects_escaping_report_dir(tmp_path: Path, monkeypatc
         "output:\n  report_dir: ../outside\n", encoding="utf-8"
     )
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [], []
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([], [])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -202,15 +188,8 @@ def test_audit_run_returns_dependency_context_and_json_resource(tmp_path: Path, 
     )
     result = ToolResult(tool="ruff", status="ok", findings=[finding], duration_sec=0.1)
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [finding], [result]
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([finding], [result])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -329,15 +308,8 @@ def test_handle_polycheck_emits_progress_phases(tmp_path: Path, monkeypatch):
     )
     result = ToolResult(tool="stub", status="ok", findings=[finding], duration_sec=0.1)
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [finding], [result]
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([finding], [result])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -359,8 +331,9 @@ def test_handle_polycheck_emits_progress_phases(tmp_path: Path, monkeypatch):
     assert len(phases) >= 3
     floats = [p for p, _ in phases]
     assert floats == sorted(floats)
-    assert any("scan" in (msg or "") for _, msg in phases)
-    assert any("report" in (msg or "") for _, msg in phases)
+    messages = " ".join(msg or "" for _, msg in phases)
+    assert "scan" in messages
+    assert "report" in messages
 
 
 def test_call_tool_sends_progress_notifications(monkeypatch):
@@ -443,15 +416,8 @@ def test_diff_param_reports_only_new_findings(tmp_path: Path, monkeypatch):
     )
     result = ToolResult(tool="stub", status="ok", findings=[finding, new_finding], duration_sec=0.1)
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [finding, new_finding], [result]
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([finding, new_finding], [result])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -488,15 +454,8 @@ def test_diff_param_without_baseline_reports_all_with_note(tmp_path: Path, monke
     )
     result = ToolResult(tool="stub", status="ok", findings=[finding], duration_sec=0.1)
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [finding], [result]
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([finding], [result])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -612,7 +571,7 @@ def test_handle_polycheck_pr_profile_scopes_to_changed_files(
     f_changed, r_changed = _mk("stub", "CHANGED", "b.py")
     f_untouched, r_untouched = _mk("stub", "UNTOUCHED", "a.py")
 
-    class _FakeRunner(_RunnerStub):
+    class _ProfileRunner(_RunnerStub):
         def __init__(self, repo, config):
             self.repo = repo
             self.config = config
@@ -622,7 +581,7 @@ def test_handle_polycheck_pr_profile_scopes_to_changed_files(
             assert profile is not None and profile.name == "pr"
             return [f_changed, f_untouched], [r_changed, r_untouched]
 
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    monkeypatch.setattr(mcp_server, "Runner", _ProfileRunner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",
@@ -671,15 +630,8 @@ def test_setup_resource_is_listed_and_readable():
 def test_polycheck_run_response_carries_profile_guidance(tmp_path: Path, monkeypatch):
     from polycheck import mcp_server
 
-    class _FakeRunner(_RunnerStub):
-        def __init__(self, repo, config):
-            self.repo = repo
-            self.config = config
-
-        def run(self, parallel=False, tools=None, profile=None):
-            return [], []
-
-    monkeypatch.setattr(mcp_server, "Runner", _FakeRunner)
+    fake_runner = _runner_returning([], [])
+    monkeypatch.setattr(mcp_server, "Runner", fake_runner)
     monkeypatch.setattr(
         mcp_server,
         "_dependency_check",

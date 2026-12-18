@@ -20,7 +20,13 @@ import tempfile
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import EXCLUDED_DIRS, Tool
+from .base import EXCLUDED_DIRS, Tool, guard_exit
+from .ghrelease import linux_arch_known, release_install
+
+# gitleaks names its release assets x64, not amd64 - without this map
+# the verified download refused with "no release asset"
+# (harness container test, 2026-11-28).
+GITLEAKS_ARCH_MAP = {"x86_64": "x64", "aarch64": "arm64"}
 
 _ALLOWLIST = "\n".join(
     f"    '''{re.escape(d)}/'''," for d in sorted(EXCLUDED_DIRS)
@@ -90,40 +96,19 @@ class GitleaksTool(Tool):
 
     def can_auto_install(self) -> bool:
         # gitleaks releases ship gitleaks_<v>_checksums.txt, so the
-        # verified-or-refused download path applies on Linux.
-        return self._asset_slug() is not None
-
-    def _asset_slug(self) -> tuple[str, str] | None:
-        import platform
-
-        if platform.system() != "Linux":
-            return None
-        machine = platform.machine().lower()
-        arch = {"x86_64": "x64", "aarch64": "arm64"}.get(machine)
-        return ("linux", arch) if arch else None
+        # verified-or-refused download path applies on Linux. gitleaks
+        # names its assets x64, not amd64 - without this map the
+        # verified download refused with "no release asset"
+        # (harness container test, 2026-11-28).
+        return linux_arch_known(GITLEAKS_ARCH_MAP)
 
     def install(self) -> tuple[bool, str]:
-        if self.is_installed():
-            return True, "gitleaks is already installed"
-        slug = self._asset_slug()
-        if slug is None:
-            return False, (
-                "no verified GitHub-release install for this platform - "
-                "install manually: brew install gitleaks (macOS) or fetch "
-                "a binary from https://github.com/gitleaks/gitleaks/releases"
-            )
-        from .ghrelease import install_github_release
-
-        return install_github_release(
+        return release_install(
             "gitleaks/gitleaks",
             "gitleaks_{version}_linux_{arch}.tar.gz",
             "gitleaks_{version}_checksums.txt",
             "gitleaks",
-            Path.home() / ".local" / "bin",
-            # gitleaks names its assets x64, not amd64 - without this map
-            # the verified download refused with "no release asset"
-            # (harness container test, 2026-11-28).
-            arch_map={"x86_64": "x64", "aarch64": "arm64"},
+            arch_map=GITLEAKS_ARCH_MAP,
         )
 
     def is_applicable(self, repo: Path) -> bool:
@@ -159,9 +144,7 @@ class GitleaksTool(Tool):
             # Exit 1 = leaks found, 0 = clean. Anything else is a real
             # failure — surface it so the runner reports an error instead
             # of silently reporting "no findings".
-            if out.returncode not in (0, 1):
-                detail = (out.stderr or out.stdout).strip()[:200]
-                raise RuntimeError(f"gitleaks exited {out.returncode}: {detail}")
+            guard_exit(self.name, out, (0, 1))
             if not report_path.exists():
                 return []
             try:

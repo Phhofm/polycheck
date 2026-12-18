@@ -1,12 +1,49 @@
 # Changelog
 
+## 0.3.46 - 2026-12-18
+
+Added — detection expansion + score v1.2 + docs overhaul:
+
+  * **TigerStyle rule pack** (`tiger-style`): TigerBeetle's coding
+    standard as an ast-grep rule pack — compound conditions (3+
+    operands), compound assertions (Python), Rust `.unwrap()` unhandled
+    errors, Java empty catch / `printStackTrace`. Languages: python,
+    ts, js, go, rust, java.
+  * **JavaScript slop coverage**: `ts-slop` now scans `.js`/`.mjs`/
+    `.cjs`/`.jsx` with `language: js` variants of the language-agnostic
+    rules (verified gap: identical slop in .ts was flagged, in .js was not).
+  * **TS/JS slop batch A**: 9 pattern classes × ts+js = 18 rules ported
+    from SlopCodeBench (bool-comparison, pointless-bool-cast,
+    redundant-bool-ternary, ternary-same-value, if-pass-else-action,
+    catch-sentinel-return, bare-reraise, unnecessary-lambda).
+  * **Skeleton-test rules** (`test-slop`): `assert True` tests and bare
+    `pytest.raises(Exception)` without `match=`.
+  * **PMD adapter (Java)**: PMD 7 `errorprone` category; manual install
+    only (no per-asset checksum → verified-or-refused contract).
+  * **Score v1.2**: LOW carries density weight (LOW×0.1, INFO×0.05) —
+    a million unbaselined LOW findings no longer score 99 behind the
+    cap; the 99-cap, severity caps, and triviality cap stay. A single
+    LOW in a large repo still cannot reach 100.
+  * **Severity + triviality caps on the rating** (unreleased since the
+    0.3.45 tree): an open CRITICAL caps at 49 (D), an open HIGH at 89
+    (B), any open finding at 99, and repos below 100 source lines cap
+    at B — density dilution must not promote open work, and a
+    near-empty codebase must not earn a perfect rating.
+  * **GUI progress panel**: current tool + elapsed time in the live view.
+  * **Dashboard URL aliases** and runtime-lane notes in README/DOCS.
+  * **README + DOCS overhaul**: architecture diagram, feature table,
+    0.3.46 quickstart, full 34-tool matrix (tiger-style + pmd rows),
+    dashboard CLI verbs documented.
+
+Validation: 469 unit tests pass, ruff + mypy clean, verify-tools all
+seed expectations ok.
+
 ## 0.3.45 - 2026-12-16
 
 Fixed — the projects back link 404'd: the dashboard lives in a project
 subdirectory, so the relative link pointed at `<project>/index.html`
 instead of the root's index. Back link now targets `../index.html`
 (verified: the resolved URL serves the projects index).
-
 
 ## 0.3.44 - 2026-12-16
 
@@ -35,7 +72,6 @@ Validation:
     score density math incl. the unknown-LOC case)
   * ruff + mypy clean
 
-
 ## 0.3.43 - 2026-12-16
 
 Added — **navigation + depth in the project dashboard** (Philip's GUI feedback
@@ -60,7 +96,6 @@ Validation:
     parent index, doc_url in snapshots, job stop lifecycle, stop HTTP
     endpoint)
   * ruff + mypy clean
-
 
 ## 0.3.42 - 2026-12-16
 
@@ -91,7 +126,6 @@ Validation:
     counter)
   * ruff + mypy clean
 
-
 ## 0.3.41 - 2026-12-16
 
 Fixed — GUI field-test findings from the first real end-to-end use:
@@ -116,7 +150,6 @@ Validation:
   * 425 unit tests pass; ruff + mypy clean
   * verified live with Playwright: browse → navigate → filter →
     select → scan → per-tool PENDING→✓ progress card
-
 
 ## 0.3.40 - 2026-12-16
 
@@ -146,7 +179,6 @@ Validation:
     markers)
   * ruff + mypy clean
 
-
 ## 0.3.39 - 2026-12-16
 
 Added — **folder browser in the GUI** ("select a folder on my PC"):
@@ -168,7 +200,6 @@ Validation:
   * 423 unit tests pass (3 new: browse listing with hidden/file
     filtering, parent navigation, missing-path errors)
   * ruff + mypy clean
-
 
 ## 0.3.38 - 2026-12-16
 
@@ -199,7 +230,6 @@ Validation:
     and recursion guards, job lifecycle, one-at-a-time guard, HTTP
     end-to-end on an ephemeral port with a 400-on-bad-request check)
   * ruff + mypy clean
-
 
 ## 0.3.37 - 2026-12-16
 
@@ -232,7 +262,6 @@ Validation:
   * 406 unit tests pass (11 new: history snapshots, fingerprint
     deltas, dashboard generation, CLI command, report ingestion)
   * ruff + mypy clean on the new modules
-
 
 ## 0.3.36 - 2026-12-16
 
@@ -339,7 +368,6 @@ the seeded defect stays detected under it. Deterministic latency beats
 adaptive fetches.
 
 ## 0.3.32 (2026-12-02)
-## 0.3.32 (2026-12-02)
 
 Added — **`docs-drift` adapter: README/DOCS claims verified against
 the repository** (mechanizes the doc-drift fixes Philip did by hand
@@ -374,7 +402,6 @@ client's SFCs were invisible to the fleet):
   * `vue` language detection added to `detect.py` (.vue anywhere).
 
 ## 0.3.30 (2026-12-01)
-## 0.3.30 (2026-12-01)
 
 Added — **per-tool severity breakdown in the reports** (triggered by
 the ionic-vue-new scan-report review: the tool table said 1.205
@@ -389,7 +416,6 @@ post-dedupe, silently mixed):
   * Markdown report: the tool-execution table gained C/H/M/L columns
     and counts from the post-dedupe truth.
 
-## 0.3.29 (2026-11-30)
 ## 0.3.29 (2026-11-30)
 
 Added — **`test-slop` adapter: the assertion-less test verifier**
@@ -429,7 +455,6 @@ sonarless 25 → 17, zizmor 1 → 0, deptry 11 → 10):
     shapers, essential CLI orchestration, race-handling state
     machines) — each documented in DEVELOPMENT.md.
 
-## 0.3.27 (2026-11-30)
 ## 0.3.27 (2026-11-30)
 
 Fixed — **nested node_modules flooded markdownlint reports** (external
@@ -653,7 +678,7 @@ Added — MCP readiness parity and structured install failures:
 
 Added — scan coverage and per-profile setup plans: a report can no
 longer present an incomplete profile as complete, and an agent can ask
-what to install *before* burning a scan (found by the
+what to install _before_ burning a scan (found by the
 heart-nerve_trainner live test, where a deep run silently omitted
 SonarQube because sonarless was not installed — the report footer was
 the only hint):
@@ -681,7 +706,7 @@ the only hint):
     installed sonarless was reported as missing for months because the
     adapter only probed `shutil.which` (live test 2026-11-27: Docker
     was healthy the whole time, the CLI was simply unreachable by
-    name). The adapter now resolves the CLI from PATH *or*
+    name). The adapter now resolves the CLI from PATH _or_
     `~/.sonarless/sonarless` and invokes the absolute path, so a
     PATH-less install scans instead of silently vanishing from the
     deep profile.

@@ -215,27 +215,20 @@ def test_markdown_report_shows_metrics(tmp_path: Path):
 # --- portable npx/npm spawning (0.3.8, windows CI finding) -------------------
 
 
-def test_npx_command_routes_through_cmd_exe_on_windows(monkeypatch):
+@pytest.mark.parametrize(
+    ("binary", "posix_argv"),
+    [("npx", ["npx"]), ("npm", ["npm"])],
+)
+def test_npm_shims_route_through_cmd_exe_on_windows(monkeypatch, binary, posix_argv):
     """Windows: npm's shims are .cmd files CreateProcess cannot execute
     directly (WinError 2 in the smoke test) — route through cmd.exe."""
     import os
 
-    from polycheck.tools.base import npx_command
+    from polycheck.tools.base import npm_command, npx_command
 
+    command = {"npx": npx_command, "npm": npm_command}[binary]
     monkeypatch.setattr(os, "name", "nt")
-    assert npx_command() == ["cmd", "/c", "npx"]
-
+    assert command() == ["cmd", "/c", binary]
     monkeypatch.setattr(os, "name", "posix")
-    assert npx_command() == ["npx"]
-
-
-def test_npm_command_routes_through_cmd_exe_on_windows(monkeypatch):
-    import os
-
-    from polycheck.tools.base import npm_command
-
-    monkeypatch.setattr(os, "name", "nt")
-    assert npm_command() == ["cmd", "/c", "npm"]
-
-    monkeypatch.setattr(os, "name", "posix")
+    assert command() == posix_argv
     assert npm_command() == ["npm"]

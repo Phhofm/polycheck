@@ -22,7 +22,7 @@ from .base import Tool, iter_source_files
 
 _LOC = re.compile(r"^\s*┌─\s*(?P<file>[^:]+):(?P<line>\d+)(?::(?P<col>\d+))?\s*$")
 _SLOP = re.compile(r"^warning\[(?P<rule>[^\]]+)\]:\s*(?P<msg>.*)$")
-_EROSION = re.compile(r"^erosion: function `(?P<name>[^`]+)` exceeds (?P<kind>cognitive )?complexity threshold")
+_EROSION = re.compile(r"^(?:cog_)?erosion: function `(?P<name>[^`]+)` exceeds (?P<kind>cognitive )?complexity threshold")
 _DUP = re.compile(r"^duplicate-structure: duplicated block \((?P<lines>\d+) lines, (?P<n>\d+) instances\)")
 _METRIC = re.compile(r"^=\s*(?P<kind>cognitive complexity|complexity): (?P<value>\d+)")
 
@@ -124,37 +124,40 @@ class ScbCheckTool(Tool):
             return True
         return False
 
+    _PENDING_MAKERS = (
+        (_SLOP, "_slop_pending"),
+        (_EROSION, "_erosion_pending"),
+        (_DUP, "_dup_pending"),
+    )
+
     def _parse(self, text: str) -> list[Finding]:
         findings: list[Finding] = []
         pending: dict | None = None
-
-        def flush() -> None:
-            nonlocal pending
-            if pending and pending.get("file"):
-                findings.append(self._finding(**pending))
-            pending = None
-
         for raw in text.splitlines():
-            # if/elif chain instead of match-then-continue: the old shape
-            # ended every branch in a redundant `continue` (S3626).
-            if m := _SLOP.match(raw):
-                flush()
-                pending = self._slop_pending(m)
-            elif m := _EROSION.match(raw):
-                flush()
-                pending = self._erosion_pending(m)
-            elif m := _DUP.match(raw):
-                flush()
-                pending = self._dup_pending(m)
-            elif loc := _LOC.match(raw):
-                self._attach_location(pending, loc)
-
-            elif m := _METRIC.match(raw):
-                if self._complete_metric(pending, m):
-                    flush()
-
-        flush()
+            pending = self._advance(raw, pending, findings)
+        self._flush(pending, findings)
         return findings
+
+    def _flush(self, pending: dict | None, findings: list) -> None:
+        if pending and pending.get("file"):
+            findings.append(self._finding(**pending))
+
+    def _advance(
+        self, raw: str, pending: dict | None, findings: list,
+    ) -> dict | None:
+        """One output line against the pending finding: a new finding
+        kind flushes the old, location/metric lines enrich it."""
+        for pattern, maker_name in self._PENDING_MAKERS:
+            m = pattern.match(raw)
+            if m:
+                self._flush(pending, findings)
+                return getattr(self, maker_name)(m)
+        if loc := _LOC.match(raw):
+            self._attach_location(pending, loc)
+        elif m := _METRIC.match(raw):
+            if self._complete_metric(pending, m):
+                self._flush(pending, findings)
+        return pending
 
     @staticmethod
     def _finding(**kw) -> Finding:

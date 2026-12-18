@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command
+from .base import PKG_MARKERS, Tool, discover_subpackages, npm_bin_available, npx_command
 
 
 class DepcheckTool(Tool):
@@ -29,7 +29,7 @@ class DepcheckTool(Tool):
         return "no package.json (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
-        if shutil.which("depcheck") is None and shutil.which("npx") is None:
+        if not npm_bin_available("depcheck"):
             return []
         # depcheck's JSON output is unstable across versions, so we
         # use text. -q makes it print only findings. Prefer the local
@@ -73,18 +73,31 @@ class DepcheckTool(Tool):
         current: str | None = None
         for raw in text.splitlines():
             line = raw.strip()
-            if line.startswith("Missing dependenc"):
-                current = "Missing"
+            section = cls._section(line)
+            if section:
+                current = section
                 continue
-            if line.startswith(("Unused dependenc", "Unused devDependenc")):
-                current = "Unused"
-                continue
-            m = re.match(r"^\*\s*(.+)$", line)
-            if current and m:
-                findings.append(cls._dep_finding(current, m.group(1).strip(), line))
-                continue
-            # Legacy one-line format: "Missing: pkg" / "Unused: pkg".
-            m = re.match(r"^(Missing|Unused):\s*(.+)$", line)
-            if m:
-                findings.append(cls._dep_finding(m.group(1), m.group(2), line))
+            finding = cls._line_finding(line, current)
+            if finding:
+                findings.append(finding)
         return findings
+
+    @staticmethod
+    def _section(line: str) -> str | None:
+        """The section a heading line switches to; None otherwise."""
+        if line.startswith("Missing dependenc"):
+            return "Missing"
+        if line.startswith(("Unused dependenc", "Unused devDependenc")):
+            return "Unused"
+        return None
+
+    @classmethod
+    def _line_finding(cls, line: str, current: str | None) -> Finding | None:
+        bullet = re.match(r"^\*\s*(.+)$", line)
+        if current and bullet:
+            return cls._dep_finding(current, bullet.group(1).strip(), line)
+        # Legacy one-line format: "Missing: pkg" / "Unused: pkg".
+        legacy = re.match(r"^(Missing|Unused):\s*(.+)$", line)
+        if legacy:
+            return cls._dep_finding(legacy.group(1), legacy.group(2), line)
+        return None

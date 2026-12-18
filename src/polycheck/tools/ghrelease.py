@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import platform
+import shutil
 import tarfile
 from pathlib import Path
 
@@ -32,6 +33,52 @@ def _linux_slug() -> tuple[str, str]:
     """(arch-slug, machine) for the running interpreter, Linux-only."""
     machine = platform.machine().lower()
     return machine, machine
+
+
+def linux_arch_known(arch_map: dict[str, str] | None = None) -> bool:
+    """True on Linux when the machine arch is in ``arch_map`` (or the
+    default map) — the can_auto_install gate of the release adapters."""
+    if platform.system() != "Linux":
+        return False
+    return platform.machine().lower() in (
+        arch_map or {"x86_64": "amd64", "aarch64": "arm64"}
+    )
+
+
+def release_install(
+    repo_slug: str,
+    asset_template: str,
+    checksum_template: str | None,
+    binary_name: str,
+    arch_map: dict[str, str] | None = None,
+) -> tuple[bool, str]:
+    """Shared adapter install flow for the GitHub-release adapters
+    (hadolint, actionlint, gitleaks): the already-installed short-circuit,
+    the Linux/known-arch guard with the manual hint, then the verified
+    download into ``~/.local/bin``."""
+    if shutil.which(binary_name):
+        return True, f"{binary_name} is already installed"
+    arch = (
+        (arch_map or {"x86_64": "amd64", "aarch64": "arm64"}).get(
+            platform.machine().lower()
+        )
+        if platform.system() == "Linux"
+        else None
+    )
+    if arch is None:
+        return False, (
+            "no verified GitHub-release install for this platform - "
+            f"install manually: brew install {binary_name} (macOS) or fetch "
+            f"a binary from https://github.com/{repo_slug}/releases"
+        )
+    return install_github_release(
+        repo_slug,
+        asset_template,
+        checksum_template,
+        binary_name,
+        Path.home() / ".local" / "bin",
+        arch_map=arch_map,
+    )
 
 
 def _sha256(data: bytes) -> str:
@@ -129,57 +176,13 @@ def install_github_release(
     # Per-tool arch naming: gitleaks says x64, actionlint says amd64 -
     # callers that need a different mapping pass their own.
     arch = (arch_map or {"x86_64": "amd64", "aarch64": "arm64"}).get(machine, machine)
-    try:
-        release = requests.get(
-            f"{_GITHUB_API}/repos/{owner_repo}/releases/latest",
-            timeout=timeout,
-        )
-        release.raise_for_status()
-        data = release.json()
-    except requests.RequestException as exc:
-        return False, f"{binary_name}: release lookup failed: {exc}"
-
-    tag = str(data.get("tag_name", "")).lstrip("v")
-    fmt = {"version": tag, "arch": arch, "os": "linux"}
-    asset_name = asset_template.format(**fmt)
-
-    assets = {
-        a["name"]: a["browser_download_url"] for a in data.get("assets", [])
-    }
-    asset_url = assets.get(asset_name)
-    if not asset_url:
-        return False, (
-            f"{binary_name}: no release asset '{asset_name}' in {tag} "
-            f"(available: {', '.join(sorted(assets))[:200]})"
-        )
-
-    checksum_bytes, checksum_name, checksum_error = _fetch_checksum_bytes(
-        checksum_template, fmt, assets, binary_name, timeout
+    downloaded = _download_verified(
+        owner_repo, asset_template, checksum_template, binary_name, arch, timeout
     )
-    if checksum_error:
-        return False, checksum_error
+    if isinstance(downloaded, str):
+        return False, downloaded
 
-    try:
-        asset_resp = requests.get(asset_url, timeout=timeout)
-        asset_resp.raise_for_status()
-        payload = asset_resp.content
-    except requests.RequestException as exc:
-        return False, f"{binary_name}: asset download failed: {exc}"
-
-    if checksum_bytes is not None:
-        digest = _sha256(payload)
-        if not _checksum_matches(checksum_bytes, asset_name, digest):
-            return False, (
-                f"{binary_name}: SHA-256 mismatch against {checksum_name} - "
-                "refusing to install a possibly tampered binary"
-            )
-    else:
-        return False, (
-            f"{binary_name}: {tag} publishes no checksum for '{asset_name}' "
-            "- refusing to install an unverified binary; install manually "
-            f"from {asset_url}"
-        )
-
+    payload, asset_name, checksum_bytes, tag = downloaded
     binary, extract_error = _extract_binary_from_archive(
         payload, asset_name, binary_name
     )
@@ -192,3 +195,94 @@ def install_github_release(
     target.chmod(0o755)
     note = "sha256 verified" if checksum_bytes is not None else "unverified"
     return True, f"{binary_name} {tag} installed to {target} ({note})"
+
+
+def _release_assets(
+    owner_repo: str, timeout: int,
+) -> tuple[dict, str] | str:
+    """(assets-by-name, tag) for the latest release; an error message on
+    lookup failure."""
+    try:
+        release = requests.get(
+            f"{_GITHUB_API}/repos/{owner_repo}/releases/latest",
+            timeout=timeout,
+        )
+        release.raise_for_status()
+        data = release.json()
+    except requests.RequestException as exc:
+        return f"release lookup failed: {exc}"
+    assets = {
+        a["name"]: a["browser_download_url"] for a in data.get("assets", [])
+    }
+    return assets, str(data.get("tag_name", "")).lstrip("v")
+
+
+def _download_verified(
+    owner_repo: str,
+    asset_template: str,
+    checksum_template: str | None,
+    binary_name: str,
+    arch: str,
+    timeout: int,
+) -> tuple[bytes, str, bytes | None, str] | str:
+    """Fetch the release asset and enforce the verified-or-refused rule.
+    Returns (payload, asset_name, checksum_bytes, tag) or an error
+    message."""
+    looked_up = _release_assets(owner_repo, timeout)
+    if isinstance(looked_up, str):
+        return f"{binary_name}: {looked_up}"
+    assets, tag = looked_up
+
+    fmt = {"version": tag, "arch": arch, "os": "linux"}
+    asset_name = asset_template.format(**fmt)
+    asset_url = assets.get(asset_name)
+    if not asset_url:
+        return (
+            f"{binary_name}: no release asset '{asset_name}' in {tag} "
+            f"(available: {', '.join(sorted(assets))[:200]})"
+        )
+
+    checksum_bytes, checksum_name, checksum_error = _fetch_checksum_bytes(
+        checksum_template, fmt, assets, binary_name, timeout
+    )
+    if checksum_error:
+        return checksum_error
+
+    try:
+        asset_resp = requests.get(asset_url, timeout=timeout)
+        asset_resp.raise_for_status()
+        payload = asset_resp.content
+    except requests.RequestException as exc:
+        return f"{binary_name}: asset download failed: {exc}"
+
+    verified = _verify_payload(
+        payload, checksum_bytes, checksum_name, asset_name, asset_url,
+        tag, binary_name,
+    )
+    if isinstance(verified, str):
+        return verified
+    return payload, asset_name, checksum_bytes, tag
+
+
+def _verify_payload(
+    payload: bytes,
+    checksum_bytes: bytes | None,
+    checksum_name: str | None,
+    asset_name: str,
+    asset_url: str,
+    tag: str,
+    binary_name: str,
+) -> bool | str:
+    """True when the payload is verified; an error message when refused."""
+    if checksum_bytes is None:
+        return (
+            f"{binary_name}: {tag} publishes no checksum for '{asset_name}' "
+            "- refusing to install an unverified binary; install manually "
+            f"from {asset_url}"
+        )
+    if not _checksum_matches(checksum_bytes, asset_name, _sha256(payload)):
+        return (
+            f"{binary_name}: SHA-256 mismatch against {checksum_name} - "
+            "refusing to install a possibly tampered binary"
+        )
+    return True

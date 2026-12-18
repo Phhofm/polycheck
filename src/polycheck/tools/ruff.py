@@ -6,11 +6,10 @@ ruff emits JSON when given ``--output-format=json``. Each item has
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, run_tool
+from .base import Tool, json_output, run_tool
 
 # Bug-shaped rules that survive the default MEDIUM severity filter:
 # F821 undefined name and F811 redefinition break at runtime.
@@ -46,10 +45,7 @@ class RuffTool(Tool):
         out = run_tool(cmd, repo, tool=self.name, ok_codes=(0, 1), timeout=300)
         if not out.stdout.strip():
             return []
-        try:
-            items = json.loads(out.stdout)
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"{self.name}: invalid JSON output: {e}") from e
+        items = json_output(out.stdout, self.name)
 
         findings: list[Finding] = []
         for item in items:

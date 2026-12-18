@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, guard_exit
 
 _SEVERITY_MAP = {"error": Severity.HIGH, "warning": Severity.MEDIUM}
 
@@ -36,9 +36,7 @@ class GolangciLintTool(Tool):
         return (repo / "go.mod").exists()
 
     def not_applicable_reason(self, repo: Path) -> str | None:
-        if self.is_applicable(repo):
-            return None
-        return "no go.mod (no Go module)"
+        return self._not_applicable(repo, "no go.mod (no Go module)")
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which(self.binary) is None:
@@ -51,44 +49,45 @@ class GolangciLintTool(Tool):
             timeout=600,
         )
         findings = self._parse_stdout(out.stdout or "")
-        if out.returncode not in (0, 1) and not findings:
-            detail = (out.stderr or out.stdout).strip()[:200]
-            raise RuntimeError(f"golangci-lint exited {out.returncode}: {detail}")
+        guard_exit(self.name, out, (0, 1), findings)
         return findings
 
     def _parse_stdout(self, stdout: str) -> list[Finding]:
         """Decode the first JSON document; the trailing summary text is
         display output and stops the incremental decode."""
-        decoder = json.JSONDecoder()
+        doc = self._leading_json(stdout)
+        if doc is None:
+            return []
+        return [self._issue_finding(issue) for issue in doc.get("Issues") or []]
+
+    @staticmethod
+    def _leading_json(stdout: str) -> dict | None:
+        """The first decoded JSON document when it is an object."""
         text = stdout.strip()
         if not text:
-            return []
+            return None
         try:
-            doc, _ = decoder.raw_decode(text)
+            doc, _ = json.JSONDecoder().raw_decode(text)
         except json.JSONDecodeError:
-            return []
-        if not isinstance(doc, dict):
-            return []
-        findings: list[Finding] = []
-        for issue in doc.get("Issues") or []:
-            pos = issue.get("Pos") or {}
-            severity = _SEVERITY_MAP.get(
-                (issue.get("Severity") or "").lower(), Severity.MEDIUM
-            )
-            findings.append(
-                Finding(
-                    tool=self.name,
-                    rule=issue.get("FromLinter") or "golangci-lint",
-                    severity=severity,
-                    category=self.category,
-                    message=(issue.get("Text") or "").split("\n")[0],
-                    file=pos.get("Filename"),
-                    line=pos.get("Line") or 0,
-                    column=pos.get("Column") or 0,
-                    fixable=False,
-                    fix_command=None,
-                    doc_url=None,
-                    raw=issue,
-                )
-            )
-        return findings
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    def _issue_finding(self, issue: dict) -> Finding:
+        pos = issue.get("Pos") or {}
+        severity = _SEVERITY_MAP.get(
+            (issue.get("Severity") or "").lower(), Severity.MEDIUM
+        )
+        return Finding(
+            tool=self.name,
+            rule=issue.get("FromLinter") or "golangci-lint",
+            severity=severity,
+            category=self.category,
+            message=(issue.get("Text") or "").split("\n")[0],
+            file=pos.get("Filename"),
+            line=pos.get("Line") or 0,
+            column=pos.get("Column") or 0,
+            fixable=False,
+            fix_command=None,
+            doc_url=None,
+            raw=issue,
+        )

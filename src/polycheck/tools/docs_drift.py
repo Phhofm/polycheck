@@ -26,7 +26,7 @@ from .base import EXCLUDED_DIRS, Tool
 
 _MD_FILES = ("README.md", "DOCS.md")
 _PATH_RE = re.compile(
-    r"`(?P<path>[A-Za-z0-9_][A-Za-z0-9_./-]*/[A-Za-z0-9_.-]+\.(?:py|md|json|ya?ml|toml|sh|tsx?|js|html|txt))`"
+    r"`(?P<path>\w[\w./-]*/[\w.-]+\.(?:py|md|json|ya?ml|toml|sh|tsx?|js|html|txt))`"
 )
 _VERSION_RE = re.compile(r"version-(?P<v>\d+\.\d+\.\d+)")
 _EXTENSIONS = (".py", ".md", ".json", ".yml", ".yaml", ".toml", ".sh", ".ts", ".js", ".html", ".txt")

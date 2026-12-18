@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -137,8 +138,8 @@ def test_both_cli_layouts_tried(monkeypatch, tmp_path: Path):
     def fake_run(argv, **kwargs):
         calls.append(argv)
         if "audit" in argv:  # 0.23- layout rejects the subcommand
-            return _FakeOut(2, "", "")
-        return _FakeOut(0, json.dumps(_REPORT), "")
+            return subprocess.CompletedProcess(["fake"], 2, stdout="", stderr="")
+        return subprocess.CompletedProcess(["fake"], 0, stdout=json.dumps(_REPORT), stderr="")
 
     monkeypatch.setattr("polycheck.tools.cargo_audit.subprocess.run", fake_run)
     findings = CargoAuditTool().run(tmp_path)
@@ -148,18 +149,12 @@ def test_both_cli_layouts_tried(monkeypatch, tmp_path: Path):
 
 def test_no_json_from_any_layout_raises(monkeypatch, tmp_path: Path):
     def fake_run(argv, **kwargs):
-        return _FakeOut(2, "", "error: unexpected argument found")
+        return subprocess.CompletedProcess(["fake"], 2, stdout="", stderr="error: unexpected argument found")
 
     monkeypatch.setattr("polycheck.tools.cargo_audit.subprocess.run", fake_run)
     with pytest.raises(RuntimeError):
         CargoAuditTool().run(tmp_path)
 
-
-class _FakeOut:
-    def __init__(self, returncode: int, stdout: str, stderr: str):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
 
 
 def test_e2e_real_cargo_audit_on_seeded_lockfile(tmp_path: Path):

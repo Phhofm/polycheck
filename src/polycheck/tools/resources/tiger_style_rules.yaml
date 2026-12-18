@@ -1,0 +1,109 @@
+---
+id: tiger-py-compound-condition
+language: python
+severity: warning
+message: "compound condition (3+ operands) - TigerStyle: split into nested if/else so every case is visibly handled"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$A and $B and $C"
+    - pattern: "$A or $B or $C"
+---
+id: tiger-py-compound-assert
+language: python
+severity: warning
+message: "compound assertion - TigerStyle: split `assert a and b` into `assert(a); assert(b)` for precise failure information"
+metadata:
+  category: slop
+rule:
+  pattern: "assert $A and $B"
+---
+id: tiger-ts-compound-condition
+language: ts
+severity: warning
+message: "compound condition (3+ operands) - TigerStyle: split into nested if/else so every case is visibly handled"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$A && $B && $C"
+    - pattern: "$A || $B || $C"
+---
+id: tiger-js-compound-condition
+language: js
+severity: warning
+message: "compound condition (3+ operands) - TigerStyle: split into nested if/else so every case is visibly handled"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$A && $B && $C"
+    - pattern: "$A || $B || $C"
+---
+id: tiger-go-compound-condition
+language: go
+severity: warning
+message: "compound condition (3+ operands) - TigerStyle: split into nested if/else so every case is visibly handled"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$A && $B && $C"
+    - pattern: "$A || $B || $C"
+---
+id: tiger-rust-compound-condition
+language: rust
+severity: warning
+message: "compound condition (3+ operands) - TigerStyle: split into nested if/else so every case is visibly handled"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$A && $B && $C"
+    - pattern: "$A || $B || $C"
+---
+id: tiger-rust-unwrap
+language: rust
+severity: error
+message: "unhandled error - Result/Option `.unwrap()` panics on the error path - TigerStyle: all errors must be handled"
+metadata:
+  category: slop
+rule:
+  pattern: "$VALUE.unwrap()"
+  not:
+    inside:
+      kind: function_item
+      stopBy: end
+      follows:
+        pattern: "#[test]"
+        stopBy: neighbor
+---
+id: tiger-java-compound-condition
+language: java
+severity: warning
+message: "compound condition (3+ operands) - TigerStyle: split into nested if/else so every case is visibly handled"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$A && $B && $C"
+    - pattern: "$A || $B || $C"
+---
+id: tiger-java-empty-catch
+language: java
+severity: error
+message: "empty catch block swallows errors - TigerStyle: all errors must be handled (92% of catastrophic failures are mishandled non-fatal errors)"
+metadata:
+  category: slop
+rule:
+  pattern: "try { $$$BODY } catch ($EXC $VAR) { }"
+---
+id: tiger-java-print-stack-trace
+language: java
+severity: warning
+message: "`printStackTrace()` writes to stderr without handling - log or rethrow instead"
+metadata:
+  category: slop
+rule:
+  pattern: "$E.printStackTrace()"

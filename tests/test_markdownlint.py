@@ -12,6 +12,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from conftest import expect_finding, expect_not_applicable, same_tool
 
 from polycheck.config import Config
 from polycheck.finding import Severity
@@ -29,26 +30,23 @@ seed.md:7 error MD025/single-title/single-h1 Multiple top-level headings in the 
 seed.md:9:11 error MD034/no-bare-urls Bare URL used [Context: "https://example.com"]
 seed.md:11:15 error MD009/no-trailing-spaces Trailing spaces [Expected: 0 or 2; Actual: 3]
 """
-
-
 def test_parser_reads_real_cli2_output():
     findings = parse_markdownlint_output(_REAL_OUTPUT, tool="markdownlint-cli2")
 
     assert len(findings) == 5
     by_rule = {f.rule: f for f in findings}
     assert set(by_rule) == {"MD001", "MD024", "MD025", "MD034", "MD009"}
-
-    bare = by_rule["MD034"]
-    assert (bare.file, bare.line, bare.column) == ("seed.md", 9, 11)
-    assert bare.severity == Severity.MEDIUM
-
-    trailing = by_rule["MD009"]
-    assert (trailing.file, trailing.line, trailing.column) == ("seed.md", 11, 15)
+    expect_finding(by_rule["MD034"], rule="MD034", file="seed.md",
+                   line=9, column=11, severity=Severity.MEDIUM)
+    expect_finding(by_rule["MD009"], rule="MD009", file="seed.md",
+                   line=11, column=15, severity=Severity.MEDIUM)
+    expect_finding(by_rule["MD001"], rule="MD001", file="seed.md",
+                   severity=Severity.MEDIUM)
 
     jump = by_rule["MD001"]
     assert jump.column is None
     assert "Heading levels" in jump.message
-    assert all(f.tool == "markdownlint-cli2" for f in findings)
+    assert same_tool(findings, "markdownlint-cli2")
 
 
 def test_parser_ignores_banner_and_summary_lines():
@@ -93,9 +91,7 @@ def test_formatting_preference_rules_map_to_low():
 
 
 def test_not_applicable_without_markdown(tmp_path: Path):
-    tool = MarkdownlintTool(config=Config())
-    assert tool.is_applicable(tmp_path) is False
-    assert "markdown" in (tool.not_applicable_reason(tmp_path) or "")
+    expect_not_applicable(MarkdownlintTool(config=Config()), tmp_path, "markdown")
 
 
 def test_applicable_with_readme(tmp_path: Path):

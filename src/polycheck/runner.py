@@ -220,17 +220,39 @@ class Runner:
         applicable: list[type[Tool]] = []
         not_applicable: list[tuple[type[Tool], str]] = []
         for cls in candidates:
-            if is_skipped(cls, profile):
+            verdict = self._candidate_verdict(cls, profile)
+            if verdict is None:
                 continue
-            inst = cls(config=self.config)
-            if not inst.is_installed():
-                continue
-            if inst.is_applicable(self.repo):
+            kind, payload = verdict
+            if kind == "applicable":
                 applicable.append(cls)
             else:
-                reason = inst.not_applicable_reason(self.repo) or ""
-                not_applicable.append((cls, reason))
+                not_applicable.append((cls, payload))
         return applicable, not_applicable
+
+    def _candidate_verdict(
+        self, cls: type[Tool], profile: ProfileSpec | None,
+    ) -> tuple[str, str] | None:
+        """('applicable', '') / ('not-applicable', reason) / None when the
+        candidate is profile-skipped or not installed."""
+        if is_skipped(cls, profile):
+            return None
+        inst = cls(config=self.config)
+        if not inst.is_installed():
+            return None
+        if inst.is_applicable(self.repo):
+            return "applicable", ""
+        return "not-applicable", inst.not_applicable_reason(self.repo) or ""
+
+
+    def _ran_row(self, result: ToolResult) -> tuple[dict, int]:
+        """(row, ran-delta) for one tool that produced a result."""
+        status, ran_delta = self._ran_row_status(result)
+        row: dict = {"name": result.tool, "status": status}
+        reason = result.error or result.message
+        if reason:
+            row["reason"] = reason
+        return row, ran_delta
 
     @staticmethod
     def _ran_row_status(result: ToolResult) -> tuple[str, int]:
@@ -283,12 +305,8 @@ class Runner:
         for cls in candidates:
             result = by_tool.get(cls.name)
             if result is not None:
-                status, ran_delta = self._ran_row_status(result)
-                row: dict = {"name": cls.name, "status": status}
+                row, ran_delta = self._ran_row(result)
                 ran += ran_delta
-                reason = result.error or result.message
-                if reason:
-                    row["reason"] = reason
             else:
                 row = self._not_ran_row(cls, profile)
             if row["status"] in ("missing", "failed"):
@@ -350,19 +368,33 @@ def candidate_tools(
     # detected language. A tool that declares a specific language is
     # NOT eligible when no language is detected (e.g. a fresh empty
     # repo where no analyzer is relevant).
-    candidates: list[type[Tool]] = []
-    for cls in registry.all():
-        if cls.universal or (lang_slugs and any(slug in lang_slugs for slug in cls.languages)):
-            candidates.append(cls)
+    candidates = [
+        cls for cls in registry.all() if _matches_languages(cls, lang_slugs)
+    ]
+    return _apply_enable_disable(candidates, config)
 
-    # Apply enable/disable filters.
-    if config is not None:
-        if config.enable:
-            wanted = set(config.enable)
-            candidates = [c for c in candidates if c.name in wanted]
-        if config.disable:
-            excluded = set(config.disable)
-            candidates = [c for c in candidates if c.name not in excluded]
+
+def _matches_languages(cls: type[Tool], lang_slugs: set[str]) -> bool:
+    """Universal tools always match; a tool declaring specific languages
+    is NOT eligible when no language is detected (e.g. a fresh empty
+    repo where no analyzer is relevant)."""
+    return cls.universal or (
+        bool(lang_slugs) and any(slug in lang_slugs for slug in cls.languages)
+    )
+
+
+def _apply_enable_disable(
+    candidates: list[type[Tool]], config: Config | None,
+) -> list[type[Tool]]:
+    """The config's enable/disable filters over the candidate set."""
+    if config is None:
+        return candidates
+    if config.enable:
+        wanted = set(config.enable)
+        candidates = [c for c in candidates if c.name in wanted]
+    if config.disable:
+        excluded = set(config.disable)
+        candidates = [c for c in candidates if c.name not in excluded]
     return candidates
 
 
@@ -396,6 +428,16 @@ def apply_suppressions(
     """
     if not patterns:
         return findings
+    rule_only, rule_file = _suppress_entries(patterns)
+    return [
+        f for f in findings
+        if f.rule not in rule_only
+        and not (f.file and (f.rule, f.file) in rule_file)
+    ]
+
+
+def _suppress_entries(patterns: list[str]) -> tuple[set[str], set[tuple[str, str]]]:
+    """Split suppress patterns into (rule-only, rule@file) sets."""
     rule_only: set[str] = set()
     rule_file: set[tuple[str, str]] = set()
     for pattern in patterns:
@@ -407,14 +449,7 @@ def apply_suppressions(
             rule_file.add((rule.strip(), file.strip()))
         else:
             rule_only.add(entry)
-    out: list[Finding] = []
-    for f in findings:
-        if f.rule in rule_only:
-            continue
-        if f.file and (f.rule, f.file) in rule_file:
-            continue
-        out.append(f)
-    return out
+    return rule_only, rule_file
 
 
 def filter_by_baseline(

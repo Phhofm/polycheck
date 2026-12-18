@@ -7,9 +7,11 @@ source position in main.go:11), GO-2020-0015 only at module level.
 """
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import by_rule, expect_finding, expect_not_applicable
 
 from polycheck.tools.govulncheck import GovulncheckTool
 
@@ -103,6 +105,9 @@ _RECORDING = """\
 """
 
 
+
+
+
 def test_applicable_with_go_mod(tmp_path: Path):
     (tmp_path / "go.mod").write_text("module verify\n\ngo 1.24\n", encoding="utf-8")
     assert GovulncheckTool().is_applicable(tmp_path) is True
@@ -110,27 +115,23 @@ def test_applicable_with_go_mod(tmp_path: Path):
 
 
 def test_not_applicable_without_go_mod(tmp_path: Path):
-    assert GovulncheckTool().is_applicable(tmp_path) is False
-    reason = GovulncheckTool().not_applicable_reason(tmp_path)
-    assert reason and "go.mod" in reason
+    expect_not_applicable(GovulncheckTool(), tmp_path, "go.mod")
 
 
 def test_stream_dedupes_to_deepest_trace_per_osv():
-    findings = {f.rule: f for f in GovulncheckTool()._parse_stream(_RECORDING)}
+    findings = by_rule(GovulncheckTool()._parse_stream(_RECORDING))
     assert sorted(findings) == ["GO-2020-0015", "GO-2021-0113"]
 
     called = findings["GO-2021-0113"]
+    expect_finding(called, file="main.go", line=11)
     assert called.severity.name == "CRITICAL"
-    assert called.file == "main.go"
-    assert called.line == 11
     assert "[called]" in called.message
     assert "fix: v0.3.7" in called.message
     assert "Out-of-bounds read" in called.message
 
     imported = findings["GO-2020-0015"]
+    expect_finding(imported, file="golang.org/x/text", line=0)
     assert imported.severity.name == "HIGH"
-    assert imported.file == "golang.org/x/text"
-    assert imported.line == 0
     assert "[imported/required]" in imported.message
     assert imported.fixable is True
 
@@ -157,16 +158,10 @@ def test_exit_three_is_normal_with_findings(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(
         "polycheck.tools.govulncheck.subprocess.run",
-        lambda *a, **kw: _FakeOut(3, '{\n  "finding": {}\n}\n', ""),
+        lambda *a, **kw: subprocess.CompletedProcess(["fake"], 3, stdout='{\n  "finding": {}\n}\n', stderr=""),
     )
     assert GovulncheckTool().run(tmp_path) == []  # no osv id → skipped, no raise
 
-
-class _FakeOut:
-    def __init__(self, returncode: int, stdout: str, stderr: str):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
 
 
 def test_failure_without_findings_raises(monkeypatch, tmp_path: Path):
@@ -175,7 +170,7 @@ def test_failure_without_findings_raises(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(
         "polycheck.tools.govulncheck.subprocess.run",
-        lambda *a, **kw: _FakeOut(1, "", "govulncheck: no such module"),
+        lambda *a, **kw: subprocess.CompletedProcess(["fake"], 1, stdout="", stderr="govulncheck: no such module"),
     )
     with pytest.raises(RuntimeError):
         GovulncheckTool().run(tmp_path)

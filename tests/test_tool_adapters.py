@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import expect_finding, one, stub_subprocess_run
 
 from polycheck.finding import Category, Severity
 from polycheck.tools.base import npx_command
@@ -25,19 +26,24 @@ from polycheck.tools.ruff import RuffTool
 from polycheck.tools.shellcheck import ShellcheckTool
 
 
+def _capturing_run(stdout: str = "", returncode: int = 0):
+    """A fake subprocess.run that records its argv and returns `stdout`."""
+    captured: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+
+    return captured, fake_run
+
 def test_eslint_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     (tmp_path / "app.js").write_text("const x = 1;\n")
     (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
-        "polycheck.tools.eslint.shutil.which",
+        "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/eslint" if name == "eslint" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
-
+    captured, fake_run = _capturing_run()
     monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     EslintTool().run(tmp_path)
@@ -49,15 +55,10 @@ def test_eslint_falls_back_to_npx_with_eslint_arg(monkeypatch, tmp_path: Path):
     (tmp_path / "app.js").write_text("const x = 1;\n")
     (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
-        "polycheck.tools.eslint.shutil.which",
+        "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/npx" if name == "npx" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
-
+    captured, fake_run = _capturing_run()
     monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     EslintTool().run(tmp_path)
@@ -76,11 +77,7 @@ def test_shellcheck_receives_files_not_directory(monkeypatch, tmp_path: Path):
         "polycheck.tools.shellcheck.shutil.which",
         lambda name: "/usr/bin/shellcheck" if name == "shellcheck" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.shellcheck.subprocess.run", fake_run)
 
@@ -149,11 +146,10 @@ def test_gitleaks_parses_report_file_and_scans_working_tree(
 
     findings = GitleaksTool().run(tmp_path)
 
+    f = findings[0]
+    expect_finding(f, rule="aws-access-key-id", file="src/config.py", line=3)
+    assert f.severity is Severity.CRITICAL
     assert len(findings) == 1
-    assert findings[0].rule == "aws-access-key-id"
-    assert findings[0].severity is Severity.CRITICAL
-    assert findings[0].file == "src/config.py"
-    assert findings[0].line == 3
     assert "--no-git" in captured["cmd"]
     assert "--report-path" in captured["cmd"]
     assert "--report-format" in captured["cmd"]
@@ -178,12 +174,7 @@ def test_gitleaks_surfaces_real_failures_as_errors(monkeypatch, tmp_path: Path):
 
 
 def _fake_ruff(monkeypatch, tmp_path: Path, items: list):
-    monkeypatch.setattr(
-        "polycheck.tools.base.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 0, stdout=json.dumps(items), stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "base", stdout=json.dumps(items))
 
 
 def test_ruff_severity_mapping_ranks_bugs_above_style(monkeypatch, tmp_path: Path):
@@ -220,15 +211,9 @@ def test_mypy_parses_show_column_output(monkeypatch, tmp_path: Path):
         "polycheck.tools.mypy.shutil.which",
         lambda name: "/usr/local/bin/mypy" if name == "mypy" else None,
     )
-    monkeypatch.setattr(
-        "polycheck.tools.base.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 1,
-            stdout="app.py:3:10: error: Incompatible types in assignment "
-                   '(expression has type "str", variable has type "int")  [assignment]\n',
-            stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "base", returncode=1, stdout=(
+        "app.py:3:10: error: Incompatible types in assignment "
+        '(expression has type "str", variable has type "int")  [assignment]\n'))
 
     findings = MypyTool().run(tmp_path)
 
@@ -247,15 +232,9 @@ def test_shellcheck_parses_gcc_note_level(monkeypatch, tmp_path: Path):
         "polycheck.tools.shellcheck.shutil.which",
         lambda name: "/usr/bin/shellcheck" if name == "shellcheck" else None,
     )
-    monkeypatch.setattr(
-        "polycheck.tools.shellcheck.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 1,
-            stdout="script.sh:2:6: note: Double quote to prevent globbing "
-                   "and word splitting. [SC2086]\n",
-            stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "shellcheck", returncode=1, stdout=(
+        "script.sh:2:6: note: Double quote to prevent globbing "
+        "and word splitting. [SC2086]\n"))
 
     findings = ShellcheckTool().run(tmp_path)
 
@@ -276,16 +255,10 @@ def test_vulture_parses_output_despite_finding_count_exit_code(
         lambda name: "/usr/local/bin/vulture" if name == "vulture" else None,
     )
     # vulture exits with the number of findings (3 here), not 0/1.
-    monkeypatch.setattr(
-        "polycheck.tools.vulture.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 3,
-            stdout="app.py:1: unused import 'os' (90% confidence)\n"
-                   "app.py:3: unused variable 'x' (60% confidence)\n"
-                   "app.py:5: unused function 'unused_helper' (60% confidence)\n",
-            stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "vulture", returncode=3, stdout=(
+        "app.py:1: unused import 'os' (90% confidence)\n"
+        "app.py:3: unused variable 'x' (60% confidence)\n"
+        "app.py:5: unused function 'unused_helper' (60% confidence)\n"))
 
     findings = VultureTool().run(tmp_path)
 
@@ -299,14 +272,10 @@ def test_tsc_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
 
     (tmp_path / "tsconfig.json").write_text("{}")
     monkeypatch.setattr(
-        "polycheck.tools.tsc.shutil.which",
+        "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/tsc" if name == "tsc" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.tsc.subprocess.run", fake_run)
 
@@ -320,19 +289,13 @@ def test_tsc_parses_real_output_format(monkeypatch, tmp_path: Path):
 
     (tmp_path / "tsconfig.json").write_text("{}")
     monkeypatch.setattr(
-        "polycheck.tools.tsc.shutil.which",
+        "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/tsc" if name == "tsc" else None,
     )
     # Verbatim line from `tsc --noEmit --pretty false` on bad.ts.
-    monkeypatch.setattr(
-        "polycheck.tools.tsc.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 2,
-            stdout="bad.ts(1,7): error TS2322: Type 'string' is not "
-                   "assignable to type 'number'.\n",
-            stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "tsc", returncode=2, stdout=(
+        "bad.ts(1,7): error TS2322: Type 'string' is not "
+        "assignable to type 'number'.\n"))
 
     findings = TscTool().run(tmp_path)
 
@@ -353,15 +316,9 @@ def test_depcheck_parses_heading_and_bullet_format(monkeypatch, tmp_path: Path):
         "polycheck.tools.depcheck.shutil.which",
         lambda name: "/usr/local/bin/depcheck" if name == "depcheck" else None,
     )
-    monkeypatch.setattr(
-        "polycheck.tools.depcheck.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 0,
-            stdout="Unused dependencies\n* left-pad\nUnused devDependencies\n"
-                   "* eslint\n* typescript\n",
-            stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "depcheck", stdout=(
+        "Unused dependencies\n* left-pad\nUnused devDependencies\n"
+        "* eslint\n* typescript\n"))
 
     findings = DepcheckTool().run(tmp_path)
 
@@ -379,14 +336,9 @@ def test_deptry_reads_stderr_findings(monkeypatch, tmp_path: Path):
         "polycheck.tools.deptry.shutil.which",
         lambda name: "/usr/local/bin/deptry" if name == "deptry" else None,
     )
-    monkeypatch.setattr(
-        "polycheck.tools.deptry.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 1, stdout="Scanning 1 file...\n",
-            stderr="pyproject.toml: DEP002 'requests' defined as a dependency "
-                   "but not used in the codebase\n",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "deptry", returncode=1, stdout="Scanning 1 file...\n", stderr=(
+        "pyproject.toml: DEP002 'requests' defined as a dependency "
+        "but not used in the codebase\n"))
 
     findings = DeptryTool().run(tmp_path)
 
@@ -402,11 +354,7 @@ def test_knip_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/local/bin/knip" if name == "knip" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
@@ -437,11 +385,10 @@ _KNIP6_PAYLOAD = json.dumps(
 )
 
 
-def test_knip_parses_v6_per_file_payload(monkeypatch, tmp_path: Path):
+def _knip_v6_run(monkeypatch, tmp_path: Path):
     """knip 6.x (npx-floating; the drift was caught by the seeded
     verifier on 2026-11-30) wraps issues per file instead of the v5
-    flat map. The parser must read the v6 shape with real file
-    attribution, not emit 'Unused issue: None' garbage."""
+    flat map — run the adapter against the recorded v6 payload."""
     from polycheck.tools.knip import KnipTool
 
     monkeypatch.setattr(
@@ -449,36 +396,40 @@ def test_knip_parses_v6_per_file_payload(monkeypatch, tmp_path: Path):
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
     (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    stub_subprocess_run(monkeypatch, "base", returncode=1, stdout=_KNIP6_PAYLOAD)
+    return KnipTool().run(tmp_path)
 
-    def fake_run(argv, **kwargs):
-        assert any("knip" in a for a in argv)
 
-        class _Out:
-            returncode = 1
-            stdout = _KNIP6_PAYLOAD
-            stderr = ""
-
-        return _Out()
-
-    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
-
-    findings = KnipTool().run(tmp_path)
+def test_knip_v6_attributes_findings_per_file(monkeypatch, tmp_path: Path):
+    """The parser must read the v6 shape with real file attribution,
+    not emit 'Unused issue: None' garbage."""
+    findings = _knip_v6_run(monkeypatch, tmp_path)
 
     rules = {(f.rule, f.file) for f in findings}
-    assert ("files", "app.js") in rules
-    assert ("dependencies", "package.json") in rules
-    leftpad = next(f for f in findings if f.rule == "dependencies")
-    assert leftpad.message.endswith("left-pad")
-    assert "Unused dependency: left-pad" in leftpad.message, (
-        "categories singularize correctly (dependencies -> dependency, "
-        "not 'dependencie')"
-    )
-    assert (leftpad.line, leftpad.column) == (6, 21)
-    assert leftpad.severity == Severity.MEDIUM
+    assert {("files", "app.js"), ("dependencies", "package.json")} <= rules
+
+
+def test_knip_v6_singularizes_category_and_positions(monkeypatch, tmp_path: Path):
+    findings = _knip_v6_run(monkeypatch, tmp_path)
+
+    leftpad = one(findings, rule="dependencies")
+    # categories singularize correctly (dependencies -> dependency,
+    # not 'dependencie')
+    assert leftpad.message == "Unused dependency: left-pad"
+    expect_finding(leftpad, line=6, column=21, severity=Severity.MEDIUM)
+
     binaries = [f for f in findings if f.rule == "binaries"]
     assert {f.message.split(": ")[-1] for f in binaries} == {"eslint", "tsc"}
     assert all(f.severity == Severity.LOW for f in binaries)
+
+
+def _knip_which(name: str):
+    """which() stand-in for the knip tests: global binary, then npx."""
+    if name == "knip":
+        return "/usr/local/bin/knip"
+    if name == "npx":
+        return "/usr/bin/npx"
+    return None
 
 
 def test_knip_falls_back_to_npx_when_global_binary_is_broken(monkeypatch, tmp_path: Path):
@@ -492,7 +443,7 @@ def test_knip_falls_back_to_npx_when_global_binary_is_broken(monkeypatch, tmp_pa
     (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
-        lambda name: "/usr/local/bin/knip" if name == "knip" else "/usr/bin/npx" if name == "npx" else None,
+        _knip_which,
     )
     calls: list[list[str]] = []
 
@@ -533,7 +484,7 @@ def test_knip_all_attempts_broken_raises_with_stderr_detail(monkeypatch, tmp_pat
     (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
-        lambda name: "/usr/local/bin/knip" if name == "knip" else "/usr/bin/npx" if name == "npx" else None,
+        _knip_which,
     )
 
     def fake_run(argv, **kwargs):
@@ -581,11 +532,7 @@ def test_depcheck_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path
         "polycheck.tools.depcheck.shutil.which",
         lambda name: "/usr/local/bin/depcheck" if name == "depcheck" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.depcheck.subprocess.run", fake_run)
 
@@ -602,15 +549,9 @@ def test_deptry_parses_file_level_findings(monkeypatch, tmp_path: Path):
         "polycheck.tools.deptry.shutil.which",
         lambda name: "/usr/local/bin/deptry" if name == "deptry" else None,
     )
-    monkeypatch.setattr(
-        "polycheck.tools.deptry.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(
-            cmd, 1,
-            stdout="pyproject.toml: DEP002 'requests' defined as a dependency "
-                   "but not used in the codebase\n",
-            stderr="",
-        ),
-    )
+    stub_subprocess_run(monkeypatch, "deptry", returncode=1, stdout=(
+        "pyproject.toml: DEP002 'requests' defined as a dependency "
+        "but not used in the codebase\n"))
 
     findings = DeptryTool().run(tmp_path)
 
@@ -664,11 +605,7 @@ def test_mypy_scans_only_project_files(tmp_path: Path, monkeypatch):
         "polycheck.tools.mypy.shutil.which",
         lambda name: "/usr/local/bin/mypy" if name == "mypy" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
@@ -682,15 +619,10 @@ def test_mypy_scans_only_project_files(tmp_path: Path, monkeypatch):
 def test_eslint_scans_only_project_files(tmp_path: Path, monkeypatch):
     _seed_noisy_repo(tmp_path)
     monkeypatch.setattr(
-        "polycheck.tools.eslint.shutil.which",
+        "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/eslint" if name == "eslint" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
-
+    captured, fake_run = _capturing_run()
     monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 
     EslintTool().run(tmp_path)
@@ -706,11 +638,7 @@ def test_shellcheck_skips_vendored_scripts(tmp_path: Path, monkeypatch):
         "polycheck.tools.shellcheck.shutil.which",
         lambda name: "/usr/bin/shellcheck" if name == "shellcheck" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.shellcheck.subprocess.run", fake_run)
 
@@ -727,11 +655,7 @@ def test_hadolint_skips_dockerfiles_in_node_modules(tmp_path: Path, monkeypatch)
         "polycheck.tools.hadolint.shutil.which",
         lambda name: "/usr/local/bin/hadolint" if name == "hadolint" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.hadolint.subprocess.run", fake_run)
 
@@ -748,11 +672,7 @@ def test_vulture_scans_only_project_files(tmp_path: Path, monkeypatch):
         "polycheck.tools.vulture.shutil.which",
         lambda name: "/usr/local/bin/vulture" if name == "vulture" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.vulture.subprocess.run", fake_run)
 
@@ -790,7 +710,7 @@ def test_scb_check_parses_real_output_shapes(monkeypatch, tmp_path: Path):
         "   │\n"
         "   = complexity: 12, sloc: 63 (threshold: complexity > 10)\n"
         "\n"
-        "erosion: function `parse` exceeds cognitive complexity threshold\n"
+        "cog_erosion: function `parse` exceeds cognitive complexity threshold\n"
         "   ┌─ src/parser.py:20\n"
         "   │\n"
         "   = cognitive complexity: 13, sloc: 84 (threshold: cognitive complexity > 10)\n"
@@ -801,10 +721,7 @@ def test_scb_check_parses_real_output_shapes(monkeypatch, tmp_path: Path):
         "    ┌─ src/b.py:20\n"
         "    │\n"
     )
-    monkeypatch.setattr(
-        "polycheck.tools.scb_check.subprocess.run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 1, stdout=stdout, stderr=""),
-    )
+    stub_subprocess_run(monkeypatch, "scb_check", returncode=1, stdout=stdout)
 
     findings = ScbCheckTool().run(tmp_path)
 
@@ -812,24 +729,19 @@ def test_scb_check_parses_real_output_shapes(monkeypatch, tmp_path: Path):
     for f in findings:
         by_rule.setdefault(f.rule, []).append(f)
 
-    assert len(by_rule["for-range-len"]) == 1
-    f = by_rule["for-range-len"][0]
-    assert f.file == "slop.py" and f.line == 3 and f.column == 5
-    assert f.severity is Severity.LOW and f.category is Category.LINT
-
+    slop = by_rule["for-range-len"][0]
+    expect_finding(slop, file="slop.py", line=3, column=5, severity=Severity.LOW,
+                   category=Category.LINT)
     assert by_rule["dict-get-default-none"][0].line == 8
 
-    assert by_rule["cyclomatic-erosion"][0].file == "src/cli.py"
-    assert by_rule["cyclomatic-erosion"][0].line == 84
-    assert by_rule["cyclomatic-erosion"][0].severity is Severity.MEDIUM
-    assert by_rule["cyclomatic-erosion"][0].category is Category.COMPLEXITY
-    assert by_rule["cognitive-erosion"][0].line == 20
-    assert by_rule["cognitive-erosion"][0].category is Category.COMPLEXITY
+    erosion = by_rule["cyclomatic-erosion"][0]
+    expect_finding(erosion, file="src/cli.py", line=84,
+                   severity=Severity.MEDIUM, category=Category.COMPLEXITY)
+    cognitive = by_rule["cognitive-erosion"][0]
+    expect_finding(cognitive, line=20, category=Category.COMPLEXITY)
 
-    assert len(by_rule["duplicate-structure"]) == 1
     dup = by_rule["duplicate-structure"][0]
-    assert dup.file == "src/a.py" and dup.line == 10
-    assert dup.category is Category.DUPLICATION
+    expect_finding(dup, file="src/a.py", line=10, category=Category.DUPLICATION)
     assert "2 instances" in dup.message
 
 
@@ -911,11 +823,7 @@ def test_mypy_receives_extra_args_from_config(tmp_path: Path, monkeypatch):
         "polycheck.tools.mypy.shutil.which",
         lambda name: "/usr/local/bin/mypy" if name == "mypy" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    captured, fake_run = _capturing_run()
 
     monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
 

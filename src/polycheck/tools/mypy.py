@@ -57,38 +57,44 @@ class MypyTool(Tool):
         text = out.stdout + "\n" + out.stderr
         return self._parse(text)
 
-    @staticmethod
-    def _parse(text: str) -> list[Finding]:
+    _SEVERITY = {
+        "error": Severity.HIGH,
+        "warning": Severity.MEDIUM,
+        "note": Severity.INFO,
+    }
+    # "import not found" / "library stubs not installed" are
+    # environment noise, not code defects. Mark them LOW so
+    # they sort below real type errors.
+    _ENV_NOISE = ("Cannot find implementation", "Library stubs not installed")
+
+    @classmethod
+    def _parse(cls, text: str) -> list[Finding]:
         findings: list[Finding] = []
         for raw in text.splitlines():
             m = _MYPY_LINE.match(raw.strip())
             if not m:
                 continue
-            severity = {
-                "error": Severity.HIGH,
-                "warning": Severity.MEDIUM,
-                "note": Severity.INFO,
-            }.get(m.group("severity"), Severity.MEDIUM)
-            # "import not found" / "library stubs not installed" are
-            # environment noise, not code defects. Mark them LOW so
-            # they sort below real type errors.
-            msg = m.group("message")
-            if "Cannot find implementation" in msg or "Library stubs not installed" in msg:
-                severity = Severity.LOW
-            column_text = m.group("column")
-            findings.append(
-                Finding(
-                    tool="mypy",
-                    rule=m.group("code") or "unknown",
-                    severity=severity,
-                    category=Category.TYPE,
-                    message=msg,
-                    file=m.group("file"),
-                    line=int(m.group("line")),
-                    column=int(column_text) if column_text else None,
-                    fixable=False,
-                    doc_url=f"https://mypy.readthedocs.io/en/stable/_refs.html#code-{m.group('code') or 'unknown'}",
-                    raw={"line": raw},
-                )
-            )
+            findings.append(cls._row_finding(m, raw))
         return findings
+
+    @classmethod
+    def _row_finding(cls, m: re.Match, raw: str) -> Finding:
+        msg = m.group("message")
+        severity = cls._SEVERITY.get(m.group("severity"), Severity.MEDIUM)
+        if any(noise in msg for noise in cls._ENV_NOISE):
+            severity = Severity.LOW
+        code = m.group("code") or "unknown"
+        column_text = m.group("column")
+        return Finding(
+            tool="mypy",
+            rule=code,
+            severity=severity,
+            category=Category.TYPE,
+            message=msg,
+            file=m.group("file"),
+            line=int(m.group("line")),
+            column=int(column_text) if column_text else None,
+            fixable=False,
+            doc_url=f"https://mypy.readthedocs.io/en/stable/_refs.html#code-{code}",
+            raw={"line": raw},
+        )

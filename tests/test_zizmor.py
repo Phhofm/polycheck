@@ -43,11 +43,17 @@ def test_zizmor_flags_unpinned_action_ref(tmp_path: Path):
 
     rules = {f.rule for f in findings}
     assert "unpinned-uses" in rules or "artipacked" in rules, rules
-    for f in findings:
-        assert f.file and f.file.startswith(".github/workflows/")
-        assert f.line and f.line >= 1
+    assert _workflow_relative(findings)
     severities = {f.severity for f in findings}
     assert severities <= {Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO}
+
+
+def _workflow_relative(findings) -> bool:
+    """Every zizmor finding points into .github/workflows with a line."""
+    return all(
+        f.file and f.file.startswith(".github/workflows/") and f.line and f.line >= 1
+        for f in findings
+    )
 
 
 @_requires_zizmor

@@ -32,11 +32,14 @@ import subprocess
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
 from .history import generate_dashboard, generate_projects_index
+
+_INDEX_HTML = "/index.html"
+_DASHBOARD_HTML = "dashboard.html"
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILES = ("default", "deep", "pr")
@@ -146,7 +149,6 @@ class JobRunner:
         if profile and profile != "default":
             argv += ["--profile", profile]
         return argv
-        return argv
 
     def start(self, repo: Path, name: str, profile: str) -> Job:
         with self._lock:
@@ -186,7 +188,7 @@ class JobRunner:
 
     def poll(self) -> None:
         """Let tests drive the watcher without real threads."""
-        for job_id, proc in list(self._procs.items()):
+        for job_id, proc in self._procs.items():
             rc = proc.poll()
             if rc is not None:
                 job = self.jobs[job_id]
@@ -264,10 +266,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self):
-        if self.path in ("/", "/index.html"):
+    def do_GET(self):  # noqa: N802 — http.server dispatch requires this exact name
+        if self.path in ("/", _INDEX_HTML):
             generate_projects_index(self.root)  # fresh cards on every view
-        if self.path.endswith("/dashboard.html"):
+        if self.path.endswith((_DASHBOARD_HTML, _INDEX_HTML)):
             self._refresh_dashboard()
         if self.path.startswith("/api/browse"):
             return self._api_browse()
@@ -275,6 +277,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._api_progress()
         if self.path == "/api/jobs":
             return self._api_jobs()
+        # /<project>/ → the dashboard (a bare directory would otherwise
+        # render a file listing or a 404 — neither is what a user means).
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) == 1 and parts[0] and (self.root / parts[0] / _DASHBOARD_HTML).exists():
+            self.send_response(301)
+            self.send_header("Location", f"/{parts[0]}/{_DASHBOARD_HTML}")
+            self.end_headers()
+            return
         super().do_GET()
 
     def _refresh_dashboard(self):
@@ -284,9 +294,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         (written by an older polycheck) silently breaks GUI features —
         same policy as the projects index: fresh on every view."""
         parts = self.path.split("?")[0].strip("/").split("/")
-        if len(parts) == 2 and parts[1] == "dashboard.html":
+        if len(parts) == 2 and parts[1] in (_DASHBOARD_HTML, _INDEX_HTML):
+            # /<project>/index.html is the intuitive alias a user types
+            # after seeing the projects index at / — serve the dashboard.
             name, ts = parts[0], None
-        elif len(parts) == 4 and parts[1] == "history" and parts[3] == "dashboard.html":
+            self.path = self.path.replace("/index.html", "/dashboard.html")
+        elif len(parts) == 4 and parts[1] == "history" and parts[3] == _DASHBOARD_HTML:
             name, ts = parts[0], parts[2]
         else:
             return
@@ -307,16 +320,28 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except ValueError as exc:
             self._json({"ok": False, "error": str(exc)}, code=400)
 
+    def _job_or_404(self, job):
+        """The job when it exists; else a 404 JSON response and None."""
+        if job is not None:
+            return job
+        self._json({"ok": False, "error": "unknown job"}, code=404)
+        return None
+
     def _api_progress(self):
         job_id = self.path[len("/api/jobs/"):-len("/progress")]
-        job = self.runner.jobs.get(job_id)
+        job = self._job_or_404(self.runner.jobs.get(job_id))
         if job is None:
-            self._json({"ok": False, "error": "unknown job"}, code=404)
             return
         content = ""
         if job.log_file and job.log_file.exists():
             content = job.log_file.read_text(encoding="utf-8", errors="replace")
-        self._json(progress_from_log(content))
+        progress = progress_from_log(content)
+        # The running tool and elapsed wall time — without these the
+        # progress bar sits frozen at the last finished tool for the
+        # whole duration of a slow one (coverage/sonarless run minutes).
+        progress["current"] = _running_tool(progress)
+        progress["elapsed_sec"] = _elapsed_since(job.started)
+        self._json(progress)
 
     def _api_jobs(self):
         jobs = [self.runner.job_dict(j) for j in self.runner.jobs.values()]
@@ -325,7 +350,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "running": any(j["status"] == "running" for j in jobs),
         })
 
-    def do_POST(self):
+    def do_POST(self):  # noqa: N802 — http.server dispatch requires this exact name
         if self.path == "/api/stop":
             return self._api_stop()
         if self.path != "/api/new-scan":
@@ -336,9 +361,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def _api_stop(self):
         length = int(self.headers.get("Content-Length", 0))
         payload = json.loads(self.rfile.read(length) or b"{}")
-        job = self.runner.jobs.get(payload.get("job_id"))
+        job = self._job_or_404(self.runner.jobs.get(payload.get("job_id")))
         if job is None:
-            self._json({"ok": False, "error": "unknown job"}, code=404)
             return
         self._json({"ok": self.runner.stop(job)})
 
@@ -378,26 +402,58 @@ _PROGRESS_DONE_RE = re.compile(
 )
 
 
+def _running_tool(progress: dict) -> str | None:
+    """The first planned tool without a done row — the one running now."""
+    finished = {d["tool"] for d in progress["done"]}
+    return next(
+        (name for name in progress["planned"] if name not in finished),
+        None,
+    )
+
+
+def _elapsed_since(started: str) -> int:
+    """Whole seconds since a job's ``started`` HH:MM:SS stamp; the next
+    day is handled (a scan crossing midnight just keeps counting)."""
+    try:
+        start = datetime.strptime(started, "%H:%M:%S").time()
+    except (ValueError, TypeError):
+        return 0
+    now = datetime.now()
+    delta = datetime.combine(now.date(), start)
+    if delta > now:  # started yesterday
+        delta -= timedelta(days=1)
+    return max(int((now - delta).total_seconds()), 0)
+
+
 def progress_from_log(content: str) -> dict:
     planned: list[str] = []
     done: list[dict] = []
     for line in content.splitlines():
         line = line.strip()
         if line.startswith("planned: "):
-            planned = [s.strip() for s in line[len("planned: "):].split(",") if s.strip()]
+            planned = _planned_tools(line)
             continue
-        m = _PROGRESS_DONE_RE.match(line)
-        if not m:
-            continue
-        mark, tool, count, secs, err = m.groups()
-        done.append(
-            {
-                "tool": tool,
-                "status": "error" if (err or mark == "✗") else "ok",
-                "findings": int(count) if count else 0,
-                "duration_sec": float(secs) if secs else 0.0,
-            }
-        )
+        row = _done_row(line)
+        if row is not None:
+            done.append(row)
     finished = {d["tool"] for d in done}
     pending = [p for p in planned if p not in finished]
     return {"planned": planned, "done": done, "pending": pending}
+
+
+def _planned_tools(line: str) -> list[str]:
+    return [s.strip() for s in line[len("planned: "):].split(",") if s.strip()]
+
+
+def _done_row(line: str) -> dict | None:
+    """One '✓ tool — N findings (Xs)' log row; None for other lines."""
+    m = _PROGRESS_DONE_RE.match(line)
+    if not m:
+        return None
+    mark, tool, count, secs, err = m.groups()
+    return {
+        "tool": tool,
+        "status": "error" if (err or mark == "✗") else "ok",
+        "findings": int(count) if count else 0,
+        "duration_sec": float(secs) if secs else 0.0,
+    }

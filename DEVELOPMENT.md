@@ -6,29 +6,29 @@ Single log for progress, decisions, and experiments. Task checklists live in
 
 ## Next session start here
 
-0.3.23 is released (documentation verifiers: markdownlint-cli2 +
-lychee). The external live tests (#3–#7) ran and produced
-meta-findings #6–#10 — all fixed. **Next block: the Documentation
-verifiers backlog below, items 3–4** (darglint/interrogate docstrings,
-docs-drift checks), one per iteration, D1, seeded expectation required.
-Rust (clippy/cargo-audit) only when a Rust project actually appears;
-osv-scanner/golangci-lint rejected for now (they duplicate existing
-coverage on Philip's JS/Python repos).
+State: 0.3.46 code, released block (score v1.2 + docs overhaul committed
+and pushed 2026-12-18; see CHANGELOG 0.3.46). Gates green at commit time:
+ruff/mypy clean, 469 passed + 1 pre-existing LUCID_PATH skip,
+verify-tools all seed expectations ok. Dev server runs on port 8137
+against the current tree (persistent background process).
 
-Working agreement (Philip, 2026-11-25): **everything is verified in this
-repo first** — local gates green, live run on a scratch/synthetic repo,
-pipx E2E from a fresh install — *then* it gets tested in other repos.
-Releases: assert-anchored changelog insert, `&&`-chained gates before
-commit, tag, PyPI verification — see the 0.3.2 process-miss entry in
-Experiments.
-
-Also read before starting: the *Experiments* log (live-test history and
-the two external live tests that produced meta-findings #1–#5, all fixed
-or logged), the *Decisions* section, and the *Backlog* section.
-
-Also read before starting: the *Experiments* log (live-test history and
-the external live tests that produced meta-findings #1–#10, all fixed
-or logged), the *Decisions* section, and the *Backlog* section.
+**Remaining queue (in order):**
+1. ~~Score v1.2~~ — SHIPPED 2026-12-18: LOW×0.1 + INFO×0.05 in the
+   density weight; 99-cap, severity caps, triviality cap kept; new
+   tests pin 1M-LOW → 0/D, single-LOW-on-large-repo → 99/A, LOW/INFO
+   weight visible; DOCS formula section updated; two v1.1-calibrated
+   expectations updated (impeccable 49→45, LOW-heavy fixture 89→83).
+2. ~~README + DOCS overhaul + 0.3.46 release~~ — SHIPPED 2026-12-18:
+   architecture diagram, feature table, quickstart with dashboard
+   steps, 34-tool matrix (tiger-style + pmd rows), CLI verbs
+   (detected/dashboard/explain), version bumped, CHANGELOG written,
+   committed, pushed, CI watched.
+3. `pipx upgrade polycheck`, rescan, baseline the LOW tail (score v1.2
+   effect on polycheck itself: ~3156 unbaselined LOW → ~83/B until
+   baselined, then ~99/A).
+4. dev branch `dev/runtime-lane`: Lighthouse + axe-core adapters
+   (spec below in "Detection expansion" item 5), then TS/JS slop
+   batches B–D (spec in the scb-rule porting backlog).
 
 ## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, REJECTED — spiked)
 
@@ -68,6 +68,221 @@ server: 25 = 25) and Philip's test-pattern question:
    async/indexed analyzer (fixed in 0.3.26); every other adapter is
    run-to-completion; the only caps are error-detail excerpts and the
    report's display examples.
+
+## Backlog: scb-rule porting — make every language as strong as Python (2026-12-18, analyzed)
+
+The scb-check 197 rules are **ast-grep YAML** (same format as our own
+ts-slop/tiger-style packs) in
+`scb_check/resources/slop_rules/*.yaml` — 8 families, all
+`language: python`. Porting is mechanical per rule, but NOT 1:1: the
+value is in the families native linters do NOT cover — the LLM
+over-defensive/verbosity slop signatures:
+
+| family | rules | slop-unique? | native overlap |
+|---|---|---|---|
+| conditionals (verbose if/elif/else ladders, guard chains) | 46 | **yes — port first** | eslint has some |
+| defensive (isinstance-guard-heavy, try-soup, sentinel returns) | 26 | **yes — the core** | none |
+| loops_and_comprehensions (manual sum/count/find loops, append-in-loop) | 35 | **yes** | partial |
+| dict_patterns (get-default chains, verbose key iteration) | 29 | **yes** | partial |
+| misc (except-pass, banner comments, identity wrappers) | 23 | partial | flake8 |
+| boolean_and_comparison | 16 | low | eslint/ruff/clippy cover |
+| type_conversions | 16 | low | flake8/eslint cover |
+| type_annotations (typing imports, Any) | 6 | python-only | skip |
+
+Plan, one batch per iteration (each batch: port → live-probe per
+language → seeded verifier):
+1. **TS/JS batch A: SHIPPED 2026-12-18** — 9 pattern classes × ts+js = 18
+   rules appended to ts-slop (29 total): bool-comparison, pointless-bool-cast
+   (`if (Boolean(x))` needs the `{ $$$B }` body in the pattern — bare
+   `if (...)` never matches), redundant-bool-ternary, ternary-same-value
+   (metavariable unification across branches works), if-pass-else-action,
+   catch-sentinel-return (swallow-and-sentinel), bare-reraise,
+   unnecessary-lambda, and the scb `boolean-return-if-else` was NOT ported
+   (ts-if-bool-return already covers it — porting 1:1 would double-flag).
+   Live-probed on a 9-defect fixture: 18/18 expected findings; seeded
+   verifier unchanged (ts-slop 3); polycheck self-scan clean.
+2. **TS/JS batch B — defensive family** (source:
+   `slop_rules/defensive.yaml`, 26 rules; port the expressible ~10):
+   `multi-none-or-chain` (≥3-link null-check chains), `none-continue-in-
+   loop`, `parse-and-fallback-exception` (try { parse } catch { default }),
+   `wrap-raise-fstring` (catch → wrap-and-rethrow), `sentinel-fallback-
+   function` (whole-body try/except → default), `return-none-guard-
+   ladder`. COUNTING rules (3+ isinstance guards, 2+ catch blocks per
+   function) need correlation the pattern language cannot express —
+   decide at implementation: adapter post-processing or skip in v1.
+3. **TS/JS batch C — conditionals + loops + dicts** (source:
+   conditionals.yaml 46 / loops.yaml 35 / dict_patterns.yaml 29; port
+   ~15): `consecutive-if-same-variable` (same-var unification across
+   two ifs), `repeated-if-continue` (`if (a) continue; if (b) continue`
+   → `if (a || b) continue`), `manual-min-max` (→ Math.max),
+   `duplicate-wrapper-assign-branches` (`x = f(a) else x = f(b)` →
+   `x = f(c ? a : b)`), `conditional-same-target-append/extend/subscript`
+   (same target in both branches), manual counter/sum loops,
+   `for (const k in Object.keys(o))` → `for (const k in o)`,
+   `membership-test-list-literal` ([a,b,c].includes in a loop → Set).
+4. **Java batch** — PMD categories first (design.xml covers several
+   verbosity rules; the deprecated-ref warning needs a pinned PMD
+   version or ruleset workaround), ast-grep java for: empty else after
+   return/throw, System.out.println debugging (NEW rule — classic LLM
+   slop signature, missing today), boolean-return ladders.
+5. **Go/Rust minimal** — clippy (needless_return, if_same_then_else,
+   manual_map, ...) and golangci-lint already cover most verbosity
+   rules; port only the defensive slop signatures they lack (~5 each),
+   e.g. Go panic() in library paths, Rust expect-without-context.
+6. **Batch discipline** (learned in batch A): bare `if (...)` patterns
+   never match — include the body `{ $$$B }`; check the existing rule
+   set for coverage BEFORE porting (scb's boolean-return-if-else
+   collided with our if-bool-return — 1:1 porting double-flags);
+   live-probe a per-rule fixture; re-derive the seeded expected count
+   (sloppy.ts may trip new rules).
+6. Dashboard/browser tests: API-level tests exist; NO automated browser
+   tests today. Add pytest-playwright smoke suite (load, filter chips,
+   row detail, rescan disable) — verified manually via Playwright MCP
+   2026-12-18 (all green, evidence in session).
+
+## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
+
+Question that surfaced the flaw: "a codebase with 1 million LOW findings
+would still score a 99?" — TRUE under the current formula (LOW is
+weight-0 in the density, so volume is invisible) and unacceptable.
+
+**Spec:**
+- weighted = CRIT×10 + HIGH×3 + MEDIUM×0.5 + **LOW×0.1 + INFO×0.05**
+- keep the 99-cap (any open finding blocks 100) — the weight alone would
+  still round a single LOW up to 100 in a large repo
+- keep the triviality cap (<100 LOC → B) and the severity caps
+- rationale: LOW findings are real quality signal (tiger-style rules ride
+  in the LOW tail); the config-noise objection (cspell floods) is answered
+  by the documented workflow — noise gets BASELINED, and baselined
+  findings are triaged state, not open. The score measuring the
+  untriaged state honestly means unbaselined noise hurts; that is the
+  feature that makes you baseline.
+- effect on polycheck itself: ~3156 unbaselined LOW → ~83/B until the
+  LOW tail is baselined, then ~99/A. That is honest.
+- update DOCS formula section + the density tests + add: 1M-LOW case must
+  NOT score 99+; 1 LOW on a large repo must NOT score 100 (99-cap).
+
+## Detection expansion — SHIPPED 0.3.46: TigerStyle pack + JS slop + skeleton tests + PMD; NEXT: runtime lane
+
+Goal: polycheck's detection quality on par for every popular language, so
+triage leads to genuinely great codebases — structure, design, simplicity,
+readability.
+
+1. **TigerStyle rule pack** (SHIPPED) — TigerBeetle's
+   coding standard (docs/TIGER_STYLE.md) as polycheck's own ast-grep
+   rule pack, adapter `tiger-style` on the AstGrepSlopTool base. v1
+   rules per language: no-recursion (MEDIUM — TigerStyle: bounded control
+   flow), compound conditions 3+ operands split into nested ifs (LOW),
+   compound assertions `assert a and b` split (Python, LOW), Rust
+   `.unwrap()` unhandled errors (MEDIUM — TigerStyle: all errors must be
+   handled), Java empty catch + `printStackTrace`. Languages: python, ts,
+   js, go, rust, java (all ast-grep built-ins).
+2. **JavaScript slop coverage** (verified gap 2026-12-18: probe repo with
+   identical slop patterns in .ts and .js → ts-slop flagged only .ts) —
+   add `language: js` variants of the language-agnostic ts-slop rules
+   (for-index, if-bool-return, double-not, empty-catch) + extend the
+   adapter's is_applicable to .js/.mjs/.cjs/.jsx.
+3. **Skeleton-test rules** (from the vibecode skill §3) — extend
+   test-slop: `assert True` (a test that always passes), bare
+   `pytest.raises(Exception)` without `match=`.
+4. **Java via PMD** — new adapter, java-design/codesize categories.
+   PMD publishes no per-asset checksum file → likely manual-install
+   hint (verified-or-refused contract); brew installs pmd.
+5. **Runtime lane** (next iterations): Lighthouse adapter (Core Web
+   Vitals, JSON output, HEAVY — needs Chrome) + axe-core adapter
+   (a11y, `@axe-core/cli` against a served fixture page, HEAVY).
+   is_applicable = web app present (package.json with a serve/build
+   script, or index.html at the root). Seeded: a page with an obvious
+   LCP violation / an unlabeled button — the verifier serves it and
+   expects the findings.
+
+   **Dashboard integration (user requirement, 2026-12-18):** runtime
+   analysis is a first-class dashboard step WHEN APPLICABLE — a web-app
+   repo gets a Runtime section next to the Tools table: Lighthouse and
+   axe-core cards, each with a Run button and the last result summary
+   (Lighthouse score / a11y violation count), results recorded in scan
+   history like tool rows, and the rescan flow runs them after the
+   static tools. Non-web repos see nothing (no dead UI). Needs: JSON
+   parsers verified against real tool output first, a served/built app
+   URL (polycheck starts a static server for the fixture when none is
+   configured; `.polycheck.yml` runtime section for URL/port
+   overrides), and Chrome present (HEAVY lane — skipped by default
+   like sonarless, surfaced in readiness/doctor).
+6. **xalgorix** (analyzed 2026-12-18: AI pentest agent — 22-phase DYNAMIC
+   methodology, attack-surface mapping, exploit re-verification; no SAST
+   engine inside, `tools.md` orchestrates external scanners). Extractable:
+   the verify-everything philosophy + 22-phase taxonomy → security
+   checklist for the LLM review lane. Optional later: HEAVY xalgorix
+   runtime-security adapter.
+7. **README + DOCS overhaul** (separate docs pass): 0.3.45-era quickstart,
+   architecture diagram, feature table, DOCS.md current.
+
+Already covered (verified, do not duplicate): bash → shellcheck adapter;
+Dockerfile `:latest` pinning → hadolint DL3007; SQL string-building,
+eval/exec, unsafe deserialization → semgrep; GH Action pinning → zizmor.
+
+## Backlog: MEDIUM residue — 17 small dup idioms (2026-12-17, after wave 4)
+
+Wave 4 cleared every test-layer erosion (all 14) and 30 of 33 test dups via
+the conftest/parametrize route. What remains is **17 duplicate-structure
+findings** (6 in src, 11 in tests) — all 2-instance blocks of 3–7 lines
+where the two "instances" differ semantically (the two CLI exit-2 tests,
+lychee-vs-markdownlint not-applicable bodies, ghrelease's internal
+error-return pair in `_extract_binary_from_archive`, the scb-check
+matcher's 3-line grain across unrelated modules). Disposition: these are
+the documented floor of the structural matcher's granularity. They stay
+visible (no suppression); they are only worth touching when one of the
+paired files is edited anyway. Re-triaging them further is matcher-chasing,
+not debt: forcing merges would couple genuinely independent tests.
+
+## Backlog: MEDIUM fourth wave — test-layer only (2026-12-17, after wave 3)
+
+Wave 3 (same day) cleared every src MEDIUM: all 26 cyclomatic-erosion
+functions, all 31 cognitive-erosion functions (previously invisible — see
+the adapter fix in the Experiments entry), and 5 of 10 src dup idioms.
+What remains is **47 MEDIUM, all in `tests/`**: 33 duplicate-structure
+(repeated monkeypatch/fake-run fixture idioms, dependency_cruiser x18 /
+mcp_server x10 class) + 14 cyclomatic-erosion test bodies. Fix class:
+conftest fixtures and parametrization — NOT suppressions. Wave 3's
+starters are the model: `_FakeOut` classes replaced by
+`subprocess.CompletedProcess` directly (cargo_audit/golangci_lint/
+govulncheck), the crash-surfacing tests parametrized
+(test_adapter_failures). Next iteration: shared conftest fixtures for the
+fake-run idiom, parametrize the repeated setup/assert idioms
+(test_detect x3, test_dashserver x3, test_mcp_server x3), and split the
+14 over-long test bodies. Deliberate scope boundary: 2-instance 3-line
+setup idioms across independent test files stay local — conftest-coupling
+every 3-line setup is churn, not signal; suppress-with-reason remains
+reserved for proven false positives only.
+
+## Backlog: MEDIUM third wave — erosion + small dup idioms (2026-12-17, triaged)
+
+After the 2026-12-17 triage round (queue item 2), 78 MEDIUM remain from the
+131. Dispositions, per the no-suppress-to-zero rule — these stay visible in
+every deep scan until the refactors land:
+
+1. **26 src cyclomatic-erosion functions** — the second wave of the HIGH
+   round's complexity refactors, same treatment (extract helpers, one
+   iteration per cluster). Biggest: `verify_one`/`_seed_repo` (verify.py),
+   `candidate_tools` (runner.py), `_handle_polycheck`/`_audit_summary`/
+   `_workflow_summary`/`_next_action` (mcp_server.py), `snapshot_history`/
+   `_write_dashboard`/`generate_projects_index` (history.py),
+   `changed_files` (profiles.py), `iter_source_files`/`_track_sets`
+   (base.py), `install_github_release` (ghrelease.py).
+2. **10 src duplicate-structure idioms (3–7 lines each)** — cross-file
+   adapter patterns where scb-check matches structurally similar shapes:
+   exit-guard blocks (`clippy`/`golangci_lint`/`gitleaks`/`tach`/`lychee`/
+   `zizmor` — each raises with a tool-specific detail line),
+   `not_applicable_reason`/`is_installed` 3–4-liners (`clippy`/`coverage`/
+   `eslint`/`pip_audit`), ghrelease tar-error returns, `cli._print_failures`
+   ↔ `markdown_reporter._track_section`. Each fix is a shared helper whose
+   indirection must earn its keep — batch them into one "adapter idiom
+   consolidation" iteration with the parse_gcc_like/astgrep precedent as
+   the model, not one-off squeezes.
+3. **29 test duplicate-structure + 13 test erosion** — repeated
+   monkeypatch/fake-run fixture idioms (dependency_cruiser x18, mcp_server
+   x10). Fix class: conftest fixtures, NOT suppressions; the risk is
+   coupling tests to shared fixtures, so it gets its own iteration.
 
 ## Backlog: Monorepo, Vue.js & JS/TS Coverage (2026-11-30)
 
@@ -286,6 +501,99 @@ Format: id, date, decision, reason, status. User decisions override anything her
 Format per §7: date, hypothesis/recommendation, metric + command, before →
 after, verdict, reason.
 
+* **2026-12-17 (Abend) — Welle 4: die Test-Layer-MEDIUM.** Hypothese aus
+  der Wellen-3-Triage: die 47 Rest-MEDIUM stecken in tests/ und haben die
+  Fix-Klasse conftest-Fixtures + Parametrisierung. Umsetzung: tests/
+  conftest.py neu (cli_app, make_finding, expect_finding mit
+  Feld-Asserts, by_rule/same_tool, one, stub_subprocess_run mit
+  argv-capture, expect_exit_code, expect_not_applicable, expect_applicable)
+  und die Idiome dagegen gezogen: `_app`() ×2 und die `_finding`-Builder
+  ×4 → conftest; die 12- und 10-fachen fake-run/`_FakeRunner`-Blöcke →
+  _capturing_run/_runner_returning; die Crash-Tests (ruff/semgrep/mypy,
+  ruff/vulture clean-exit), detect-Suite (8 Fälle in eine parametrierte
+  Tabelle), CLI-Profil-Rejections und die Windows-cmd.exe-Shim-Paarung
+  parametrisiert; die assert-dichten Parser-Tests (markdownlint, lychee,
+  govulncheck, tach, dependency-cruiser, gitleaks, knip, scb-check,
+  readiness, coverage, initializer, mcp progress, dashserver e2e)
+  auf expect_finding-Helfer umgestellt bzw. in Fokus-Tests gespalten
+  (knip v6: Attribution vs. Singularisierung). Ergebnis: MEDIUM
+  47 → 17 (erosion 14 → 0, komplett; src 6 + tests 11 Rest-dup sind
+  dokumentierte Matcher-Granularität, siehe Backlog), Suite 441 → 437
+  (−4 durch Parametrisierung, Abdeckung identisch), ruff/mypy clean,
+  verify-tools alle Seed-Erwartungen ok. Zur Integritätsfrage (wird der
+  Detektor besiegt?): Nein — keine scb-check-Regel oder Schwelle
+  angefasst, der einzige Adapter-Eingriff der Welle 3/4 war der
+  Sichtbarkeits-Fix (cog_erosion), der MEHR Findings sichtbar machte;
+  die Counts sinken, weil die Duplikate real weg sind (gelöschte
+  Klassen statt umbenannte). Verdict: KEPT. Rest → Backlog "Residue".
+
+* **2026-12-17 (Nachmittag) — Welle 3: alle src-MEDIUM der 131er-Triage
+  beseitigt.** Befund zuerst: der scb-check-Adapter war blind für die
+  eigene zweite Metrik — das Regex `^erosion:` verschluckte jede
+  `cog_erosion:`-Zeile, d. h. 31 kognitive-Erosion-Funde (MEDIUM) waren
+  in KEINEM Report sichtbar, während der Unit-Test sie mit dem falschen
+  Fixture-Präfix "erosion:" als abgedeckt behauptete. Adapter-Regex auf
+  `^(?:cog_)?erosion:` gestellt, Fixture auf das echte Präfix gepinnt
+  (TDD: erst der Sichtbarkeits-Fix, dann die Refactors). Dann alle
+  src-Funktionen unter die Komplexitätsschwellen gebracht, Phase-Extraktion
+  pro Funktion: verify (verify_one → `_precheck`/`_run_seeded` + `_tv`-Builder;
+  `_seed_repo` → 12 benannte Seeder + `_EXTRA_SEEDS`-Dispatch), mcp_server
+  (_handle_polycheck → _run_options/_maybe_diff/_remember_run + tick-Sink;
+  _audit_summary/_workflow_summary teilen jetzt _severity_counts/
+  _tool_counts/_tools_run_rows/_failed_tools — zugleich Dup-Fix;
+  `_next_action` → `_missing_tools_action`), history (snapshot_history →
+  `_snapshot_ts`/`_finding_rows_raw`/`_index_entry`; `_write_dashboard` →
+  `_dashboard_ctx`/`_chrome_ctx`/`_history_ctx`/`_dashboard_doc` — Template
+  byte-identisch erhalten; generate_projects_index → _project_entry/
+  _project_cards; absorb_dir/compute_state zerlegt), runner
+  (candidate_tools → `_matches_languages`/`_apply_enable_disable`;
+  `_split_candidates` → `_candidate_verdict`; `_coverage` → `_ran_row`;
+  apply_suppressions → `_suppress_entries`), cli (verify_tools_cmd,
+  init_cmd → 4 Guards-Helper, doctor → `_doctor_json`/`_doctor_table`,
+  `_missing_tools` → `_missing_candidate`), plus dashserver, readiness,
+  registry, profiles, detect, session, json/markdown-Reporter und die
+  Tool-Parser (cargo_audit, clippy, golangci_lint, govulncheck, mypy,
+  depcheck, scb_check, coverage, pip_audit, zizmor, lychee,
+  ghrelease). Dup-Idiome an der Wurzel: base.py `guard_exit`
+  (4× Exit-Contract), `all_on_path` (2×), `parse_json_report`
+  (ast-grep/dependency-cruiser), Tool._not_applicable (4×), Tests:
+  _FakeOut-Klassen → subprocess.CompletedProcess direkt, Crash-Tests
+  parametrisiert. Metric: scb-check MEDIUM 86 → 47, davon src 49 → 0
+  (dup 10 → 5, Rest Matcher-Rauschen: statische Strings, 3-Zeilen-Grain,
+  inhärente Vertrags-Paare — bewusst offen dokumentiert); ruff/mypy
+  clean, 441 passed, verify-tools alle Seed-Erwartungen ok, pr-Gate
+  Exit 0. Verdict: KEPT. Rest → Backlog "Vierte Welle" (Test-Layer).
+
+* **2026-12-17 — Triage-Queue-Item 2: die 131 MEDIUM des Deep-Scans
+  (13:59-Snapshot) getriagt und die Dedup-Welle an der Wurzel gefixt.**
+  Befund: die 131 verteilten sich anders als im Queue-Item vermutet —
+  nicht nur "neue Module", sondern: scb-check duplicate-structure x63 +
+  cyclomatic-erosion x45 über ~60 Dateien (src UND tests), markdownlint
+  MD012/MD024 im CHANGELOG x9/x4 (echt: der Changelog-Insert hatte vier
+  Versions-Headings DOPPELT eingefügt), MD033/MD037/MD049/MD050 x9,
+  sonarless x7 (2× toter `return argv`/`return findings` — je einer davon
+  ein Copy-Paste-Artefakt der 0.3.25-Subpackage-Refaktors). Fix (TDD,
+  Suite 441 grün nach jeder Stufe): (1) markdownlint-Gruppe komplett
+  (doppelte Headings gelöscht, Blank-Lines kollabiert, Underscore-Namen
+  in Backticks statt Emphasis-Fights); (2) alle 7 sonarless; (3) die
+  Dup-Wurzel: vue_tsc war ein 1:1-Klon von tsc trotz Vererbung (erbt
+  jetzt run/_parse, hält nur noch _select_subpackages), test-slop/
+  ts-slop teilten einen ~60-Zeilen-ast-grep-Harness (jetzt
+  tools/astgrep.py als abstrakte Basis, Registry überspringt abstrakte
+  Klassen), Shared-Helpers in base.py (`binary_command`, `npm_bin_available`
+  statt 11× which-Or-npx, `json_output`/`json_or_none` statt 4×
+  try-json.loads, `guarded_applicable` statt fail-open/fail-closed-Zwillinge
+  in readiness+verify), ghrelease `release_install`+`linux_arch_known`
+  (hadolint/actionlint/gitleaks-Install-Blöcke kollabiert), Config.
+  load_tolerant (doctor+MCP), dashserver `_job_or_404`, initializer
+  `_planned_action`+Feature-Loop, cli `_fail`. Test-Monkeypatches
+  folgen dem neuen subprocess/which-Heim (etabliertes Muster). Metric:
+  131 → 78 MEDIUM (src-dup 17 → 10), ruff/mypy clean, 441 passed,
+  verify-tools ALLE Seed-Erwartungen ok (tsc 1, vue-tsc 2, ts-slop 3,
+  test-slop 1 über die echten Binaries). Verdict: KEPT. Rest → Backlog
+  "Dritte Welle" (Erosion + 3-Zeilen-Idiome + Test-Fixtures), bewusst
+  nicht unterdrückt.
+
 * **2026-12-16 — sonarless-Runoff-Fix: sonar-project.properties unsichtbar
   für git während des Scan-Fensters (Queue-Item 5).** Befund (0.3.41,
   jetzt gefixt): der Adapter schreibt `sonar-project.properties` ins
@@ -367,7 +675,7 @@ after, verdict, reason.
   Umsetzung (TDD): jede History-Zeile verlinkt
   `history/<ts>/dashboard.html`; der Server regeneriert Per-Scan-Seiten
   beim GET aus dem Snapshot (gleiche Fresh-on-View-Policy); historische
-  Seiten tragen ein gelbes Banner („HISTORICAL SCAN — <Datum> · not the
+  Seiten tragen ein gelbes Banner („HISTORICAL SCAN — `<Datum>` · not the
   current state — Link zum aktuellen Dashboard"), bieten keinen
   Rescan-Button, überspringen die Live-View-Aufnahme (PC.historical)
   und korrigieren die relativen Pfade (../../). Der neueste Scan rendert
@@ -407,16 +715,16 @@ after, verdict, reason.
   Toleranz gegenüber Malformed-Payloads ist Runtime-Verhalten, der Test
   prüft sie zu Recht). (2) **sonarless Complexity (11 Funktionen ≤15
   gebracht)**: govulncheck._dedupe (36! → Phasen extrahiert:
-  _deepest_by_osv + _finding_for), knip._findings_v6 (21 →
+  `_deepest_by_osv` + `_finding_for`), knip._findings_v6 (21 →
   _v6_finding-Builder), cli.run (18) + verify_tools_cmd (20 →
   _print_progress/_finalize_findings/_print_diagnostics +
   _confirm_missing_installs/_print_verify_table),
-  sonarless._await_analysis (19 → _task_is_ours/_task_finished),
+  sonarless._await_analysis (19 → `_task_is_ours`/`_task_finished`),
   dashserver.make_server (17 → API-Handler-Methoden), runner.
-  run_with_coverage (16 → _progress_sink/_run_applicable),
-  history._write_dashboard (16 → _ring_svg/_finding_rows_html),
-  readiness.profile_plan (16 → _profile_counts), depcheck._parse (16 →
-  _dep_finding), initializer.normalize_hosts (16 → _dedupe_hosts),
+  run_with_coverage (16 → `_progress_sink`/`_run_applicable`),
+  history._write_dashboard (16 → `_ring_svg`/`_finding_rows_html`),
+  readiness.profile_plan (16 → `_profile_counts`), depcheck._parse (16 →
+  `_dep_finding`), initializer.normalize_hosts (16 → `_dedupe_hosts`),
   plus SCAN_INDEX_FILENAME-Konstante statt 3× Literal. (3)
   **Nebenfund 1 — Debug-Block im Release-Commit**: 0.3.43 (58a86e5)
   hatte ein `_traced`-Monkeypatch-Debug-Instrumentament in
@@ -424,11 +732,11 @@ after, verdict, reason.
   E402 → lokaler ruff-Gate war rot). Entfernt — verhaltensneutral, das
   Lambda replizierte exakt refresh_parent_index. Lehre: Release-Commits
   ohne lokalen Gate-Lauf. (4) **Nebenfund 2 — Extraktions-Bug
-  selbst erwischt**: der erste _await_analysis-Refactor ließ SUCCESS
+  selbst erwischt**: der erste `_await_analysis`-Refactor ließ SUCCESS
   in der Poll-Schleife weiterlaufen (return aus dem Helper statt aus
   der Schleife) — happy-path-Tests pollten die vollen 300 s
   (Suite 373 s statt 50 s, Hang in test_sonarless.py). Gefixt mit
-  booleschem _task_finished. (5) **Nebenfund 3 — Test-Flakiness
+  booleschem `_task_finished`. (5) **Nebenfund 3 — Test-Flakiness
   (pre-existing)**: `_NOW` war Import-Zeit-Konstante mit 5-min-Toleranz
   — bei Suiten >5 min drifted der "ours"-Check past die Toleranz
   (Fehlschläge nur im Langlauf, einzeln grün). `_now()` pro Testaufruf.
@@ -1213,15 +1521,15 @@ mutation testing (mutmut — test QUALITY, very slow, deep-only) is the
 only remaining non-duplicating category worth considering; pylint,
 bandit, radon, osv-scanner stay rejected (they duplicate ruff/mypy,
 semgrep, sonarless/scb-check, pip-audit/npm-audit).
-- External review triage (free external LLMs via Kilo Auto, not Neon 4, 2026-12-08): 10 findings verified against code. Accepted and fixed in 0.3.35 — the silent-failure class: ruff/semgrep/mypy/eslint now route through run_tool with real exit-code contracts (0/1 ok, anything else raises; invalid JSON raises), vulture raises on empty-stdout+traceback, depcheck parses stdout only. 8 new crash-surfacing tests (363 total). Rejected with reasons: the sed `\|…\|` "GNU-only" claim (it is POSIX \cREc custom-delimiter syntax, not alternation — both models misread it), the gitleaks seed claim (empirically contradicted by the green CI verify gate), the tomli claim (tomli>=2.0 is already declared). Test-only follow-ups: adapter tests that monkeypatched `<module>.subprocess.run` now patch `polycheck.tools.base.subprocess` (the post-run_tool home of subprocess); the meta version guard caught the missed __init__.py bump — both guards worked as designed.
+- External review triage (free external LLMs via Kilo Auto, not Neon 4, 2026-12-08): 10 findings verified against code. Accepted and fixed in 0.3.35 — the silent-failure class: ruff/semgrep/mypy/eslint now route through run_tool with real exit-code contracts (0/1 ok, anything else raises; invalid JSON raises), vulture raises on empty-stdout+traceback, depcheck parses stdout only. 8 new crash-surfacing tests (363 total). Rejected with reasons: the sed `\|…\|` "GNU-only" claim (it is POSIX \cREc custom-delimiter syntax, not alternation — both models misread it), the gitleaks seed claim (empirically contradicted by the green CI verify gate), the tomli claim (tomli>=2.0 is already declared). Test-only follow-ups: adapter tests that monkeypatched `<module>.subprocess.run` now patch `polycheck.tools.base.subprocess` (the post-run_tool home of subprocess); the meta version guard caught the missed `__init__.py` bump — both guards worked as designed.
 - SlopCodeBench stat correction (2026-12-09, Reddit-readiness pass): the README cited "erosion rising in 77% of trajectories and verbosity in 75.5%" — neither number exists in the paper. The actual statistic (contribution list, arXiv:2603.24755 full text, verified): erosion rises in **80%** of trajectories and verbosity in **89.8%**. Likely origin of the misread: Table 1's per-agent erosion index for Opus 4.6 (0.774±0.132), the highest in the table. The "even while tests stay green" framing was also dropped — the paper's degradation metrics are trajectory-level and separate from its test-pass-rate columns. The same wrong pair had propagated into vibecode-harness's README; fixed there in the same pass.
 - Rust and Go support (0.3.36, user request: "wir wollen, dass andere Leute das nutzen können; coworker vielleicht Rust/Go"): four new adapters — **clippy** (`cargo clippy --message-format json --all-targets`, workspace-aware, rides the repo's own toolchain, compiler errors HIGH / lint warnings MEDIUM), **cargo-audit** (RustSec CVEs from Cargo.lock, 0.23+ `audit` subcommand with legacy fallback, CRITICAL per pip-audit convention), **govulncheck** (Go vulndb — the `-json` output is a stream of multi-line JSON objects, parsed incrementally; deduped per OSV at the deepest trace, called-with-position CRITICAL vs imported/required HIGH; the stdlib findings are real signal — fix = upgrade the toolchain), **golangci-lint** (v2 `--output.json.path stdout`, JSON doc + trailing text summary, default linters run configless). New `cargo:`/`go:` installer kinds in base. All four verified through the real verify-tools path (seeded defects: bool_comparison, RUSTSEC-2020-0071 via a REAL generated lockfile — cargo-audit silently skips checksum-less hand-written locks, live finding; errcheck; the x/text call chain), plus external-audit fixes in the same release: sonarless names its Docker prerequisite instead of a bare not-applicable row (the 0.3.7 reason hook finally used by its flagship case), test-slop lost its ts_slop copy-paste identity, DOCS count corrected. 368+ tests green, ruff/mypy clean.
 - Field test 0.3.36 (2026-12-16, first real-repo runs of the Rust/Go adapters): two public repos, default profile, Docker sonarless included. **impeccable** (pbakaus — Rust workspace, 23 crates, ~436k LOC Rust + TS/Vue/Swift surface; full fleet end-to-end in ~23 min): clippy 76 (a well-linted repo — needless_range_loop/excessive_precision, style-level), **cargo-audit 6 real RustSec CVEs in the lockfile** (rustls-webpki 0.103.15, serde_json 1.0.151 ×3, url 2.5.8, webpki-roots 1.0.9 — all patched upstream; lockfile-bump PR material for an agent-tooling project), **docs-drift 1** (README references `live/config.json` which does not exist — the differentiator working on a third-party repo), zizmor 42 (artipacked 19, self-repository 11), sonarless 3586, scb-check 7640 / cspell 10930 / markdownlint 10178 (volume class: these need project-level config to be signal — a UX finding for us, not a repo finding). **fiber** (gofiber — 259k Go LOC, single module, own .golangci.yml): **govulncheck 53 (44 CRITICAL called** — Go toolchain 1.26.0 stdlib: crypto/x509, html/template XSS, net/http HTTP/2 with call paths into fiber's HTTP layer; fix = toolchain bump to 1.26.x), golangci-lint 15 configless (errcheck 7, nolintlint 5, predeclared 3 — the delta vs their own config is the contribution), zizmor 37, sonarless 2255. Verdict: the adapters hold on real code; the contribution story is exactly the layers OUTSIDE the projects' own CI (lockfile CVE freshness, Actions hardening, docs drift, toolchain reachability). Upstream outreach = Philip's call (issues/PRs on third-party repos).
 - Scan history + dashboard (0.3.37, Philip approved the V1 "Signal" mockup direction — dark + yellow identity, yellow as the caution color the severity scale already uses): every run snapshots `<report-dir>/history/<ts>.json` (full findings with fingerprints) + `scan-index.json` with fingerprint-based new/fixed deltas; `polycheck dashboard` generates a static dashboard.html (KPI band, tool table, start-here, history with deltas, severity-filterable findings, project state machine with the escalation window on clean scans), `dashboard <root>` builds a multi-project index page, pre-0.3.37 report dirs are ingested from polycheck-report.json. Design decisions: static HTML, no server/framework; `window.__PC_DATA__` embedded for LLMs/scripts (the visual page is for humans, the data is for machines — Philip's requirement that the LLM read results directly, never screenshots); findings embedded CRITICAL/HIGH in full, LOW tail = counts only (dashboard.html stays in the low-MBs). Field-test dashboards regenerated for impeccable + fiber as the first real use.
 - GUI server (0.3.38, Philip's product decision: the dashboard must be a real GUI — add project, start scan, everything in the GUI, xalgorix-style): `polycheck dashboard <root> --serve` — localhost-only GUI on stdlib http.server (no new deps). New-Scan form (repo path, profile, optional name) → argv-list subprocess one-at-a-time with per-job log files → index polls the job → fresh dashboard. Security model: bind 127.0.0.1 only, targets resolved + traversal-checked, scanning the projects root itself rejected (recursion), project names validated, no auto-installs in this path, no auth (documented: treat the port like your own shell). Repos inside the projects root are the normal case — only the root itself is forbidden. HTTP API: POST /api/new-scan, GET /api/jobs. The scan child survives a server crash (writes its own dashboard via the 0.3.37 auto-flow). Field-test dashboards now served live on this machine (port 8137).
-- Live scan progress (0.3.40, Philip's feedback after the first GUI scan: "I don't see a visual progression with which tools are running like xalgorix had"): runner progress events (plan + per-tool, both execution modes, sink failures swallowed), CLI prints plain parseable lines per tool during the scan (no rich wrapping — the job log is machine-read), job child runs with PYTHONUNBUFFERED=1 (block-buffered stdout delivered the lines only at exit — the live view was blind), GUI renders planned tools as PENDING→✓ chips from GET /api/jobs/<id>/progress.
+- Live scan progress (0.3.40, Philip's feedback after the first GUI scan: "I don't see a visual progression with which tools are running like xalgorix had"): runner progress events (plan + per-tool, both execution modes, sink failures swallowed), CLI prints plain parseable lines per tool during the scan (no rich wrapping — the job log is machine-read), job child runs with PYTHONUNBUFFERED=1 (block-buffered stdout delivered the lines only at exit — the live view was blind), GUI renders planned tools as PENDING→✓ chips from GET /api/jobs/`<id>`/progress.
 - Field finding from the first GUI-driven scan (0.3.41 window): sonarless writes a `sonar-project.properties` into the scanned repo's root as scan runoff — it polluted a `git add -A` on the polycheck repo itself within minutes. Candidate fix in the sonarless adapter (write the properties into the scan workspace, not the repo root, or clean up after the run). Logged as a product candidate, not fixed in this window.
-- Dashboard UX pass (0.3.42, Philip's feedback after real use): human status labels (CLEAN/N-A/NOT INSTALLED), tool reasons surface in the GUI (sonarless Docker warning), Copy-triage-prompt button with absolute report paths (clipboard via secure-context 127.0.0.1, textarea fallback), Rescan button on project dashboards (serve mode; snapshots store the absolute repo path), scan counter in the hero. His meta-question answered in the architecture: the LLM reads results directly (report JSON / MCP / embedded __PC_DATA__), the dashboard is for humans — both generated from the same truth.
+- Dashboard UX pass (0.3.42, Philip's feedback after real use): human status labels (CLEAN/N-A/NOT INSTALLED), tool reasons surface in the GUI (sonarless Docker warning), Copy-triage-prompt button with absolute report paths (clipboard via secure-context 127.0.0.1, textarea fallback), Rescan button on project dashboards (serve mode; snapshots store the absolute repo path), scan counter in the hero. His meta-question answered in the architecture: the LLM reads results directly (report JSON / MCP / embedded `__PC_DATA__`), the dashboard is for humans — both generated from the same truth.
 - Navigation + depth (0.3.43, GUI feedback round 2): back link with a semantic parent check (_is_projects_index — stray index.html files can't fake it), live progress card + Stop on the project dashboard's Rescan (job runner.stop terminates; honest stop = previous dashboard stays), expandable finding rows with doc_url (snapshots store it now) and fingerprints. Test-isolation lesson: a test fixture written into the SHARED pytest run-dir root polluted the next test's parent check — isolated report dirs in both tests.
 - State machine + codebase rating (0.3.44, Philip's GUI feedback round 3 — "wie kommt man durch den workflow durch" exposed that the stepper was static): compute_state derives the workflow state from data (history, fingerprints, baseline coverage), the stepper highlights it; codebase rating with a documented density formula (LOC captured per scan with guards), Lighthouse-style ring + per-scan score in the history table. Philip also confirmed the architecture layer: deterministic polycheck + LLM review as escalation rung 3 (skill-layer process, not polycheck code).
 
@@ -1253,8 +1561,21 @@ Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
    sonarless-Complexity-Funktionen refaktoriert, 1 Literal-Duplikat
    entfernt; zwei Nebenfunde (Debug-Block im 0.3.43-Commit,
    _NOW-Drift-Flakiness) mitbehandelt.
-2. **131 MEDIUM**: scb-check duplicate/erosion in den neuen Modulen (echt, aber
-   zweite Welle), markdownlint MD012/MD024 im CHANGELOG (echt, trivial).
+2. ~~**131 MEDIUM**~~ — getriagt 2026-12-17 (Experiment-Eintrag unten):
+   markdownlint MD012/MD024/MD033/MD037/MD049/MD050 in CHANGELOG/DEVELOPMENT
+   gefixt (echt, trivial — die 4 doppelten Versions-Headings waren ein
+   echter Bug im Changelog-Insert), alle 7 sonarless-MEDIUM gefixt
+   (2× toter `return`, S1244-Float-Vergleich, 3× S3358), und die
+   dedup-Welle an den Wurzel: vue_tsc kopierte tsc 1:1 (erbt jetzt),
+   test-slop/ts-slop teilten den ast-grep-Harness (~60 Zeilen, jetzt
+   `tools/astgrep.py`), dazu Shared-Helpers in base.py (`binary_command`,
+   `npm_bin_available`, `json_output`, `json_or_none`, `guarded_applicable`),
+   ghrelease `release_install`/`linux_arch_known` (hadolint/actionlint/
+   gitleaks), Config.load_tolerant, dashserver `_job_or_404`,
+   initializer `_planned_action`. Ergebnis: 131 → 78 MEDIUM (src-dup 17
+   → 10). Rest (26 src-Erosion + 10 src-dup-Kleine + 29 Test-dup/
+   Erosion) → siehe Backlog "Dritte Welle" unten — absichtlich NICHT
+   unterdrückt.
 3. **2.199 LOW + cspell/markdownlint-Rauschen**: `polycheck baseline` — das ist
    der Design-Zweck; danach zeigt der Score (93→?) die ehrliche Bewegung.
 4. **~~Fingerprint-Stabilität~~ — erledigt 2026-12-16** (Experiment-Eintrag

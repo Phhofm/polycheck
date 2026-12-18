@@ -65,6 +65,15 @@ class Config:
         return cls()
 
     @classmethod
+    def load_tolerant(cls, repo: Path) -> Config | None:
+        """``load`` with an exception guard — a broken config must not
+        crash doctor/readiness flows; they run with defaults instead."""
+        try:
+            return cls.load(repo)
+        except Exception:  # noqa: BLE001 — see docstring
+            return None
+
+    @classmethod
     def _parse(cls, path: Path) -> Config:
         data = cls._read_config_file(path)
         cfg = cls()

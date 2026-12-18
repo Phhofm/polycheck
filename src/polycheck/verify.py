@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .registry import ToolRegistry, default_registry
-from .tools.base import Tool
+from .tools.base import Tool, guarded_applicable
 
 HEAVY_TOOLS = {"sonarless", "semgrep", "pip-audit", "npm-audit", "cargo-audit", "govulncheck"}
 
@@ -133,6 +133,8 @@ _EXPECTED_FINDINGS: dict[str, int] = {
     "dependency-cruiser": 1,  # cycleA.js <-> cycleB.js, no-circular rule
     "ts-slop": 3,     # index-for-push + as-unknown-as + `: any` param in sloppy.ts
     "test-slop": 1,   # the unassertive test (a test that cannot fail proves nothing)
+    "pmd": 2,        # EmptyCatchBlock + AvoidCatchingGenericException on Tiger.java
+    "tiger-style": 9,  # compound conditions/asserts per language + 2 rust unwraps (product code; the #[test] unwrap is correctly excluded) + java empty catch
     "vue-tsc": 1,     # the SFC type error (number assigned a string, inside <script setup lang="ts">)
     "markdownlint-cli2": 4,  # heading jump + duplicate heading + bare URL + trailing space
     "lychee": 1,      # README links to a deleted local file (network-free defect)
@@ -187,6 +189,100 @@ def verify_tools(
     return results
 
 
+def _tv(
+    tool_name: str,
+    status: str,
+    *,
+    installed: bool,
+    applicable: bool = False,
+    findings: int = 0,
+    duration_sec: float = 0.0,
+    message: str = "",
+) -> ToolVerification:
+    """The shared ToolVerification builder for verify_one's phases."""
+    return ToolVerification(
+        tool=tool_name,
+        status=status,
+        installed=installed,
+        applicable=applicable,
+        findings=findings,
+        duration_sec=duration_sec,
+        message=message,
+    )
+
+
+def _precheck(
+    tool: Tool,
+    repo: Path,
+    *,
+    install: bool,
+    include_heavy: bool,
+) -> ToolVerification | None:
+    """The skip/install phase of verify_one: heavy gating, optional
+    auto-install, not-installed and not-applicable short-circuits.
+    Returns None when the seeded run should proceed."""
+    name = tool.name
+    if name in HEAVY_TOOLS and not include_heavy:
+        return _tv(
+            name, "skipped-heavy", installed=tool.is_installed(),
+            applicable=guarded_applicable(tool, repo, default=False),
+            message="pass --include-heavy to run Docker/network-heavy tools",
+        )
+
+    if install and not tool.is_installed() and tool.can_auto_install():
+        ok, msg = tool.install()
+        if not ok:
+            return _tv(name, "install-failed", installed=False, message=msg)
+
+    if not tool.is_installed():
+        return _tv(
+            name, "skipped-not-installed", installed=False,
+            message=tool.install_hint(),
+        )
+
+    if not guarded_applicable(tool, repo, default=False):
+        return _tv(name, "skipped-not-applicable", installed=True)
+
+    return None
+
+
+def _run_seeded(tool: Tool, repo: Path) -> ToolVerification:
+    """The run phase of verify_one: execute on the seeded repo and judge
+    against the expected-findings contract."""
+    name = tool.name
+    start = time.monotonic()
+    try:
+        findings = tool.run(repo)
+    except subprocess.TimeoutExpired:
+        return _tv(
+            name, "timeout", installed=True, applicable=True,
+            duration_sec=time.monotonic() - start, message="tool timed out",
+        )
+    except Exception as exc:  # noqa: BLE001 — verification should capture tool crashes
+        return _tv(
+            name, "error", installed=True, applicable=True,
+            duration_sec=time.monotonic() - start,
+            message=f"{type(exc).__name__}: {exc}",
+        )
+
+    expected = _EXPECTED_FINDINGS.get(name, 0)
+    if len(findings) < expected:
+        return _tv(
+            name, "missed-defects", installed=True, applicable=True,
+            findings=len(findings), duration_sec=time.monotonic() - start,
+            message=(
+                f"expected >= {expected} findings on the seeded repo, "
+                f"got {len(findings)} — adapter is likely silently broken"
+            ),
+        )
+
+    return _tv(
+        name, "ok" if findings else "no-findings",
+        installed=True, applicable=True,
+        findings=len(findings), duration_sec=time.monotonic() - start,
+    )
+
+
 def verify_one(
     tool_cls: type[Tool],
     repo: Path,
@@ -196,95 +292,12 @@ def verify_one(
 ) -> ToolVerification:
     """Verify one tool class."""
     tool = tool_cls()
-    if tool_cls.name in HEAVY_TOOLS and not include_heavy:
-        return ToolVerification(
-            tool=tool_cls.name,
-            status="skipped-heavy",
-            installed=tool.is_installed(),
-            applicable=_safe_applicable(tool, repo),
-            message="pass --include-heavy to run Docker/network-heavy tools",
-        )
-
-    if install and not tool.is_installed() and tool.can_auto_install():
-        ok, msg = tool.install()
-        if not ok:
-            return ToolVerification(
-                tool=tool_cls.name,
-                status="install-failed",
-                installed=False,
-                applicable=_safe_applicable(tool, repo),
-                message=msg,
-            )
-
-    if not tool.is_installed():
-        return ToolVerification(
-            tool=tool_cls.name,
-            status="skipped-not-installed",
-            installed=False,
-            applicable=_safe_applicable(tool, repo),
-            message=tool.install_hint(),
-        )
-
-    if not _safe_applicable(tool, repo):
-        return ToolVerification(
-            tool=tool_cls.name,
-            status="skipped-not-applicable",
-            installed=True,
-            applicable=False,
-        )
-
-    start = time.monotonic()
-    try:
-        findings = tool.run(repo)
-    except subprocess.TimeoutExpired:
-        return ToolVerification(
-            tool=tool_cls.name,
-            status="timeout",
-            installed=True,
-            applicable=True,
-            duration_sec=time.monotonic() - start,
-            message="tool timed out",
-        )
-    except Exception as exc:  # noqa: BLE001 — verification should capture tool crashes
-        return ToolVerification(
-            tool=tool_cls.name,
-            status="error",
-            installed=True,
-            applicable=True,
-            duration_sec=time.monotonic() - start,
-            message=f"{type(exc).__name__}: {exc}",
-        )
-
-    expected = _EXPECTED_FINDINGS.get(tool_cls.name, 0)
-    if len(findings) < expected:
-        return ToolVerification(
-            tool=tool_cls.name,
-            status="missed-defects",
-            installed=True,
-            applicable=True,
-            findings=len(findings),
-            duration_sec=time.monotonic() - start,
-            message=(
-                f"expected >= {expected} findings on the seeded repo, "
-                f"got {len(findings)} — adapter is likely silently broken"
-            ),
-        )
-
-    return ToolVerification(
-        tool=tool_cls.name,
-        status="ok" if findings else "no-findings",
-        installed=True,
-        applicable=True,
-        findings=len(findings),
-        duration_sec=time.monotonic() - start,
+    precheck = _precheck(
+        tool, repo, install=install, include_heavy=include_heavy
     )
-
-
-def _safe_applicable(tool: Tool, repo: Path) -> bool:
-    try:
-        return tool.is_applicable(repo)
-    except Exception:  # noqa: BLE001
-        return False
+    if precheck is not None:
+        return precheck
+    return _run_seeded(tool, repo)
 
 
 def _seed_repo(tool_name: str, repo: Path) -> None:
@@ -431,150 +444,247 @@ jobs:
         encoding="utf-8",
     )
 
-    if tool_name == "gitleaks":
-        # gitleaks allowlists the full AWS config key names
-        # (aws_access_key_id / aws_secret_access_key); use a key name its
-        # generic-api-key rule actually flags.
-        (repo / "secret.txt").write_text(
-            "aws_key = AKIAQW7YJ2KX9P3M4NB8\n",
-            encoding="utf-8",
-        )
+    # Per-tool seed extras: the dispatch keeps _seed_repo flat — each
+    # tool's contract lives in its own named seeder above.
+    seeder = _EXTRA_SEEDS.get(tool_name)
+    if seeder is not None:
+        seeder(repo)
 
-    if tool_name == "tach":
-        # tach seeds: a module boundary violation — widgets imports app
-        # but declares no dependency on it. tach only reports violations
-        # the user's tach.toml defines, so the contract ships with the seed.
-        (repo / "tach.toml").write_text(
-            "forbid_circular_dependencies = true\n"
-            'source_roots = ["."]\n'
-            "\n"
-            "[[modules]]\n"
-            'path = "app"\n'
-            "depends_on = []\n"
-            "\n"
-            "[[modules]]\n"
-            'path = "widgets"\n'
-            "depends_on = []\n",
-            encoding="utf-8",
-        )
-        widgets = repo / "widgets"
-        widgets.mkdir(parents=True, exist_ok=True)
-        (widgets / "__init__.py").write_text("", encoding="utf-8")
-        (widgets / "w1.py").write_text(
-            "import app\n\ndef w() -> int:\n    return 1\n",
-            encoding="utf-8",
-        )
 
-    if tool_name == "dependency-cruiser":
-        # dependency-cruiser seeds: a circular dependency between two
-        # CommonJS modules, flagged by the stock no-circular rule.
-        # Rules are user-defined, so the contract ships with the seed.
-        (repo / ".dependency-cruiser.json").write_text(
-            '{"forbidden":[{"name":"no-circular","severity":"error",'
-            '"from":{},"to":{"circular":true}}]}',
-            encoding="utf-8",
-        )
-        (repo / "cycleA.js").write_text(
-            'const { b } = require("./cycleB.js");\n'
-            "module.exports = { a: () => b() };\n",
-            encoding="utf-8",
-        )
-        (repo / "cycleB.js").write_text(
-            'const { a } = require("./cycleA.js");\n'
-            "module.exports = { b: () => a() };\n",
-            encoding="utf-8",
-        )
+def _seed_tiger_style(repo: Path) -> None:
+    """tiger-style seeds: the same TigerStyle defect in six languages —
+    compound condition (py/ts/js/go/rust/java), compound assert (py),
+    unhandled Rust unwrap (product code, NOT in the #[test] fn) and an
+    empty Java catch block."""
+    (repo / "tiger.py").write_text(
+        "def f(a, b, c):\n"
+        "    assert a and b\n"
+        "    if a and b and c:\n"
+        "        return 1\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    (repo / "tiger.ts").write_text(
+        "function f(a: boolean, b: boolean, c: boolean): number {\n"
+        "  if (a && b && c) { return 1; }\n"
+        "  return 0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "tiger.js").write_text(
+        "function f(a, b, c) {\n"
+        "  if (a && b && c) { return 1; }\n"
+        "  return 0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "tiger.go").write_text(
+        "package main\n\n"
+        "func f(a, b, c bool) int {\n"
+        "\tif a && b && c {\n"
+        "\t\treturn 1\n"
+        "\t}\n"
+        "\treturn 0\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "tiger.rs").write_text(
+        "pub fn load(path: &str) -> u64 {\n"
+        "    let raw = std::fs::read_to_string(path).unwrap();\n"
+        "    let n: u64 = raw.trim().parse().unwrap();\n"
+        "    n\n"
+        "}\n"
+        "\n"
+        "#[test]\n"
+        "fn t() {\n"
+        "    let v: u64 = \"2\".parse().unwrap();\n"  # test idiom, must NOT be flagged
+        "    assert_eq!(v, 2);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "Tiger.java").write_text(
+        "class Tiger {\n"
+        "    int f(boolean a, boolean b, boolean c) {\n"
+        "        if (a && b && c) { return 1; }\n"
+        "        try { return 2; } catch (Exception e) { }\n"
+        "        return 0;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
 
-    if tool_name == "lychee":
-        # lychee seed: a link to a deleted local file — deliberately
-        # network-free so the seeded verification never depends on DNS.
-        (repo / "README.md").write_text(
-            "# Verify\n\n- [gone](./deleted.md)\n", encoding="utf-8"
-        )
 
-    if tool_name == "markdownlint-cli2":
-        # markdownlint seeds: the four documentation-verifier backlog
-        # defects — heading-level jump, duplicate heading, bare URL,
-        # trailing whitespace (exactly one space: two would be a legal
-        # hard line break per the rule's default).
-        (repo / "docs.md").write_text(
-            "# Title\n"
-            "\n"
-            "### Skipped Level\n"
-            "\n"
-            "## Dup Title\n"
-            "\n"
-            "## Dup Title\n"
-            "\n"
-            "Link: https://example.com\n"
-            "Trailing space \n",
-            encoding="utf-8",
-        )
+def _seed_gitleaks(repo: Path) -> None:
+    """gitleaks allowlists the full AWS config key names
+    (aws_access_key_id / aws_secret_access_key); use a key name its
+    generic-api-key rule actually flags."""
+    (repo / "secret.txt").write_text(
+        "aws_key = AKIAQW7YJ2KX9P3M4NB8\n", encoding="utf-8"
+    )
 
-    if tool_name == "vue-tsc":
-        # vue-tsc seed: package.json declares the dep, tsconfig includes
-        # the SFC, and the SFC carries the type error. No vue import —
-        # the seeded repo has no node_modules to resolve against.
-        (repo / "package.json").write_text(
-            '{\n  "name": "v-verify",\n  "private": true,\n'
-            '  "devDependencies": {"vue-tsc": "^2.0.0"}\n}\n',
-            encoding="utf-8",
-        )
-        (repo / "tsconfig.json").write_text(
-            '{\n  "compilerOptions": {"target": "ES2022", "module": "ESNext", '
-            '"moduleResolution": "bundler", "strict": true, "noEmit": true},\n'
-            '  "include": ["*.vue", "*.ts"]\n}\n',
-            encoding="utf-8",
-        )
-        (repo / "broken.vue").write_text(
-            '<script setup lang="ts">\n'
-            'const count: number = "not a number";\n'
-            "</script>\n\n<template>\n  <div>{{ count }}</div>\n</template>\n",
-            encoding="utf-8",
-        )
 
-    if tool_name == "test-slop":
-        # test-slop seed: one assertion-less test (flagged) next to a
-        # proper test with an assert (must NOT be flagged).
-        (repo / "test_unassertive.py").write_text(
-            "def test_proves_nothing():\n"
-            "    x = 1\n"
-            "\n"
-            "\n"
-            "def test_proves_something():\n"
-            "    assert 1 == 1\n",
-            encoding="utf-8",
-        )
+def _seed_tach(repo: Path) -> None:
+    """tach seeds: a module boundary violation — widgets imports app
+    but declares no dependency on it. tach only reports violations
+    the user's tach.toml defines, so the contract ships with the seed."""
+    (repo / "tach.toml").write_text(
+        "forbid_circular_dependencies = true\n"
+        'source_roots = ["."]\n'
+        "\n"
+        "[[modules]]\n"
+        'path = "app"\n'
+        "depends_on = []\n"
+        "\n"
+        "[[modules]]\n"
+        'path = "widgets"\n'
+        "depends_on = []\n",
+        encoding="utf-8",
+    )
+    widgets = repo / "widgets"
+    widgets.mkdir(parents=True, exist_ok=True)
+    (widgets / "__init__.py").write_text("", encoding="utf-8")
+    (widgets / "w1.py").write_text(
+        "import app\n\ndef w() -> int:\n    return 1\n",
+        encoding="utf-8",
+    )
 
-    if tool_name == "ts-slop":
-        # ts-slop seeds: three of the shipped TypeScript slop patterns —
-        # an index for-loop pushing into a new array, an
-        # `as unknown as` double cast, and an untyped `: any` parameter
-        # (the pattern LLM assistants leave in function signatures).
-        (repo / "sloppy.ts").write_text(
-            "const out: string[] = [];\n"
-            "for (let i = 0; i < users.length; i++) {\n"
-            "  out.push(users[i].name);\n"
-            "}\n"
-            "const anyVal = data as unknown as string;\n"
-            "function openPdf(pdf: any) {\n"
-            "  return pdf;\n"
-            "}\n",
-            encoding="utf-8",
-        )
 
-    if tool_name in ("clippy", "cargo-audit"):
-        # Rust seeds: one clippy lint (`flag == true` → bool_comparison)
-        # and a vulnerable dependency in a REAL generated lockfile.
-        (repo / "Cargo.toml").write_text(_RUST_TOML, encoding="utf-8")
-        src = repo / "src"
-        src.mkdir(exist_ok=True)
-        (src / "main.rs").write_text(_RUST_MAIN, encoding="utf-8")
-        (repo / "Cargo.lock").write_text(_RUST_LOCK, encoding="utf-8")
+def _seed_dependency_cruiser(repo: Path) -> None:
+    """dependency-cruiser seeds: a circular dependency between two
+    CommonJS modules, flagged by the stock no-circular rule. Rules are
+    user-defined, so the contract ships with the seed."""
+    (repo / ".dependency-cruiser.json").write_text(
+        '{"forbidden":[{"name":"no-circular","severity":"error",'
+        '"from":{},"to":{"circular":true}}]}',
+        encoding="utf-8",
+    )
+    (repo / "cycleA.js").write_text(
+        'const { b } = require("./cycleB.js");\n'
+        "module.exports = { a: () => b() };\n",
+        encoding="utf-8",
+    )
+    (repo / "cycleB.js").write_text(
+        'const { a } = require("./cycleA.js");\n'
+        "module.exports = { b: () => a() };\n",
+        encoding="utf-8",
+    )
 
-    if tool_name in ("golangci-lint", "govulncheck"):
-        # Go seeds: one errcheck hit (unchecked os.Remove) and a
-        # vulnerable dependency actually called in main.
-        (repo / "go.mod").write_text(_GO_MOD, encoding="utf-8")
-        (repo / "go.sum").write_text(_GO_SUM, encoding="utf-8")
-        (repo / "main.go").write_text(_GO_MAIN, encoding="utf-8")
+
+def _seed_lychee(repo: Path) -> None:
+    """lychee seed: a link to a deleted local file — deliberately
+    network-free so the seeded verification never depends on DNS."""
+    (repo / "README.md").write_text(
+        "# Verify\n\n- [gone](./deleted.md)\n", encoding="utf-8"
+    )
+
+
+def _seed_markdownlint(repo: Path) -> None:
+    """markdownlint seeds: the four documentation-verifier backlog
+    defects — heading-level jump, duplicate heading, bare URL, trailing
+    whitespace (exactly one space: two would be a legal hard line break
+    per the rule's default)."""
+    (repo / "docs.md").write_text(
+        "# Title\n"
+        "\n"
+        "### Skipped Level\n"
+        "\n"
+        "## Dup Title\n"
+        "\n"
+        "## Dup Title\n"
+        "\n"
+        "Link: https://example.com\n"
+        "Trailing space \n",
+        encoding="utf-8",
+    )
+
+
+def _seed_vue_tsc(repo: Path) -> None:
+    """vue-tsc seed: package.json declares the dep, tsconfig includes
+    the SFC, and the SFC carries the type error. No vue import —
+    the seeded repo has no node_modules to resolve against."""
+    (repo / "package.json").write_text(
+        '{\n  "name": "v-verify",\n  "private": true,\n'
+        '  "devDependencies": {"vue-tsc": "^2.0.0"}\n}\n',
+        encoding="utf-8",
+    )
+    (repo / "tsconfig.json").write_text(
+        '{\n  "compilerOptions": {"target": "ES2022", "module": "ESNext", '
+        '"moduleResolution": "bundler", "strict": true, "noEmit": true},\n'
+        '  "include": ["*.vue", "*.ts"]\n}\n',
+        encoding="utf-8",
+    )
+    (repo / "broken.vue").write_text(
+        '<script setup lang="ts">\n'
+        'const count: number = "not a number";\n'
+        "</script>\n\n<template>\n  <div>{{ count }}</div>\n</template>\n",
+        encoding="utf-8",
+    )
+
+
+def _seed_test_slop(repo: Path) -> None:
+    """test-slop seed: one assertion-less test (flagged) next to a
+    proper test with an assert (must NOT be flagged)."""
+    (repo / "test_unassertive.py").write_text(
+        "def test_proves_nothing():\n"
+        "    x = 1\n"
+        "\n"
+        "\n"
+        "def test_proves_something():\n"
+        "    assert 1 == 1\n",
+        encoding="utf-8",
+    )
+
+
+def _seed_ts_slop(repo: Path) -> None:
+    """ts-slop seeds: three of the shipped TypeScript slop patterns —
+    an index for-loop pushing into a new array, an `as unknown as`
+    double cast, and an untyped `: any` parameter (the pattern LLM
+    assistants leave in function signatures)."""
+    (repo / "sloppy.ts").write_text(
+        "const out: string[] = [];\n"
+        "for (let i = 0; i < users.length; i++) {\n"
+        "  out.push(users[i].name);\n"
+        "}\n"
+        "const anyVal = data as unknown as string;\n"
+        "function openPdf(pdf: any) {\n"
+        "  return pdf;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+
+def _seed_rust(repo: Path) -> None:
+    """Rust seeds: one clippy lint (`flag == true` → bool_comparison)
+    and a vulnerable dependency in a REAL generated lockfile."""
+    (repo / "Cargo.toml").write_text(_RUST_TOML, encoding="utf-8")
+    src = repo / "src"
+    src.mkdir(exist_ok=True)
+    (src / "main.rs").write_text(_RUST_MAIN, encoding="utf-8")
+    (repo / "Cargo.lock").write_text(_RUST_LOCK, encoding="utf-8")
+
+
+def _seed_go(repo: Path) -> None:
+    """Go seeds: one errcheck hit (unchecked os.Remove) and a
+    vulnerable dependency actually called in main."""
+    (repo / "go.mod").write_text(_GO_MOD, encoding="utf-8")
+    (repo / "go.sum").write_text(_GO_SUM, encoding="utf-8")
+    (repo / "main.go").write_text(_GO_MAIN, encoding="utf-8")
+
+
+# Per-tool seed extras, applied after the shared synthetic repo.
+_EXTRA_SEEDS = {
+    "tiger-style": _seed_tiger_style,
+    "pmd": _seed_tiger_style,
+    "gitleaks": _seed_gitleaks,
+    "tach": _seed_tach,
+    "dependency-cruiser": _seed_dependency_cruiser,
+    "lychee": _seed_lychee,
+    "markdownlint-cli2": _seed_markdownlint,
+    "vue-tsc": _seed_vue_tsc,
+    "test-slop": _seed_test_slop,
+    "ts-slop": _seed_ts_slop,
+    "clippy": _seed_rust,
+    "cargo-audit": _seed_rust,
+    "golangci-lint": _seed_go,
+    "govulncheck": _seed_go,
+}

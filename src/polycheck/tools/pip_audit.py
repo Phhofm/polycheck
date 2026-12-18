@@ -8,7 +8,6 @@ finding.
 """
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -16,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import PY_MARKERS, Tool, discover_subpackages
+from .base import PY_MARKERS, Tool, discover_subpackages, json_or_none
 
 # Canonical name for the requirements file used by pip-audit.
 _REQUIREMENTS_TXT = "requirements.txt"
@@ -48,24 +47,25 @@ class PipAuditTool(Tool):
         # subpackage (monorepo discovery); findings carry no paths.
         findings: list[Finding] = []
         for sub in discover_subpackages(repo, PY_MARKERS):
-            with tempfile.TemporaryDirectory(prefix="polycheck-pip-audit-") as tmp_name:
-                cmd = self._build_command(repo / sub, Path(tmp_name))
-                if cmd is None:
-                    continue
-
-                out = subprocess.run(
-                    cmd, cwd=repo / sub, capture_output=True, text=True, timeout=300
-                )
-            if not out.stdout.strip():
-                continue
-
-            try:
-                data = json.loads(out.stdout)
-            except json.JSONDecodeError:
-                continue
-
-            findings.extend(self._parse_findings(data))
+            findings.extend(self._audit_subpackage(repo / sub))
         return findings
+
+    def _audit_subpackage(self, sub: Path) -> list[Finding]:
+        """One manifest subpackage audited in a throwaway temp dir (the
+        requirements fallback lives outside the repo — writing it into
+        the repo polluted the tree (cross-model audit, 0.3.4) and left
+        it for gitleaks to scan on the next run)."""
+        with tempfile.TemporaryDirectory(prefix="polycheck-pip-audit-") as tmp_name:
+            cmd = self._build_command(sub, Path(tmp_name))
+            if cmd is None:
+                return []
+            out = subprocess.run(
+                cmd, cwd=sub, capture_output=True, text=True, timeout=300
+            )
+        data = json_or_none(out.stdout)
+        if data is None:
+            return []
+        return self._parse_findings(data)
 
     def _build_command(self, repo: Path, tmp_dir: Path) -> list[str] | None:
         """Build the pip-audit command."""

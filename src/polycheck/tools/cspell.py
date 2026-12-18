@@ -23,7 +23,7 @@ import shutil
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import EXCLUDED_DIRS, Tool, npx_command, run_tool
+from .base import EXCLUDED_DIRS, Tool, npm_bin_available, npx_command, run_tool
 
 _TEXT_GLOBS = (
     "**/*.py", "**/*.md", "**/*.js", "**/*.jsx", "**/*.ts", "**/*.tsx",
@@ -49,7 +49,7 @@ class CspellTool(Tool):
         return True
 
     def run(self, repo: Path) -> list[Finding]:
-        if shutil.which(self._binary) is None and shutil.which("npx") is None:
+        if not npm_bin_available(self._binary):
             return []
         globs = [
             *_TEXT_GLOBS,

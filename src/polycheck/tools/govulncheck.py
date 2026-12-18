@@ -45,9 +45,7 @@ class GovulncheckTool(Tool):
         return (repo / "go.mod").exists()
 
     def not_applicable_reason(self, repo: Path) -> str | None:
-        if self.is_applicable(repo):
-            return None
-        return "no go.mod (no Go module)"
+        return self._not_applicable(repo, "no go.mod (no Go module)")
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which(self.binary) is None:
@@ -100,43 +98,45 @@ class GovulncheckTool(Tool):
 
     def _deepest_by_osv(self, objects: list[dict]) -> dict[str, dict]:
         """Keep the first finding per OSV, upgrading to one with a call-site
-        position when none of the kept ones has one."""
+        position when none of the kept ones has one. Same OSV called in
+        several places: first position wins (per-callsite findings if
+        triage ever needs them)."""
         deepest: dict[str, dict] = {}
         for obj in objects:
-            if "finding" not in obj:
-                continue
-            finding = obj["finding"]
+            finding = obj.get("finding") or {}
             osv_id = finding.get("osv")
             if not osv_id:
                 continue
             position = self._position(finding.get("trace") or [])
-            current = deepest.get(osv_id)
-            if current is None or (position and not current.get("_position")):
+            if self._upgrades(deepest.get(osv_id), position):
                 deepest[osv_id] = {**finding, "_position": position}
-            # same OSV called in several places: first position wins
-            # (ponytail: per-callsite findings if triage needs them)
         return deepest
+
+    @staticmethod
+    def _upgrades(current: dict | None, position: dict | None) -> bool:
+        """A finding replaces the kept one when it is the first for its
+        OSV or the first carrying a call-site position."""
+        return current is None or bool(position and not current.get("_position"))
 
     def _finding_for(
         self, osv_id: str, summaries: dict[str, str], finding: dict
     ) -> Finding:
         trace = finding.get("trace") or []
         position = finding.get("_position")
-        pos = position or {}
         fixed = finding.get("fixed_version") or ""
-        fix = f" (fix: {fixed})" if fixed else ""
         summary = summaries.get(osv_id) or osv_id
         called = position is not None
         module = self._trace_value(trace, "module")
         version = self._trace_value(trace, "version")
+        pos = position or {}
         return Finding(
             tool=self.name,
             rule=osv_id,
-            severity=Severity.CRITICAL if called else Severity.HIGH,
+            severity=self._vuln_severity(called),
             category=self.category,
             message=(
-                f"{module} {version}: {summary[:180]}{fix}"
-                + (" [called]" if called else " [imported/required]")
+                f"{module} {version}: {summary[:180]}{self._fix_suffix(fixed)}"
+                + self._reach_tag(called)
             ),
             file=pos.get("filename") or module,
             line=pos.get("line") or 0,
@@ -146,6 +146,18 @@ class GovulncheckTool(Tool):
             doc_url=f"https://pkg.go.dev/vuln/{osv_id}",
             raw=finding,
         )
+
+    @staticmethod
+    def _vuln_severity(called: bool) -> Severity:
+        return Severity.CRITICAL if called else Severity.HIGH
+
+    @staticmethod
+    def _fix_suffix(fixed: str) -> str:
+        return f" (fix: {fixed})" if fixed else ""
+
+    @staticmethod
+    def _reach_tag(called: bool) -> str:
+        return " [called]" if called else " [imported/required]"
 
     @staticmethod
     def _trace_value(trace: list[dict], key: str) -> str:

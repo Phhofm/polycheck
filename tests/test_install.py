@@ -76,14 +76,13 @@ def test_build_install_command_apt():
 
 
 def test_build_install_command_github_returns_url():
-    out = build_install_command("github:gitleaks/gitleaks", "gitleaks")
     # GitHub releases can't be auto-installed, so returns None
-    assert out is None
+    assert build_install_command("github:gitleaks/gitleaks", "gitleaks") is None
 
 
 def test_build_install_command_github_returns_url_not_shell_command():
-    out = build_install_command("github:gitleaks/gitleaks", "gitleaks")
     # GitHub releases can't be auto-installed through the legacy installer.
+    out = build_install_command("github:gitleaks/gitleaks", "gitleaks")
     assert out is None
 
 
@@ -127,8 +126,7 @@ def test_install_returns_already_installed(tmp_path: Path, monkeypatch):
 
 
 def test_install_no_installer_returns_hint():
-    t = _NoInstallerTool()
-    ok, msg = t.install()
+    ok, msg = _NoInstallerTool().install()
     assert ok is False
     assert "no automatic installer" in msg
 
@@ -136,8 +134,7 @@ def test_install_no_installer_returns_hint():
 def test_install_github_returns_url_not_shell_command():
     """github: installers are not runnable shell commands; install() should
     decline and tell the user the URL."""
-    t = _GithubTool()
-    ok, msg = t.install()
+    ok, msg = _GithubTool().install()
     assert ok is False
     assert "github.com/owner/repo" in msg
 

@@ -3,16 +3,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+from conftest import expect_exit_code, make_finding
+
 from polycheck.finding import Category, Finding, Severity
 from polycheck.registry import ToolRegistry
 from polycheck.tools.base import Tool
 
 
 def _f(severity: Severity, tool: str = "t", rule: str = "r") -> Finding:
-    return Finding(
-        tool=tool, rule=rule, severity=severity, category=Category.LINT,
-        message="x", file="x", line=1,
-    )
+    return make_finding(rule, severity=severity, tool=tool, file="x", message="x")
 
 
 def test_exit_code_no_findings():
@@ -20,22 +20,16 @@ def test_exit_code_no_findings():
     assert _exit_code([], "MEDIUM") == 0
 
 
-def test_exit_code_below_threshold():
-    from polycheck.cli import _exit_code
-    findings = [_f(Severity.INFO), _f(Severity.LOW)]
-    assert _exit_code(findings, "MEDIUM") == 0
-
-
-def test_exit_code_at_threshold():
-    from polycheck.cli import _exit_code
-    findings = [_f(Severity.LOW), _f(Severity.MEDIUM)]
-    assert _exit_code(findings, "MEDIUM") == 1
-
-
-def test_exit_code_above_threshold():
-    from polycheck.cli import _exit_code
-    findings = [_f(Severity.LOW), _f(Severity.CRITICAL)]
-    assert _exit_code(findings, "MEDIUM") == 1
+@pytest.mark.parametrize(
+    ("severities", "expected"),
+    [
+        ((Severity.INFO, Severity.LOW), 0),
+        ((Severity.LOW, Severity.MEDIUM), 1),
+        ((Severity.LOW, Severity.CRITICAL), 1),
+    ],
+)
+def test_exit_code_threshold(severities, expected):
+    expect_exit_code([_f(s) for s in severities], "MEDIUM", expected)
 
 
 def test_exit_code_unknown_threshold_is_permissive():

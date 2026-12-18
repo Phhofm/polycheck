@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, all_on_path
 
 
 class CoverageTool(Tool):
@@ -43,9 +43,7 @@ class CoverageTool(Tool):
     def is_installed(self) -> bool:
         """The suite runs in polycheck's invocation environment: both
         ``coverage`` and ``pytest`` must be importable there."""
-        return shutil.which("coverage") is not None and shutil.which(
-            "pytest"
-        ) is not None
+        return all_on_path("coverage", "pytest")
 
     def install_hint(self) -> str:
         return (
@@ -58,6 +56,35 @@ class CoverageTool(Tool):
         # static-analysis run is a consent-class decision, not a
         # package fetch - the guided flow asks instead.
         return False
+
+    def _uncovered_finding(self, rel: str, entry: dict) -> Finding | None:
+        """One file's uncovered-statements finding; None when covered."""
+        summary = entry.get("summary", {})
+        missing = summary.get("missing_lines", 0)
+        if missing <= 0:
+            return None
+        statements = summary.get("num_statements", 0)
+        first_missing = (entry.get("missing_lines") or [1])[0]
+        fully_untested = summary.get("covered_lines", 0) == 0
+        severity = Severity.MEDIUM if fully_untested else Severity.LOW
+        message = (
+            f"untested module: {missing}/{statements} statements "
+            "have no test coverage"
+            if fully_untested
+            else (
+                f"{missing}/{statements} statements uncovered "
+                f"({summary.get('percent_covered', 0):.0f}% covered)"
+            )
+        )
+        return Finding(
+            tool=self.name,
+            rule="COV-UNCOVERED",
+            severity=severity,
+            category=self.category,
+            file=rel,
+            line=max(int(first_missing), 1),
+            message=message,
+        )
 
     def run(self, repo: Path) -> list[Finding]:
         findings: list[Finding] = []
@@ -104,35 +131,9 @@ class CoverageTool(Tool):
             }
 
             for rel, entry in sorted(data.get("files", {}).items()):
-                summary = entry.get("summary", {})
-                missing = summary.get("missing_lines", 0)
-                if missing <= 0:
-                    continue
-                statements = summary.get("num_statements", 0)
-                first_missing = (entry.get("missing_lines") or [1])[0]
-                if summary.get("covered_lines", 0) == 0:
-                    severity = Severity.MEDIUM
-                    message = (
-                        f"untested module: {missing}/{statements} statements "
-                        "have no test coverage"
-                    )
-                else:
-                    severity = Severity.LOW
-                    message = (
-                        f"{missing}/{statements} statements uncovered "
-                        f"({summary.get('percent_covered', 0):.0f}% covered)"
-                    )
-                findings.append(
-                    Finding(
-                        tool=self.name,
-                        rule="COV-UNCOVERED",
-                        severity=severity,
-                        category=self.category,
-                        file=rel,
-                        line=max(int(first_missing), 1),
-                        message=message,
-                    )
-                )
+                finding = self._uncovered_finding(rel, entry)
+                if finding is not None:
+                    findings.append(finding)
             return findings
         finally:
             data_file.unlink(missing_ok=True)

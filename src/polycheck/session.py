@@ -104,6 +104,32 @@ def _md_missing(out: list[str], title: str, items: list[dict]) -> None:
     out.append("")
 
 
+def _tools_run_section(tools_run: list[dict]) -> list[str]:
+    """The markdown 'Tools run' block."""
+    lines = ["## Tools run", ""]
+    if not tools_run:
+        return [*lines, "No tools ran.", ""]
+    lines.extend(["| Tool | Status | Findings |", "|------|--------|----------|"])
+    for tool in tools_run:
+        lines.append(
+            f"| {tool.get('name', '')} | {tool.get('status', '')} | "
+            f"{tool.get('finding_count', 0)} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _report_section(reports: list) -> list[str]:
+    """The markdown 'Reports' block."""
+    if not reports:
+        return []
+    lines = ["## Reports", ""]
+    for report in reports:
+        lines.append(f"- `{report}`")
+    lines.append("")
+    return lines
+
+
 def _render_summary(payload: dict[str, Any]) -> str:
     lines = [
         "# polycheck session",
@@ -126,29 +152,13 @@ def _render_summary(payload: dict[str, Any]) -> str:
         _md_table(lines, "| Severity | Count |", "|----------|-------|",
                   list(by_severity.items()))
 
-    lines.extend(["## Tools run", ""])
-    tools_run = payload.get("tools_run", [])
-    if tools_run:
-        lines.extend(["| Tool | Status | Findings |", "|------|--------|----------|"])
-        for tool in tools_run:
-            lines.append(
-                f"| {tool.get('name', '')} | {tool.get('status', '')} | "
-                f"{tool.get('finding_count', 0)} |"
-            )
-    else:
-        lines.append("No tools ran.")
-    lines.append("")
+    lines.extend(_tools_run_section(payload.get("tools_run", [])))
 
     _md_missing(lines, "Missing tools", payload.get("missing_tools", []))
     _md_missing(lines, "Missing system dependencies",
                 payload.get("missing_system_dependencies", []))
 
-    reports = payload.get("reports", [])
-    if reports:
-        lines.extend(["## Reports", ""])
-        for report in reports:
-            lines.append(f"- `{report}`")
-        lines.append("")
+    lines.extend(_report_section(payload.get("reports", [])))
 
     session = payload.get("session", {})
     if session:

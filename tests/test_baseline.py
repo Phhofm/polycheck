@@ -4,15 +4,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from polycheck.finding import Category, Finding, Severity
+from conftest import make_finding
+
+from polycheck.finding import Finding
 from polycheck.runner import load_baseline, save_baseline
 
 
 def _finding(rule: str, line: int) -> Finding:
-    return Finding(
-        tool="t", rule=rule, severity=Severity.MEDIUM,
-        category=Category.LINT, message=f"{rule}", file="a.py", line=line,
-    )
+    return make_finding(rule, line=line)
 
 
 def test_save_then_load_roundtrip(tmp_path: Path):

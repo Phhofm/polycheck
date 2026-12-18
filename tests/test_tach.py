@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import expect_finding, stub_subprocess_run
 
 from polycheck.finding import Category, Severity
 
@@ -68,14 +69,13 @@ def test_parses_undeclared_dependency_violation(monkeypatch, tmp_path: Path):
     findings = TachTool().run(tmp_path)
 
     assert len(findings) == 1
-    f = findings[0]
-    assert f.tool == "tach"
-    assert f.rule == "UndeclaredDependency"
-    assert f.file == "widgets/w1.py"
-    assert f.line == 1
-    assert f.category is Category.ARCHITECTURE
-    assert f.severity is Severity.MEDIUM
-    assert "widgets" in f.message and "app" in f.message
+    expect_finding(
+        findings[0],
+        tool="tach", rule="UndeclaredDependency", file="widgets/w1.py",
+        line=1, severity=Severity.MEDIUM,
+    )
+    assert findings[0].category is Category.ARCHITECTURE
+    assert "widgets" in findings[0].message and "app" in findings[0].message
 
 
 def test_parses_circular_dependency_report(monkeypatch, tmp_path: Path):
@@ -157,13 +157,7 @@ def test_check_runs_with_json_output(monkeypatch, tmp_path: Path):
         "polycheck.tools.tach.shutil.which",
         lambda name: "/usr/local/bin/tach" if name == "tach" else None,
     )
-    captured = {}
-
-    def fake_run(cmd, **kw):
-        captured["cmd"] = list(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
-
-    monkeypatch.setattr("polycheck.tools.tach.subprocess.run", fake_run)
+    captured = stub_subprocess_run(monkeypatch, "tach", stdout="[]")
 
     TachTool().run(tmp_path)
 

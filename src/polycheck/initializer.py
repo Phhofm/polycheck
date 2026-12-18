@@ -31,17 +31,23 @@ _REVIEWER_MD = "polycheck-reviewer.md"
 def normalize_hosts(hosts: list[str] | None) -> list[str]:
     """Normalize host CLI values."""
     values = hosts or ["all"]
-    expanded: list[str] = []
-    for value in values:
-        for raw_host in value.split(","):
-            host_value = raw_host.strip()
-            if not host_value:
-                continue
-            if host_value == "all":
-                expanded.extend(HOSTS)
-            else:
-                expanded.append(host_value)
+    expanded = [
+        host_value
+        for value in values
+        for host_value in _split_hosts(value)
+    ]
     return _dedupe_hosts(expanded)
+
+
+def _split_hosts(value: str) -> list[str]:
+    """One CLI value split on commas; 'all' expands to every host."""
+    out: list[str] = []
+    for raw_host in value.split(","):
+        host_value = raw_host.strip()
+        if not host_value:
+            continue
+        out.extend(HOSTS if host_value == "all" else [host_value])
+    return out
 
 
 def _dedupe_hosts(expanded: list[str]) -> list[str]:
@@ -132,6 +138,23 @@ def resolve_mcp_config_path(
     return None
 
 
+def _planned_action(
+    host: str,
+    kind: str,
+    resolver,
+    scope: str,
+    project_root: Path,
+    home: Path,
+) -> InitAction:
+    """One planned InitAction from a host resolver (workflow/agent)."""
+    return InitAction(
+        host=host,
+        kind=kind,
+        path=resolver(host=host, scope=scope, project_root=project_root, home=home),
+        status="planned",
+    )
+
+
 def build_plan(
     *,
     hosts: list[str],
@@ -146,60 +169,17 @@ def build_plan(
     """Build all file actions for an initializer run."""
     actions: list[InitAction] = []
     for host in hosts:
-        if include_workflows:
-            actions.append(
-                InitAction(
-                    host=host,
-                    kind="workflow",
-                    path=resolve_workflow_path(
-                        host=host,
-                        scope=scope,
-                        project_root=project_root,
-                        home=home,
-                    ),
-                    status="planned",
+        for include, kind, resolver in (
+            (include_workflows, "workflow", resolve_workflow_path),
+            (include_agents, "agent", resolve_agent_path),
+        ):
+            if include:
+                actions.append(
+                    _planned_action(host, kind, resolver,
+                                    scope, project_root, home)
                 )
-            )
-        if include_agents:
-            actions.append(
-                InitAction(
-                    host=host,
-                    kind="agent",
-                    path=resolve_agent_path(
-                        host=host,
-                        scope=scope,
-                        project_root=project_root,
-                        home=home,
-                    ),
-                    status="planned",
-                )
-            )
         if include_mcp:
-            path = resolve_mcp_config_path(
-                host=host,
-                scope=scope,
-                project_root=project_root,
-                home=home,
-            )
-            if path is None:
-                actions.append(
-                    InitAction(
-                        host=host,
-                        kind="mcp",
-                        path=None,
-                        status="skipped",
-                        message="MCP config path is not available for this host/scope",
-                    )
-                )
-            else:
-                actions.append(
-                    InitAction(
-                        host=host,
-                        kind="mcp",
-                        path=path,
-                        status="planned",
-                    )
-                )
+            actions.append(_mcp_action(host, scope, project_root, home))
     if git_hook:
         actions.append(
             InitAction(
@@ -214,6 +194,24 @@ def build_plan(
     return actions
 
 
+def _mcp_action(
+    host: str, scope: str, project_root: Path, home: Path,
+) -> InitAction:
+    """The MCP config action; skipped when the host/scope has no path."""
+    path = resolve_mcp_config_path(
+        host=host, scope=scope, project_root=project_root, home=home,
+    )
+    if path is None:
+        return InitAction(
+            host=host,
+            kind="mcp",
+            path=None,
+            status="skipped",
+            message="MCP config path is not available for this host/scope",
+        )
+    return InitAction(host=host, kind="mcp", path=path, status="planned")
+
+
 def apply_plan(
     actions: list[InitAction],
     *,
@@ -221,16 +219,17 @@ def apply_plan(
     dry_run: bool = False,
 ) -> list[InitAction]:
     """Apply a plan and return the resulting actions."""
+    handlers = {
+        "workflow": _apply_workflow_action,
+        "agent": _apply_agent_action,
+        "mcp": _apply_mcp_action,
+        "git-hook": _apply_git_hook_action,
+    }
     results: list[InitAction] = []
     for action in actions:
-        if action.kind == "workflow":
-            results.append(_apply_workflow_action(action, force=force, dry_run=dry_run))
-        elif action.kind == "agent":
-            results.append(_apply_agent_action(action, force=force, dry_run=dry_run))
-        elif action.kind == "mcp":
-            results.append(_apply_mcp_action(action, force=force, dry_run=dry_run))
-        elif action.kind == "git-hook":
-            results.append(_apply_git_hook_action(action, force=force, dry_run=dry_run))
+        handler = handlers.get(action.kind)
+        if handler is not None:
+            results.append(handler(action, force=force, dry_run=dry_run))
     return results
 
 
@@ -368,40 +367,40 @@ def _apply_mcp_action(
     )
 
 
+def _existing_json(path: Path) -> dict[str, Any] | str:
+    """The parsed config object, {} when the file is new; a message
+    string when it cannot be read or is not a JSON object."""
+    if not path.exists():
+        return {}
+    parsed = _read_json_file(path)
+    if isinstance(parsed, str):
+        return parsed
+    if not isinstance(parsed, dict):
+        return f"{path} exists but is not a JSON object"
+    return parsed
+
+
 def _merge_mcp_config(path: Path, host: str) -> dict[str, Any] | str:
     """Merge polycheck MCP config into a JSON/JSONC file."""
-    if path.exists():
-        parsed = _read_json_file(path)
-        if isinstance(parsed, str):
-            return parsed
-        data = parsed
-    else:
-        data = {}
+    data = _existing_json(path)
+    if isinstance(data, str):
+        return data
 
-    if not isinstance(data, dict):
-        return f"{path} exists but is not a JSON object"
-
-    if host in ("kilo", "opencode"):
-        mcp = data.setdefault("mcp", {})
-        if not isinstance(mcp, dict):
-            return f"{path} has non-object 'mcp' key"
-        mcp["polycheck"] = {
-            "type": "local",
-            "command": ["polycheck", "mcp"],
-            "enabled": True,
-        }
-    elif host == "claude":
-        servers = data.setdefault("mcpServers", {})
-        if not isinstance(servers, dict):
-            return f"{path} has non-object 'mcpServers' key"
-        servers["polycheck"] = {
-            "command": "polycheck",
-            "args": ["mcp"],
-        }
-    else:
+    if host not in ("kilo", "opencode", "claude"):
         return f"unsupported host: {host}"
-
+    server = data.setdefault("mcpServers", {}) if host == "claude" \
+        else data.setdefault("mcp", {})
+    if not isinstance(server, dict):
+        return f"{path} has non-object '{'mcpServers' if host == 'claude' else 'mcp'}' key"
+    server["polycheck"] = _mcp_server_entry(host)
     return data
+
+
+def _mcp_server_entry(host: str) -> dict:
+    """The polycheck entry in the host's MCP config shape."""
+    if host == "claude":
+        return {"command": "polycheck", "args": ["mcp"]}
+    return {"type": "local", "command": ["polycheck", "mcp"], "enabled": True}
 
 
 def _read_json_file(path: Path) -> dict[str, Any] | list[Any] | str:

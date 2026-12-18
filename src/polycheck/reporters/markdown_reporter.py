@@ -140,27 +140,34 @@ def _track_section(findings: list) -> list[str]:
     if not any(tracks):
         return []
     by_track: Counter = Counter(t for t in tracks if t)
-    tracked_sev = Counter(f.severity for f in findings if f.track == "tracked")
-    tracked_above_medium = sum(
-        n for sev, n in tracked_sev.items() if sev >= Severity.MEDIUM
-    )
     lines = [
         "## By git track status",
         "",
         "| Bucket | Count |",
         "|--------|-------|",
+        *_track_bucket_rows(by_track),
     ]
-    for label in ("tracked", "untracked", "ignored"):
-        n = by_track.get(label, 0)
-        if n:
-            lines.append(f"| {label} | {n} |")
     lines.extend([
         "",
-        f"Severity ≥ MEDIUM in **tracked** files: {tracked_above_medium} "
+        f"Severity ≥ MEDIUM in **tracked** files: {_tracked_above_medium(findings)} "
         "— that is what a push carries. Gitignored files cannot reach the repo.",
     ])
     lines.append("")
     return lines
+
+
+def _track_bucket_rows(by_track: Counter) -> list[str]:
+    """The bucket rows, in the fixed tracked/untracked/ignored order."""
+    return [
+        f"| {label} | {n} |"
+        for label in ("tracked", "untracked", "ignored")
+        if (n := by_track.get(label, 0))
+    ]
+
+
+def _tracked_above_medium(findings: list) -> int:
+    tracked_sev = Counter(f.severity for f in findings if f.track == "tracked")
+    return sum(n for sev, n in tracked_sev.items() if sev >= Severity.MEDIUM)
 
 
 def _category_section(findings: list) -> list[str]:
@@ -206,6 +213,30 @@ def _tool_execution_section(results: list, findings: list) -> list[str]:
     return lines
 
 
+def _capped_rows(items: list, cap: int) -> tuple[list[str], int]:
+    """Table rows under the two caps (per rule, per category) and the
+    number of findings actually shown."""
+    per_rule: Counter = Counter()
+    rows: list[str] = []
+    shown = 0
+    for f in items:
+        if shown >= cap:
+            break
+        if per_rule[f.rule] >= _RULE_EXAMPLE_CAP:
+            continue
+        per_rule[f.rule] += 1
+        shown += 1
+        rows.append(_finding_row(f))
+    return rows, shown
+
+
+def _finding_row(f) -> str:
+    sev = _SEV_BADGE.get(f.severity, "?")
+    loc = f"{f.file or '?'}" + (f":{f.line}" if f.line else "")
+    msg = f.message.replace("|", "\\|")[:120]
+    return f"| {sev} | `{f.tool}` | `{f.rule}` | `{loc}` | {msg} |"
+
+
 def _metrics_section(results: list) -> list[str]:
     """Scan-level metrics section (e.g. scb-check's SlopCodeBench
     composites) — trendable across runs."""
@@ -219,12 +250,16 @@ def _metrics_section(results: list) -> list[str]:
         lines.append("| Metric | Value |")
         lines.append("|--------|-------|")
         for key, value in r.metrics.items():
-            if isinstance(value, dict):  # e.g. syntax_by_language
-                lines.append(f"| {key} | `{json.dumps(value, sort_keys=True)}` |")
-            else:
-                lines.append(f"| {key} | {value} |")
+            lines.append(_metric_row(key, value))
         lines.append("")
     return lines
+
+
+def _metric_row(key: str, value) -> str:
+    """One metrics-table row; dict values render as inline JSON."""
+    if isinstance(value, dict):  # e.g. syntax_by_language
+        return f"| {key} | `{json.dumps(value, sort_keys=True)}` |"
+    return f"| {key} | {value} |"
 
 
 def _findings_sections(findings: list) -> list[str]:
@@ -259,19 +294,8 @@ def _category_findings_table(cat: Category, items: list, cap: int) -> list[str]:
         "| Severity | Tool | Rule | Location | Message |",
         "|----------|------|------|----------|---------|",
     ]
-    per_rule: Counter = Counter()
-    shown = 0
-    for f in items:
-        if shown >= cap:
-            break
-        if per_rule[f.rule] >= _RULE_EXAMPLE_CAP:
-            continue
-        per_rule[f.rule] += 1
-        shown += 1
-        sev = _SEV_BADGE.get(f.severity, "?")
-        loc = f"{f.file or '?'}" + (f":{f.line}" if f.line else "")
-        msg = f.message.replace("|", "\\|")[:120]
-        lines.append(f"| {sev} | `{f.tool}` | `{f.rule}` | `{loc}` | {msg} |")
+    rows, shown = _capped_rows(items, cap)
+    lines.extend(rows)
     hidden = len(items) - shown
     if hidden:
         lines.extend([

@@ -145,20 +145,28 @@ def changed_files(repo: Path) -> set[str] | None:
     files = _git_lines(repo, ["diff", "--name-only", "HEAD"])
     if files is None:
         # No commits yet: everything staged in the index is "new".
-        return {line for line in (_git_lines(repo, ["ls-files"]) or set()) if line}
+        return _git_file_set(repo, ["ls-files"])
     files = {line for line in files if line}
+    _extend_with_ahead(repo, files)
+    return files
 
+
+def _git_file_set(repo: Path, argv: list[str]) -> set[str]:
+    """Non-empty lines of a git command that lists files."""
+    return {line for line in (_git_lines(repo, argv) or set()) if line}
+
+
+def _extend_with_ahead(repo: Path, files: set[str]) -> None:
+    """Add everything HEAD is ahead of the merge-base — the push and the
+    PR, not the whole repo. Without an upstream, nothing has been pushed
+    yet, so the next push can carry every tracked file: scope to all of
+    them (an empty scope would let the very first push bypass the gate)."""
     upstream = _git_lines(
         repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]
     )
     if not upstream:
-        # No upstream: nothing has been pushed yet, so the next push can
-        # carry every tracked file. Scope to all of them — an empty scope
-        # here would let the very first push bypass the gate entirely.
-        tracked = _git_lines(repo, ["ls-files"]) or set()
-        files |= {line for line in tracked if line}
-        return files
-
+        files |= _git_file_set(repo, ["ls-files"])
+        return
     upstream_name = sorted(upstream)[0]
     merge_base = _git_lines(repo, ["merge-base", "HEAD", upstream_name])
     if merge_base:
@@ -167,7 +175,6 @@ def changed_files(repo: Path) -> set[str] | None:
         )
         if ahead is not None:
             files |= {line for line in ahead if line}
-    return files
 
 
 def _git_lines(repo: Path, argv: list[str]) -> set[str] | None:

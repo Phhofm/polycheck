@@ -139,29 +139,35 @@ class LycheeTool(Tool):
 
         payload = self._scan(repo, paths, offline=False)
         findings = _findings_from_payload(payload, tool=self.name)
+        degraded = self._should_degrade(payload)
+        if degraded:
+            # Cannot distinguish dead sites from a dead network —
+            # degrade to offline mode instead of flooding noise.
+            findings = _findings_from_payload(
+                self._scan(repo, paths, offline=True), tool=self.name
+            )
+        self.scan_metrics = {"mode": "offline-degraded" if degraded else "online"}
+        return findings
 
-        external_ok = sum(
-            1
-            for entries in (payload.get("success_map") or {}).values()
-            for entry in entries
-            if _is_external(str(entry.get("url", "")))
-        )
+    @staticmethod
+    def _should_degrade(payload: dict) -> bool:
+        """True when EVERY error is a network failure and no external
+        link succeeded — the signature of a dead network, not dead docs."""
         errors = [
             entry
             for entries in (payload.get("error_map") or {}).values()
             for entry in entries
         ]
         network_errors = [e for e in errors if is_network_failure(e)]
-        if network_errors and not external_ok and len(network_errors) == len(errors):
-            # Cannot distinguish dead sites from a dead network —
-            # degrade to offline mode instead of flooding noise.
-            findings = _findings_from_payload(
-                self._scan(repo, paths, offline=True), tool=self.name
-            )
-            self.scan_metrics = {"mode": "offline-degraded"}
-        else:
-            self.scan_metrics = {"mode": "online"}
-        return findings
+        if not network_errors:
+            return False
+        external_ok = sum(
+            1
+            for entries in (payload.get("success_map") or {}).values()
+            for entry in entries
+            if _is_external(str(entry.get("url", "")))
+        )
+        return not external_ok and len(network_errors) == len(errors)
 
     def _scan(self, repo: Path, paths: list[str], *, offline: bool) -> dict:
         binary = shutil.which("lychee")

@@ -20,6 +20,7 @@ Optionally override:
 from __future__ import annotations
 
 import abc
+import json
 import os
 import re
 import shutil
@@ -38,16 +39,88 @@ def npx_command() -> list[str]:
     cannot execute directly (the smoke test caught WinError 2 there);
     route them through ``cmd /c``. Elsewhere the PATH shim is enough.
     """
-    if os.name == "nt":
-        return ["cmd", "/c", "npx"]
-    return ["npx"]
+    return _npm_shim("npx")
 
 
 def npm_command() -> list[str]:
     """argv prefix that runs ``npm`` portably — see :func:`npx_command`."""
+    return _npm_shim("npm")
+
+
+def _npm_shim(binary: str) -> list[str]:
     if os.name == "nt":
-        return ["cmd", "/c", "npm"]
-    return ["npm"]
+        return ["cmd", "/c", binary]
+    return [binary]
+
+
+def binary_command(binary: str, *args: str) -> list[str]:
+    """argv for ``binary`` with the npx fallback baked in: prefer the
+    local binary on PATH, else ``npx <binary>`` (which needs the module
+    name as its first argument)."""
+    if shutil.which(binary):
+        return [binary, *args]
+    return [*npx_command(), binary, *args]
+
+
+def all_on_path(*binaries: str) -> bool:
+    """True when every binary is on PATH (multi-binary adapters)."""
+    return all(shutil.which(b) is not None for b in binaries)
+
+
+def guard_exit(
+    tool: str,
+    result: subprocess.CompletedProcess,
+    ok_codes: tuple[int, ...],
+    findings: list | None = None,
+) -> None:
+    """The adapter exit contract: an unexpected exit surfaces the output
+    tail as the failure reason, never parses as silence. When findings
+    were already parsed, the exit code is tolerated (cargo/rustc emit
+    summary noise after the diagnostics)."""
+    if result.returncode in ok_codes or (findings is not None and bool(findings)):
+        return
+    detail = (result.stderr or result.stdout).strip()[:200]
+    raise RuntimeError(f"{tool} exited {result.returncode}: {detail}")
+
+
+def npm_bin_available(binary: str) -> bool:
+    """True when ``binary`` is on PATH or npx can fetch it — the
+    availability contract of every npm-backed adapter (run() falls back
+    to ``npx <binary>`` when the global binary is absent)."""
+    return shutil.which(binary) is not None or shutil.which("npx") is not None
+
+
+def json_output(text: str, tool: str):
+    """``json.loads`` with the strict adapter contract: invalid JSON
+    raises RuntimeError naming the tool — never a silent empty parse."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"{tool}: invalid JSON output: {e}") from e
+
+
+def parse_json_report(
+    out: subprocess.CompletedProcess, label: str,
+) -> dict | list | None:
+    """The no-JSON-is-failure contract shared by JSON-report adapters:
+    empty stdout → None (clean), unparseable stdout → RuntimeError with
+    the output tail as the reason."""
+    if not out.stdout.strip():
+        return None
+    try:
+        return json.loads(out.stdout)
+    except json.JSONDecodeError:
+        detail = out.stdout.strip()[:200] or (out.stderr or "").strip()[:200]
+        raise RuntimeError(f"{label} produced no JSON report: {detail}") from None
+
+
+def json_or_none(text: str):
+    """``json.loads`` for adapters that tolerate per-subpackage garbage
+    (audit tools skip a broken manifest, they do not fail the scan)."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return None
 
 
 if TYPE_CHECKING:
@@ -97,21 +170,33 @@ def parse_gcc_like(
         m = _GCC_LIKE.match(raw.strip())
         if not m:
             continue
-        severity_word = m.group("severity") or ""
-        findings.append(
-            Finding(
-                tool=tool,
-                rule=m.group("code") or severity_word or default_rule or severity_word,
-                severity=severities.get(severity_word, default_severity),
-                category=category,
-                message=(m.group("message") or "").strip(),
-                file=m.group("file"),
-                line=int(m.group("line")),
-                column=int(m.group("col")) if m.group("col") else None,
-                raw={"line": raw},
-            )
-        )
+        findings.append(_gcc_finding(m, raw, tool, category, severities, default_severity, default_rule))
     return findings
+
+
+def _gcc_finding(
+    m: re.Match,
+    raw: str,
+    tool: str,
+    category: Category,
+    severities: dict[str, Severity],
+    default_severity: Severity,
+    default_rule: str | None,
+) -> Finding:
+    """One gcc-style diagnostic line as a Finding."""
+    severity_word = m.group("severity") or ""
+    column_text = m.group("col")
+    return Finding(
+        tool=tool,
+        rule=m.group("code") or severity_word or default_rule or severity_word,
+        severity=severities.get(severity_word, default_severity),
+        category=category,
+        message=(m.group("message") or "").strip(),
+        file=m.group("file"),
+        line=int(m.group("line")),
+        column=int(column_text) if column_text else None,
+        raw={"line": raw},
+    )
 
 # Markers for the manifest-anchored adapters (monorepo discovery).
 PKG_MARKERS = ("package.json",)
@@ -191,16 +276,35 @@ def iter_source_files(
     """
     repo = Path(repo)
     if (repo / ".git").exists():
-        try:
-            out = subprocess.run(
-                ["git", "ls-files", "-co", "--exclude-standard"],
-                cwd=repo, capture_output=True, text=True, timeout=60,
-            )
-            if out.returncode == 0:
-                yield from _matching(repo, (line for line in out.stdout.splitlines() if line), patterns)
-                return
-        except (subprocess.TimeoutExpired, OSError):
-            pass  # fall through to the walker
+        from_git = _git_tracked_files(repo, patterns)
+        if from_git is not None:
+            yield from from_git
+            return
+    yield from _walk_source_files(repo, patterns)
+
+
+def _git_tracked_files(
+    repo: Path, patterns: Iterable[str],
+) -> list[Path] | None:
+    """Git-discovered source files; None when git is unusable (timeout,
+    OSError, non-zero exit) and the walker must take over."""
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "-co", "--exclude-standard"],
+            cwd=repo, capture_output=True, text=True, timeout=60,
+        )
+        if out.returncode != 0:
+            return None
+        lines = (line for line in out.stdout.splitlines() if line)
+        return list(_matching(repo, lines, patterns))
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+
+
+def _walk_source_files(
+    repo: Path, patterns: Iterable[str],
+) -> Iterator[Path]:
+    """Pruned os.walk fallback for non-git repos."""
     for root, dirs, files in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if d not in EXCLUDED_DIRS)
         base = Path(root).relative_to(repo)
@@ -221,6 +325,17 @@ def _matching(
         rel_posix = PurePosixPath(rel.as_posix())
         if any(rel_posix.match(pattern) for pattern in patterns):
             yield rel
+
+
+def guarded_applicable(tool: Tool, repo: Path, *, default: bool) -> bool:
+    """``is_applicable`` with an exception guard — a broken adapter must
+    not crash readiness/verify flows. ``default`` states the fail
+    direction: readiness fails open (True), verify fails closed
+    (False)."""
+    try:
+        return tool.is_applicable(repo)
+    except Exception:  # noqa: BLE001 — a broken adapter must not crash the flow
+        return default
 
 
 def annotate_track_status(repo: Path, findings: list[Finding]) -> list[Finding]:
@@ -255,37 +370,62 @@ def _track_sets(
         if out.returncode != 0:
             return None
         tracked = {line for line in out.stdout.splitlines() if line}
-        candidates = [
-            f.file for f in findings
-            if f.file and f.file not in tracked and (repo / f.file).exists()
-        ]
+        candidates = _untracked_candidates(repo, findings, tracked)
         if not candidates:
             return tracked, set()
-        ci = subprocess.run(
-            ["git", "check-ignore", "--stdin", "-z"],
-            cwd=repo, input="\0".join(candidates) + "\0",
-            capture_output=True, text=True, timeout=60,
-        )
-        if ci.returncode not in (0, 1):
+        ignored = _check_ignore(repo, candidates)
+        if ignored is None:
             return None
-        return tracked, {line for line in ci.stdout.split("\0") if line}
+        return tracked, ignored
     except (subprocess.TimeoutExpired, OSError):
         return None
+
+
+def _untracked_candidates(
+    repo: Path, findings: list[Finding], tracked: set[str],
+) -> list[str]:
+    """Finding paths that exist on disk but are not git-tracked — the
+    only files whose ignore status needs a check."""
+    return [
+        f.file for f in findings
+        if f.file and f.file not in tracked and (repo / f.file).exists()
+    ]
+
+
+def _check_ignore(repo: Path, candidates: list[str]) -> set[str] | None:
+    """The ignore-matched subset via ``git check-ignore``; None when git
+    itself fails (caller must bail out rather than guess)."""
+    ci = subprocess.run(
+        ["git", "check-ignore", "--stdin", "-z"],
+        cwd=repo, input="\0".join(candidates) + "\0",
+        capture_output=True, text=True, timeout=60,
+    )
+    if ci.returncode not in (0, 1):
+        return None
+    return {line for line in ci.stdout.split("\0") if line}
 
 
 def _apply_tracks(
     findings: list[Finding], repo: Path, tracked: set[str], ignored: set[str],
 ) -> None:
     for f in findings:
-        if not f.file:
-            continue
-        if f.file in tracked:
-            f.track = "tracked"
-        elif f.file in ignored:
-            f.track = "ignored"
-        elif (repo / f.file).exists():
-            f.track = "untracked"
-        # else: pseudo-path (package name etc.) → stays None
+        f.track = _track_for(f, repo, tracked, ignored)
+
+
+def _track_for(
+    f: Finding, repo: Path, tracked: set[str], ignored: set[str],
+) -> str | None:
+    """The track status for one finding; None for pseudo-paths (package
+    names etc.) that are not real files."""
+    if not f.file:
+        return None
+    if f.file in tracked:
+        return "tracked"
+    if f.file in ignored:
+        return "ignored"
+    if (repo / f.file).exists():
+        return "untracked"
+    return None
 
 
 class Tool(abc.ABC):
@@ -379,6 +519,12 @@ class Tool(abc.ABC):
     def is_installed(self) -> bool:
         """True if the underlying binary exists in PATH."""
         return shutil.which(self.binary) is not None
+
+    def _not_applicable(self, repo: Path, reason: str) -> str | None:
+        """The not_applicable_reason body for adapters whose whole check
+        is applicability itself: None when applicable, the reason when
+        not."""
+        return None if self.is_applicable(repo) else reason
 
     def not_applicable_reason(self, repo: Path) -> str | None:
         """Why this installed tool does not apply to ``repo``.

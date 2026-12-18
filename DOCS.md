@@ -15,7 +15,7 @@ Complete reference for `polycheck` CLI, profiles, configuration, analyzers, MCP 
 5. [CLI Reference](#cli-reference)
 6. [The Daily Loop (Baseline, Suppressions, Pre-Push, Reviewer)](#the-daily-loop)
 7. [Configuration (`.polycheck.yml`)](#configuration)
-8. [Tool Matrix (32 Analyzers)](#tool-matrix)
+8. [Tool Matrix (34 Analyzers)](#tool-matrix)
 9. [Architecture & `sonarless` (Docker)](#architecture--sonarless-docker)
 10. [MCP Server Reference & Manual Setup](#mcp-server-reference)
 11. [Standalone LLM Skill](#use-polycheck-from-an-llm-skill)
@@ -87,7 +87,7 @@ Stable `Finding` schema:
 | Slop patterns | `lint` | `range(len(x))` instead of `enumerate`, `dict.get(k, None)`, trivial pass-through wrappers |
 | Complexity-mass concentration | `complexity` | Erosion: total complexity piling up in single functions while file count grows |
 
-- **Language coverage:** Python slop rules + `ts-slop` (ast-grep TypeScript rules: index loops, `as any`/`as unknown as`, `@ts-ignore`, empty catch, `!!` casts). Duplication and erosion metrics are cross-language. Module boundaries/circular imports are covered by `tach` (Python) and `dependency-cruiser` (JS/TS) in `deep`. Vue SFCs (`.vue`) are not covered yet.
+- **Language coverage:** Python slop rules + `ts-slop` (ast-grep TypeScript **and JavaScript** rules: index loops, `as any`/`as unknown as`, `@ts-ignore`, empty catch, `!!` casts, bool-cast/ternary/ladder slop from the SlopCodeBench port) + the `tiger-style` pack (py/ts/js/go/rust/java). Duplication and erosion metrics are cross-language. Module boundaries/circular imports are covered by `tach` (Python) and `dependency-cruiser` (JS/TS) in `deep`. Vue SFCs (`.vue`) are not covered yet.
 - **Trendable composites:** `polycheck-report.json` includes `verbosity`, `erosion`, and `cog_erosion` under top-level `metrics`. Read all three together — a sprawling `if/elif` ladder can show `0.0` on `erosion` while `verbosity` and `cog_erosion` spike.
 
 ---
@@ -133,6 +133,10 @@ polycheck verify-tools --install --yes     # install missing auto-installable to
 polycheck verify-tools --include-heavy     # include Docker/network-heavy tools
 polycheck prompt --plain                   # print the triage prompt
 polycheck mcp                              # start the MCP server
+polycheck detected                         # show the languages polycheck detects here
+polycheck dashboard <report-dir>           # generate dashboard.html from scan history
+polycheck dashboard <root> --serve         # interactive GUI server (New scan form, port 8137)
+polycheck explain <tool>                   # install hints for one tool
 ```
 
 ---
@@ -207,6 +211,11 @@ disable:
 
 ## Tool Matrix
 
+> **Runtime note:** polycheck is static analysis. For web apps, complement it
+> with runtime analyzers on the built app — **Lighthouse** (Core Web Vitals,
+> payload size, render-blocking resources) and **axe-core** (accessibility).
+> Dedicated adapters are on the roadmap; today they run outside polycheck.
+
 | Language / Surface | Tool | What it does |
 |--------------------|------|--------------|
 | Python | `ruff` | Fast linter + import sort |
@@ -221,7 +230,7 @@ disable:
 | JS / TS | `npm-audit` | CVE scan in dependencies |
 | JS / TS | `depcheck` | Missing / unused dependencies |
 | JS / TS | `dependency-cruiser` | Module boundaries + circular deps (`.dependency-cruiser.*`, `deep` profile) |
-| TypeScript | `ts-slop` | Polycheck-authored TS slop rules (`ast-grep`) |
+| TypeScript/JS | `ts-slop` | Polycheck-authored TS **and JS** slop rules (`ast-grep`) |
 | Universal | `gitleaks` | Secrets in the working tree |
 | Universal | `scb-check` | Built-in AI-slop metrics (duplication, slop patterns, erosion) |
 | Universal | `semgrep` | Pattern-based multi-language security |
@@ -239,6 +248,8 @@ disable:
 | Rust | `cargo-audit` | RustSec CVE scan in `Cargo.lock` |
 | Go | `golangci-lint` | Go lint aggregator — errcheck, govet, staticcheck, unused |
 | Go | `govulncheck` | Go vulnerability analysis — called vs. imported CVEs in stdlib and modules |
+| Java | `pmd` | PMD 7 `errorprone` rules — swallowed errors, broken assignments (manual install: `brew install pmd` or a release zip; no checksum file, so no auto-install) |
+| Java/TS/JS/Py/Go/Rust | `tiger-style` | TigerBeetle's coding standard as an ast-grep pack — compound conditions, compound assertions, Rust `.unwrap()`, Java empty catch / `printStackTrace` |
 | Docs | `docs-drift` | Documentation claims verified against the repo — stale badges, missing tools, moved files |
 | Hygiene | `cspell` | Spell checking for code and docs — catches hallucinated identifiers, with fix suggestions |
 
@@ -255,6 +266,18 @@ Run `polycheck explain <tool>` for install hints.
 ## Architecture & `sonarless` (Docker)
 
 Every analyzer is wrapped by a `Tool` adapter in `src/polycheck/tools/` that runs the subprocess, parses output, and emits deduplicated `Finding` objects keyed by `(tool, rule, file, line, column)`.
+
+```text
+repo ─▶ detect (languages, manifests, subpackages)
+     ─▶ adapters (one Tool each: run subprocess → parse → Findings)
+     ─▶ normalize + cross-tool dedupe
+     ─▶ reports: polycheck-reports/{report.md, report.json, report.sarif}
+                 history/<ts>.json + scan-index.json + dashboard.html
+     ─▶ consumers: dashboard / GUI server, MCP polycheck.run, triage loop
+                   (baseline → --diff, suppress: → re-scan clean)
+```
+
+`ToolRegistry.discover()` auto-registers every module in `tools/`; the runner consults each adapter's `languages`, manifest/config applicability, and the active profile to build the candidate list. Heavy tools (Docker/network) only run in `--profile deep` and the seeded verifier skips them by default; the doctor plan (`polycheck doctor --json`) reports per-profile readiness.
 
 ### `sonarless` Setup
 
@@ -354,7 +377,7 @@ System binaries (`gitleaks`, `actionlint`, `hadolint`, `shellcheck`) are never d
 - **LLMs are a second pass, not a substitute.**
 - **No magic.** Thin subprocess wrapper; reports (`polycheck-reports/`) are plain text and diffable.
 
-Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 32 analyzers listed above.
+Built with [MCP](https://modelcontextprotocol.io), [typer](https://typer.tiangolo.com/), [rich](https://rich.readthedocs.io/), [pydantic](https://docs.pydantic.dev/), and tree-sitter, standing on the 34 analyzers listed above.
 
 **License:** MIT
 
@@ -397,13 +420,27 @@ and completes through the normal run auto-flow.
 
 The dashboard's score is a documented formula, not a black box:
 
-- **weighted findings** = CRITICAL×10 + HIGH×3 + MEDIUM×0.5 (LOW/INFO are the
-  noise floor — baseline them and they don't move the score)
+- **weighted findings** = CRITICAL×10 + HIGH×3 + MEDIUM×0.5 + LOW×0.1 +
+  INFO×0.05 — every severity carries density weight in v1.2: a million
+  unbaselined LOW findings crush the score instead of hiding behind the
+  99-cap, and the documented workflow answers the noise objection (noise
+  gets baselined; the score measures the untriaged state honestly)
 - **density** = weighted / (source lines / 1000) — source lines are counted
   per scan (hidden and vendor directories excluded, capped at 4000 files)
 - **score** = max(0, 100 − round(density × 2)) — the 2× scale is the v1
   calibration constant: ~1 weighted finding per kLOC lands at ~98, ~10/kLOC
   at ~80, ~20/kLOC at ~60
+- **severity caps**: an open CRITICAL caps the score at 49 (D), an open
+  HIGH at 89 (B) — density dilution must not promote work-now findings:
+  A requires zero open CRITICAL and zero open HIGH
+- **99-cap**: ANY open finding — even LOW — caps the score at 99. A
+  perfect 100 requires zero open findings of every severity: LOW findings
+  are real quality signal (the tiger-style rules ride in the LOW tail),
+  and without the cap a single LOW in a large repo would dilute into a
+  rounded-up 100 (LOW×0.1 over 1000 kLOC would still round to 100)
+- **triviality cap**: below 100 source lines the score caps at 89 (B) —
+  an empty or near-empty codebase has nothing measured yet and must not
+  earn a perfect rating
 - **grades**: ≥90 A · ≥75 B · ≥50 C · <50 D
 
 The score measures the *untriaged* state: config-noise tools (cspell /

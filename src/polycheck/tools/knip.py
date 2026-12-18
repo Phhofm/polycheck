@@ -22,7 +22,15 @@ from pathlib import Path
 from typing import Any
 
 from ..finding import Category, Finding, Severity
-from .base import PKG_MARKERS, Tool, discover_subpackages, npx_command, prefix_subpackage, run_tool
+from .base import (
+    PKG_MARKERS,
+    Tool,
+    discover_subpackages,
+    npm_bin_available,
+    npx_command,
+    prefix_subpackage,
+    run_tool,
+)
 
 
 def _singular(category: str) -> str:
@@ -59,7 +67,7 @@ class KnipTool(Tool):
 
     def is_installed(self) -> bool:
         # Usable without a global install: run() falls back to npx knip.
-        return shutil.which("knip") is not None or shutil.which("npx") is not None
+        return npm_bin_available("knip")
 
     def is_applicable(self, repo: Path) -> bool:
         return any(True for _ in discover_subpackages(repo, PKG_MARKERS))
@@ -67,7 +75,7 @@ class KnipTool(Tool):
         return "no package.json (in the repo root or any subpackage)"
 
     def run(self, repo: Path) -> list[Finding]:
-        if shutil.which("knip") is None and shutil.which("npx") is None:
+        if not npm_bin_available("knip"):
             return []
         findings: list[Finding] = []
         for sub in discover_subpackages(repo, PKG_MARKERS):

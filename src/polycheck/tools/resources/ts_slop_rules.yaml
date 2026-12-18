@@ -90,3 +90,224 @@ metadata:
 rule:
   kind: type_annotation
   regex: "any$"
+---
+id: js-for-index
+language: js
+severity: warning
+message: "index for-loop over an array - prefer for-of, map(), filter(), or find()"
+metadata:
+  category: slop
+rule:
+  kind: for_statement
+  pattern: "for (let $I = 0; $I < $X.length; $I++) $$$B"
+---
+id: js-if-bool-return
+language: js
+severity: warning
+message: "if/else returning booleans - return the expression directly"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "if ($X) { return true } else { return false }"
+    - pattern: "if ($X) { return false } else { return true }"
+---
+id: js-double-not
+language: js
+severity: warning
+message: "double negation cast - prefer Boolean($X)"
+metadata:
+  category: slop
+rule:
+  kind: unary_expression
+  pattern: "!!$X"
+---
+id: js-empty-catch
+language: js
+severity: error
+message: "empty catch block swallows errors - log or rethrow"
+metadata:
+  category: slop
+rule:
+  pattern: "try { $$$B } catch ($E) { }"
+---
+id: ts-bool-comparison
+language: ts
+severity: warning
+message: "`x === true` / `x === false` - use the expression directly (scb-check bool-comparison, ported)"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$X === true"
+    - pattern: "$X === false"
+    - pattern: "$X == true"
+    - pattern: "$X == false"
+
+---
+id: js-bool-comparison
+language: js
+severity: warning
+message: "`x === true` / `x === false` - use the expression directly (scb-check bool-comparison, ported)"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$X === true"
+    - pattern: "$X === false"
+    - pattern: "$X == true"
+    - pattern: "$X == false"
+
+---
+id: ts-pointless-bool-cast
+language: ts
+severity: warning
+message: "`if (Boolean(x))` - drop Boolean(), the if already tests truthiness (scb-check port)"
+metadata:
+  category: slop
+rule:
+  pattern: "if (Boolean($X)) { $$$B }"
+
+---
+id: js-pointless-bool-cast
+language: js
+severity: warning
+message: "`if (Boolean(x))` - drop Boolean(), the if already tests truthiness (scb-check port)"
+metadata:
+  category: slop
+rule:
+  pattern: "if (Boolean($X)) { $$$B }"
+
+---
+id: ts-redundant-bool-ternary
+language: ts
+severity: warning
+message: "`cond ? true : false` - use `cond` directly (scb-check port)"
+metadata:
+  category: slop
+rule:
+  pattern: "$X ? true : false"
+
+---
+id: js-redundant-bool-ternary
+language: js
+severity: warning
+message: "`cond ? true : false` - use `cond` directly (scb-check port)"
+metadata:
+  category: slop
+rule:
+  pattern: "$X ? true : false"
+
+---
+id: ts-ternary-same-value
+language: ts
+severity: warning
+message: "both ternary branches return the same value - drop the ternary (scb-check ternary-same-value, ported)"
+metadata:
+  category: slop
+rule:
+  pattern: "$C ? $V : $V"
+
+---
+id: js-ternary-same-value
+language: js
+severity: warning
+message: "both ternary branches return the same value - drop the ternary (scb-check ternary-same-value, ported)"
+metadata:
+  category: slop
+rule:
+  pattern: "$C ? $V : $V"
+
+
+
+---
+id: ts-if-pass-else-action
+language: ts
+severity: warning
+message: "empty if-branch with all the work in else - invert the condition (scb-check if-pass-else-action, ported)"
+metadata:
+  category: slop
+rule:
+  pattern: "if ($C) {} else { $$$B }"
+
+---
+id: js-if-pass-else-action
+language: js
+severity: warning
+message: "empty if-branch with all the work in else - invert the condition (scb-check if-pass-else-action, ported)"
+metadata:
+  category: slop
+rule:
+  pattern: "if ($C) {} else { $$$B }"
+
+---
+id: ts-catch-sentinel-return
+language: ts
+severity: error
+message: "catch block returns a static sentinel (null/false) - swallow-and-sentinel hides real errors; catch something specific or rethrow (scb-check except-return-static-sentinel, ported)"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "try { $$$B } catch ($E) { return null }"
+    - pattern: "try { $$$B } catch ($E) { return false }"
+    - pattern: "try { $$$B } catch { return null }"
+    - pattern: "try { $$$B } catch { return false }"
+
+---
+id: js-catch-sentinel-return
+language: js
+severity: error
+message: "catch block returns a static sentinel (null/false) - swallow-and-sentinel hides real errors; catch something specific or rethrow (scb-check except-return-static-sentinel, ported)"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "try { $$$B } catch ($E) { return null }"
+    - pattern: "try { $$$B } catch ($E) { return false }"
+    - pattern: "try { $$$B } catch { return null }"
+    - pattern: "try { $$$B } catch { return false }"
+
+---
+id: ts-bare-reraise
+language: ts
+severity: warning
+message: "catch only to rethrow the same error - drop the try/catch (scb-check except-bare-reraise, ported)"
+metadata:
+  category: slop
+rule:
+  pattern: "try { $$$B } catch ($E) { throw $E }"
+
+---
+id: js-bare-reraise
+language: js
+severity: warning
+message: "catch only to rethrow the same error - drop the try/catch (scb-check except-bare-reraise, ported)"
+metadata:
+  category: slop
+rule:
+  pattern: "try { $$$B } catch ($E) { throw $E }"
+
+---
+id: ts-unnecessary-lambda
+language: ts
+severity: hint
+message: "`x => f(x)` wraps f for no reason - pass f directly (scb-check unnecessary-lambda, ported)"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$X => $F($X)"
+    - pattern: "($X) => $F($X)"
+
+---
+id: js-unnecessary-lambda
+language: js
+severity: hint
+message: "`x => f(x)` wraps f for no reason - pass f directly (scb-check unnecessary-lambda, ported)"
+metadata:
+  category: slop
+rule:
+  any:
+    - pattern: "$X => $F($X)"
+    - pattern: "($X) => $F($X)"

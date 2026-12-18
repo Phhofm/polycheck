@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 from .profiles import PROFILES, is_skipped
-from .tools.base import Tool
+from .tools.base import Tool, guarded_applicable
 
 _PROFILE_ORDER = ("default", "pr", "deep")
 
@@ -155,25 +155,21 @@ def _profile_counts(
         if is_skipped(cls, spec):
             continue
         inst = cls(config=config)
-        if not _applicable_guard(inst, repo):
+        if not guarded_applicable(inst, repo, default=True):
             continue
         applicable += 1
         if not inst.is_installed():
-            missing.append({
-                "name": inst.name,
-                "install_hint": inst.install_hint(),
-                "executor": "agent" if inst.can_auto_install() else "human",
-            })
+            missing.append(_missing_row(inst))
     return applicable, missing
 
 
-def _applicable_guard(inst: Tool, repo: Path) -> bool:
-    """``is_applicable`` with an exception guard — a broken adapter
-    must not crash doctor (same policy as the CLI's missing-tool check)."""
-    try:
-        return inst.is_applicable(repo)
-    except Exception:  # noqa: BLE001 — readiness checks should not crash
-        return True
+def _missing_row(inst: Tool) -> dict:
+    """The missing-entry payload shared with the runner's coverage rows."""
+    return {
+        "name": inst.name,
+        "install_hint": inst.install_hint(),
+        "executor": "agent" if inst.can_auto_install() else "human",
+    }
 
 
 def readiness(registry, repo: Path | None = None, config=None) -> dict:

@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool
+from .base import Tool, guard_exit
 
 
 class TachTool(Tool):
@@ -48,9 +48,7 @@ class TachTool(Tool):
         out = subprocess.run(
             cmd, cwd=repo, capture_output=True, text=True, timeout=300
         )
-        if out.returncode not in (0, 1):
-            detail = (out.stderr or out.stdout).strip()[:200]
-            raise RuntimeError(f"tach exited {out.returncode}: {detail}")
+        guard_exit(self.name, out, (0, 1))
         if not out.stdout.strip():
             return []
         try:

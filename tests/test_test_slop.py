@@ -6,13 +6,13 @@ from pathlib import Path
 from polycheck.tools.test_slop import TestSlopTool
 
 
-def test_applicable_when_test_files_exist(tmp_path: Path):
-    (tmp_path / "test_app.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+def test_applicability_follows_test_files(tmp_path: Path):
+    (tmp_path / "test_app.py").write_text(
+        "def test_x():\n    assert True\n", encoding="utf-8"
+    )
     assert TestSlopTool().is_applicable(tmp_path) is True
-
-
-def test_not_applicable_without_test_files(tmp_path: Path):
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "test_app.py").unlink()
     assert TestSlopTool().is_applicable(tmp_path) is False
 
 

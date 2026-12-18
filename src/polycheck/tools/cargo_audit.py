@@ -39,12 +39,10 @@ class CargoAuditTool(Tool):
         return (repo / "Cargo.lock").exists()
 
     def not_applicable_reason(self, repo: Path) -> str | None:
-        if self.is_applicable(repo):
-            return None
-        return (
+        return self._not_applicable(repo, (
             "no Cargo.lock — cargo-audit scans the lockfile "
             "(generate one with `cargo generate-lockfile` and commit it)"
-        )
+        ))
 
     def run(self, repo: Path) -> list[Finding]:
         if shutil.which(self.binary) is None:
@@ -76,32 +74,42 @@ class CargoAuditTool(Tool):
         if not isinstance(data, dict):
             return []
         vulns = data.get("vulnerabilities") or {}
-        findings: list[Finding] = []
-        for item in vulns.get("list") or []:
-            advisory = item.get("advisory") or {}
-            package = item.get("package") or {}
-            name = package.get("name") or advisory.get("package") or "?"
-            version = package.get("version") or "?"
-            patched = (item.get("versions") or {}).get("patched") or []
-            fix = f" (fix: {', '.join(patched)})" if patched else ""
-            findings.append(
-                Finding(
-                    tool=self.name,
-                    rule=advisory.get("id") or "RUSTSEC-UNKNOWN",
-                    severity=Severity.CRITICAL,
-                    category=self.category,
-                    message=(
-                        f"{name} {version}: "
-                        f"{(advisory.get('title') or '')[:200]}{fix}"
-                    ),
-                    file=name,
-                    line=0,
-                    column=0,
-                    fixable=bool(patched),
-                    fix_command=None,
-                    doc_url=advisory.get("url"),
-                    raw={"advisory": advisory, "package": package,
-                         "versions": item.get("versions")},
-                )
-            )
-        return findings
+        return [self._vuln_finding(item) for item in vulns.get("list") or []]
+
+    def _vuln_finding(self, item: dict) -> Finding:
+        """One RustSec vulnerability entry as a CRITICAL finding."""
+        advisory = item.get("advisory") or {}
+        package = item.get("package") or {}
+        patched = (item.get("versions") or {}).get("patched") or []
+        name, version = self._pkg_identity(package, advisory)
+        return Finding(
+            tool=self.name,
+            rule=advisory.get("id") or "RUSTSEC-UNKNOWN",
+            severity=Severity.CRITICAL,
+            category=self.category,
+            message=(
+                f"{name} {version}: "
+                f"{(advisory.get('title') or '')[:200]}{self._fix_suffix(patched)}"
+            ),
+            file=name,
+            line=0,
+            column=0,
+            fixable=bool(patched),
+            fix_command=None,
+            doc_url=advisory.get("url"),
+            raw={"advisory": advisory, "package": package,
+                 "versions": item.get("versions")},
+        )
+
+    @staticmethod
+    def _pkg_identity(package: dict, advisory: dict) -> tuple[str, str]:
+        """(name, version) with the advisory fallbacks the payload shape
+        forces (some entries carry the identity only in the advisory)."""
+        name = package.get("name") or advisory.get("package") or "?"
+        return name, package.get("version") or "?"
+
+    @staticmethod
+    def _fix_suffix(patched: list) -> str:
+        if patched:
+            return f" (fix: {', '.join(patched)})"
+        return ""

@@ -21,13 +21,12 @@ The adapter runs only when the repo carries a dependency-cruiser config
 """
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, npx_command
+from .base import Tool, npm_bin_available, npx_command, parse_json_report
 
 _CONFIG_NAMES = (
     ".dependency-cruiser.cjs",
@@ -63,10 +62,7 @@ class DependencyCruiserTool(Tool):
     def is_installed(self) -> bool:
         # Usable without a global install: npx can fetch and run the
         # package (the runner skips tools that report not-installed).
-        return (
-            shutil.which(self.binary) is not None
-            or shutil.which("npx") is not None
-        )
+        return npm_bin_available(self.binary)
 
     def is_applicable(self, repo: Path) -> bool:
         return any((repo / name).exists() for name in _CONFIG_NAMES)
@@ -92,18 +88,12 @@ class DependencyCruiserTool(Tool):
         )
         # Violations do not change the exit code in 18.x — parse the
         # output regardless; only a non-JSON stdout is an error.
-        if not out.stdout.strip():
+        data = parse_json_report(out, self.name)
+        if data is None:
             return []
-        try:
-            data = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            detail = out.stdout.strip()[:200] or out.stderr.strip()[:200]
-            raise RuntimeError(
-                f"dependency-cruiser produced no JSON report: {detail}"
-            ) from None
         return self._parse(data)
 
-    def _parse(self, data: dict) -> list[Finding]:
+    def _parse(self, data: object) -> list[Finding]:
         if not isinstance(data, dict):
             return []
         raw_output = data.get("output")

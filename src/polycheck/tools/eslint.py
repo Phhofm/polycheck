@@ -7,17 +7,17 @@ keep ESLint informational. Users can bump the severity in
 """
 from __future__ import annotations
 
-import json
-import shutil
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
 from .base import (
     ESLINT_MARKERS,
     Tool,
+    binary_command,
     discover_subpackages,
     iter_source_files,
-    npx_command,
+    json_output,
+    npm_bin_available,
     prefix_subpackage,
     run_tool,
 )
@@ -37,17 +37,14 @@ class EslintTool(Tool):
 
     def is_installed(self) -> bool:
         # Usable without a global install: run() falls back to npx.
-        return (
-            shutil.which("eslint") is not None
-            or shutil.which("npx") is not None
-        )
+        return npm_bin_available("eslint")
 
     def not_applicable_reason(self, repo: Path) -> str | None:
         return ("no eslint config (eslint.config.*, .eslintrc*, or "
                 "eslint in package.json)")
 
     def run(self, repo: Path) -> list[Finding]:
-        if shutil.which("eslint") is None and shutil.which("npx") is None:
+        if not npm_bin_available("eslint"):
             return []
         findings: list[Finding] = []
         for sub in discover_subpackages(repo, ESLINT_MARKERS):
@@ -65,19 +62,15 @@ class EslintTool(Tool):
                 continue
             # Prefer the local binary if it exists; fall back to npx
             # (which needs the module name as its first argument).
-            if shutil.which("eslint"):
-                cmd = ["eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
-            else:
-                cmd = [*npx_command(), "eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files]
+            cmd = binary_command(
+                "eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files
+            )
             # eslint: 0 = clean, 1 = lint errors, 2 = fatal (bad config,
             # crash) - surface the fatal case per subpackage.
             out = run_tool(cmd, pkg_dir, tool=self.name, ok_codes=(0, 1), timeout=300)
             if not out.stdout.strip():
                 continue
-            try:
-                data = json.loads(out.stdout)
-            except json.JSONDecodeError as e:
-                raise RuntimeError(f"{self.name}: invalid JSON output: {e}") from e
+            data = json_output(out.stdout, self.name)
             batch = self._parse(data)
             prefix_subpackage(batch, sub)
             findings.extend(batch)
