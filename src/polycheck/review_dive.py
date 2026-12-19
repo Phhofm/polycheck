@@ -187,7 +187,8 @@ class DiveReview:
                  max_turns: int = MAX_TURNS,
                  max_total_chars: int = MAX_TOTAL_CHARS,
                  extra_notes: str = "", server_pid: int | None = None,
-                 prompt_override: str | None = None):
+                 prompt_override: str | None = None,
+                 max_prompt_chars: int = 140_000):
         self.repo = repo
         self.report_dir = report_dir
         self.base_url = base_url
@@ -199,6 +200,7 @@ class DiveReview:
         self.extra_notes = extra_notes
         self.prompt_override = prompt_override
         self.server_pid = server_pid
+        self.max_prompt_chars = max_prompt_chars
         self.read_budget = max_total_chars
         self.files_read: list[str] = []
 
@@ -263,12 +265,28 @@ class DiveReview:
             if time.time() > deadline:
                 self.messages = _final_json_forced(self.messages)
                 force_final = True
-            result = chat_messages(
-                self.base_url, self.model, self.api_key, self.messages,
-                tools=None if force_final else [READ_TOOL],
-                timeout=TURN_TIMEOUT,
-                temperature=self.temperature,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+            prompt_chars = sum(len(str(m.get("content") or ""))
+                               for m in self.messages)
+            # ~4 chars/token: approaching the context ceiling → force the
+            # final answer instead of dying on a 400 (live 2026-12-19)
+            if prompt_chars > self.max_prompt_chars:
+                self.messages = _final_json_forced(self.messages)
+                force_final = True
+            try:
+                result = chat_messages(
+                    self.base_url, self.model, self.api_key, self.messages,
+                    tools=None if force_final else [READ_TOOL],
+                    timeout=TURN_TIMEOUT,
+                    temperature=self.temperature,
+                    extra_body={"chat_template_kwargs":
+                                {"enable_thinking": False}})
+            except RuntimeError as exc:
+                # one failed turn must not kill the dive — force the
+                # final answer from what has been seen so far
+                self.progress("recovering", f"turn {turn + 1} failed: {exc}")
+                self.messages = _final_json_forced(self.messages)
+                force_final = True
+                continue
             self.messages.append({"role": "assistant",
                                   "content": result["content"],
                                   "tool_calls": result["tool_calls"]})
