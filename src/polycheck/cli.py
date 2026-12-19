@@ -844,6 +844,10 @@ def review(
             raise typer.Exit(code=2)
         base_url_val, stop_server, server_pid = ensure_local_server(
             rcfg.get("local") or {})
+        # keep-warm policy: the model stays loaded after the review —
+        # unloading is an explicit dashboard action. review.local
+        # .stop_after=true restores the auto-unload.
+        stop_after = bool((rcfg.get("local") or {}).get("stop_after", False))
         try:
             bundle = build_bundle(repo, rcfg, snapshot)
             dive_review = DiveReview(
@@ -861,7 +865,7 @@ def review(
                 f"{doc['chars_read']:,} chars · {doc['duration_s']}s "
                 f"→ {len(load_reviews(report_path))} reviews in history")
         finally:
-            if stop_server:
+            if stop_server and stop_after:
                 console.print("[dim]local server stopped — VRAM/RAM freed[/dim]")
                 stop_server()
         return

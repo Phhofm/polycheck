@@ -30,6 +30,8 @@ import os
 import re
 import subprocess
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -46,6 +48,7 @@ from .history import (
 _INDEX_HTML = "/index.html"
 _DASHBOARD_HTML = "dashboard.html"
 _REVIEW_HTML = "review.html"
+_LOCAL_REVIEWER_PORT = 8138
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILES = ("default", "deep", "pr")
@@ -429,6 +432,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             generate_projects_index(self.root)  # fresh cards on every view
         if self.path.endswith((_DASHBOARD_HTML, _REVIEW_HTML, _INDEX_HTML)):
             self._refresh_dashboard()
+        if self.path == "/api/system":
+            return self._api_system()
         if self.path.startswith("/api/review/progress"):
             return self._api_review_progress()
         if self.path.startswith("/api/browse"):
@@ -521,6 +526,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._api_run_runtime()
         if self.path == "/api/review":
             return self._api_review()
+        if self.path == "/api/review/model":
+            return self._api_review_model()
         if self.path == "/api/review/models":
             return self._api_review_models()
         if self.path != "/api/new-scan":
@@ -580,6 +587,108 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"ok": True, "active": False})
             return
         self._json({"ok": True, "active": True, **progress})
+
+    def _api_review_model(self):
+        """Load or unload the local reviewer model. Load spawns the
+        llama-server (kept warm for the next review); unload terminates
+        it — refused while any job is running, since the reviewer may
+        be the one using it."""
+        length = int(self.headers.get("Content-Length", 0))
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        action = str(payload.get("action") or "")
+        if action not in ("load", "unload"):
+            self._json({"ok": False, "error": "action must be load|unload"},
+                       code=400)
+            return
+        running = [j for j in self.runner.jobs.values() if j.status == "running"]
+        if running:
+            self._json({"ok": False,
+                        "error": f"a {running[0].profile} job is running "
+                        f"({running[0].project}) — stop it first"}, code=409)
+            return
+        try:
+            from .review_dive import ensure_local_server
+
+            if action == "load":
+                base_url, _stop, pid = ensure_local_server({})
+                self._local_server_pid = pid
+                self._json({"ok": True, "state": "loaded",
+                            "base_url": base_url, "pid": pid})
+            else:
+                freed = self._unload_local_reviewer()
+                self._json({"ok": True, "state": "unloaded",
+                            "freed": freed})
+        except RuntimeError as exc:
+            self._json({"ok": False, "error": str(exc)}, code=502)
+
+    def _unload_local_reviewer(self) -> int:
+        """Terminate llama-server processes serving the local reviewer
+        model — identified by their cmdline (llama-server + the model
+        path from the review config). Returns how many were stopped."""
+        import signal
+
+        from .review_dive import _LOCAL_MODEL
+
+        freed = 0
+        for proc_dir in Path("/proc").iterdir():
+            if not proc_dir.name.isdigit():
+                continue
+            try:
+                cmdline = (proc_dir / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if b"llama-server" not in cmdline:
+                continue
+            if str(_LOCAL_MODEL.name).encode() not in cmdline:
+                continue
+            try:
+                os.kill(int(proc_dir.name), signal.SIGTERM)
+                freed += 1
+            except OSError:
+                continue
+        return freed
+
+    def _api_system(self):
+        """Live resource state for the dashboard's system monitor:
+        RAM, disk, VRAM, and whether the local reviewer model is up."""
+        import shutil
+        import subprocess
+
+        mem_total = mem_avail = 0
+        try:
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith("MemTotal:"):
+                    mem_total = int(line.split()[1]) * 1024
+                elif line.startswith("MemAvailable:"):
+                    mem_avail = int(line.split()[1]) * 1024
+        except OSError:
+            pass
+        disk = shutil.disk_usage(self.root)
+        vram = None
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.used,memory.total",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=5)
+            used, total = out.stdout.strip().splitlines()[0].split(", ")
+            vram = {"used_mib": int(used), "total_mib": int(total)}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            vram = None
+        loaded = False
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{_LOCAL_REVIEWER_PORT}/v1/models",
+                    timeout=2) as resp:
+                loaded = resp.status == 200
+        except (urllib.error.URLError, TimeoutError, OSError):
+            loaded = False
+        self._json({
+            "ok": True,
+            "ram": {"used": mem_total - mem_avail, "total": mem_total},
+            "disk": {"used": disk.used, "total": disk.total},
+            "vram": vram,
+            "local_model_loaded": loaded,
+        })
 
     def _api_review(self):
         """Start an LLM review job for a known project. The API key

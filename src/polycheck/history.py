@@ -864,6 +864,7 @@ var diveJobActive = false;
     var st = document.getElementById("rvstatus");
     if (st) st.textContent = "A review is running — live progress below.";
     rvrun.disabled = true;
+    rvrun.textContent = "A review is currently running";
     pollReview(job.id);
   });
 })();
@@ -884,6 +885,42 @@ if (rvrun) rvrun.addEventListener("click", function() {
   }).catch(function(){ rvrun.disabled = false;
     st.textContent = "GUI server not running — polycheck dashboard --serve"; });
 });
+function refreshSystem() {{
+  fetch('/api/system').then(function(r){{ return r.json(); }}).then(function(d){{
+    if (!d.ok) return;
+    function bar(fillId, labelId, used, total) {{
+      var pct = total > 0 ? Math.min(100, Math.round(100 * used / total)) : 0;
+      document.getElementById(fillId).style.width = pct + '%';
+      document.getElementById(labelId).textContent =
+        (used / 1073741824).toFixed(1) + ' / ' + (total / 1073741824).toFixed(1) + ' GB (' + pct + '%)';
+    }}
+    if (d.vram) bar('srvram', 'svram', d.vram.used_mib * 1048576, d.vram.total_mib * 1048576);
+    bar('sram', 'sramv', d.ram.used, d.ram.total);
+    bar('sdisk', 'sdiskv', d.disk.used, d.disk.total);
+    var model = document.getElementById('sysmodel');
+    var loadBtn = document.getElementById('sysload');
+    var unloadBtn = document.getElementById('sysunload');
+    model.textContent = d.local_model_loaded
+      ? 'Qwen4 loaded (warm) — LLM review ready'
+      : 'Qwen4 not loaded — LLM review loads it on demand';
+    loadBtn.classList.toggle('hidden', d.local_model_loaded);
+    unloadBtn.classList.toggle('hidden', !d.local_model_loaded);
+    loadBtn.onclick = function(){{ modelAction('load', loadBtn); }};
+    unloadBtn.onclick = function(){{ modelAction('unload', unloadBtn); }};
+  }}).catch(function(){{}});
+}}
+function modelAction(action, btn) {{
+  btn.disabled = true;
+  fetch('/api/review/model', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{action: action}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    btn.disabled = false;
+    if (!d.ok) {{ document.getElementById('sysmodel').textContent = d.error; return; }}
+    refreshSystem();
+  }}).catch(function(){{ btn.disabled = false; }});
+}}
+refreshSystem();
+setInterval(refreshSystem, 5000);
 </script>
 </body></html>
 """
@@ -906,9 +943,10 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
             '<div class="dim">Runs on this machine: the 36 GB model lives '
             'on the SSD, attention sits in the 12 GB VRAM, MoE experts and '
             'the quantized KV cache stream through RAM, weights + engram '
-            'stream from the SSD. The server starts on demand and stops '
-            'after the review — VRAM/RAM freed. Nothing is uploaded '
-            'anywhere.</div>')
+            'stream from the SSD. The server starts on demand and STAYS '
+            'WARM after a review — the next one is fast. Unload it from '
+            'the Findings dashboard System card to free VRAM/RAM. '
+            'Nothing is uploaded anywhere.</div>')
         form = (
             '<div class="rtcard" id="rvform">'
             '<div class="rvseg">'
@@ -1151,6 +1189,12 @@ def _dashboard_doc(ctx: dict) -> str:
   .ver{{font-family:var(--mono);font-size:12px;color:var(--muted)}}
   .proj{{margin-left:auto;font-family:var(--mono);font-size:13px;color:var(--muted)}}
   .lanes{{display:flex;gap:4px;margin-left:auto}}
+  .syscard{{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:10px 14px;margin:14px 0;font-size:12.5px}}
+  .sysrow{{display:flex;gap:10px;align-items:center;margin-bottom:8px}}
+  .sysrow button{{margin-left:6px}}
+  .sysbar{{display:flex;align-items:center;gap:8px;margin:4px 0;font-family:var(--mono);font-size:11px;color:var(--muted)}}
+  .sysbar .pbar{{flex:0 0 220px;margin:0}}
   .lane{{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}}
   .lane.active{{background:var(--amber);border-color:var(--amber);color:#0c0c0e;font-weight:700}}
   .lane:not(.active):not(.dim):hover{{border-color:var(--amber);color:var(--amber)}}
@@ -1279,7 +1323,17 @@ def _dashboard_doc(ctx: dict) -> str:
     {hist_banner}
     <div class="total">{total:,} <small>findings</small></div>
     <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
-    <div class="next">
+    <div class="syscard" id="syscard">
+  <div class="sysrow"><b>System</b>
+    <span id="sysmodel" class="dim">checking model…</span>
+    <button type="button" id="sysload" class="hidden">Load LLM model</button>
+    <button type="button" id="sysunload" class="hidden">Unload LLM model (free resources)</button>
+  </div>
+  <div class="sysbar">VRAM <div class="pbar"><div class="pfill" id="srvram"></div></div><span id="svram" class="mono"></span></div>
+  <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
+  <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
+</div>
+<div class="next">
       <div class="label">{_esc(label)}</div>
       <p>{_esc(action)}</p>
     </div>
@@ -1465,14 +1519,23 @@ if (rescanbtn) rescanbtn.addEventListener('click', function(){{
     pollScan(activeJobId);
   }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; rescanbtn.disabled = false; }});
 }});
-(function(){{  // resume a scan that is already running when the page loads
+(function(){{  // resume any running job on page load — the user must always
+  // see WHY nothing is clickable
   if (PC.historical) return;  // archive pages never show live state
   fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
     var mine = null;
     d.jobs.forEach(function(x){{ if (x.status === 'running' && x.project === PC.project) mine = x; }});
     if (!mine) return;
     activeJobId = mine.id;
-    document.getElementById('rescanbtn').disabled = true;
+    var btn = document.getElementById('rescanbtn');
+    btn.disabled = true;
+    if (mine.profile === 'review') {{
+      btn.textContent = 'A review is currently running';
+      document.getElementById('rescanstatus').textContent =
+        'See the LLM Review view for live progress.';
+      return;  // no scan progress UI for a review job
+    }}
+    btn.textContent = 'A scan is currently running';
     document.getElementById('scanlive').classList.remove('hidden');
     document.getElementById('rescanstatus').textContent = '';
     pollScan(activeJobId);
