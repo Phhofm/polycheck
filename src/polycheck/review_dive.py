@@ -272,18 +272,27 @@ class DiveReview:
             if prompt_chars > self.max_prompt_chars:
                 self.messages = _final_json_forced(self.messages)
                 force_final = True
-            try:
-                result = chat_messages(
-                    self.base_url, self.model, self.api_key, self.messages,
-                    tools=None if force_final else [READ_TOOL],
-                    timeout=TURN_TIMEOUT,
-                    temperature=self.temperature,
-                    extra_body={"chat_template_kwargs":
-                                {"enable_thinking": False}})
-            except RuntimeError as exc:
-                # one failed turn must not kill the dive — force the
-                # final answer from what has been seen so far
-                self.progress("recovering", f"turn {turn + 1} failed: {exc}")
+            result = None
+            for retry in range(3):
+                try:
+                    result = chat_messages(
+                        self.base_url, self.model, self.api_key,
+                        self.messages,
+                        tools=None if force_final else [READ_TOOL],
+                        timeout=TURN_TIMEOUT,
+                        temperature=self.temperature,
+                        extra_body={"chat_template_kwargs":
+                                    {"enable_thinking": False}})
+                    break
+                except RuntimeError as exc:
+                    # transient endpoint trouble (e.g. 503 while the
+                    # local model loads): wait and retry the SAME turn
+                    # — one failed turn must not kill the dive
+                    self.progress("recovering",
+                                  f"turn {turn + 1} failed (retry {retry + 1}/3): {exc}")
+                    if retry < 2:
+                        time.sleep(10.0)
+            if result is None:
                 self.messages = _final_json_forced(self.messages)
                 force_final = True
                 continue

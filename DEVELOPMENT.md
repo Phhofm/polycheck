@@ -270,6 +270,30 @@ mode stays for API/frontier anchoring. Next: apply the dive's quick
 fixes (docs row, timestamp dedup), then map-then-dive over the whole
 repo in chunks.
 
+## Experiment: prompt ablation v1 vs v2 — one run, all dimensions (2026-12-19)
+
+Hypothesis: a unified prompt (v2: sharpened ux-flows tracing + product
+ideas as its own category) adds the UX and product dimensions to a
+single dive run WITHOUT losing the core quality findings.
+Setup: same repo state, same local qwen4 (UD-Q4_K_XL, ctx now 131072),
+temp 0.7, no thinking; prompt_override ablation in review_dive.py.
+Result: v1 10 suggestions (architecture/consolidation/docs only, all
+medium/low); v2 13 suggestions — same core findings PLUS 2 ux-flow
+findings ("rescan gives no progress feedback until completion" — the
+exact class we fixed from the user's confusion today; "MCP guided tool
+silently swallows install failures" — plausible, needs a look) and 2
+grounded product ideas ("polycheck fix for auto-fixable findings",
+"GitHub Actions annotation reporter"). v2 was also more decisive:
+2 turns/4 files vs v1's meandering.
+Infrastructure lessons en route: dives hit the 65536 ctx ceiling
+(HTTP 400) → ctx raised to 131072 + max_prompt_chars guard forces the
+final answer before the wall; a transient 503 during model load
+poisoned a dive → per-turn retry (3x, 10s) before forced final; the
+real decode rate is ~6.2 tok/s (CPU experts), warm dive ~13 min.
+Verdict: ACCEPTED — v2 prompt is the default; the category list gains
+"simplification|product". UX verdict stands: code-visible UX gaps are
+findable with the right prompt; lived experience remains the human's.
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
