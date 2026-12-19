@@ -635,18 +635,34 @@ _REVIEW_CATEGORIES = {"architecture", "structure", "consolidation", "docs",
                       "api", "ux", "workflow"}
 
 
-def _review_section(report_dir: Path, run_enabled: bool) -> str:
-    """The LLM review section: judgment-based suggestions from an
-    OpenAI-compatible endpoint. Serve mode renders the config form (the
-    API key lives in browser memory and the child's environment only);
-    every mode renders the review history. The suggestions are NOT
-    findings — non-deterministic output must never enter the baseline,
-    diff, or score systems."""
+_RUNTIME_SUMMARY_KEYS = {
+    # metrics keys → card summary, in render order
+    "lighthouse": ("score_performance", "score_accessibility",
+                   "score_best-practices", "score_seo"),
+    "axe-core": ("violations",),
+}
+
+_RUNTIME_LABELS = {"lighthouse": "Lighthouse", "axe-core": "axe-core"}
+
+LOCAL_REVIEW_DEFAULTS = {
+    "base_url": "http://127.0.0.1:8138/v1",
+    "model": "qwen4-local",
+}
+
+
+def _review_history_cards(report_dir: Path, newest_first: bool = True,
+                          limit: int | None = None) -> str:
+    """Rendered review-history cards, priority-sorted — shared by the
+    dashboard teaser and the dedicated review view."""
     from .review import load_review, load_reviews
 
     index = load_reviews(report_dir)
+    if newest_first:
+        index = list(reversed(index))
+    if limit:
+        index = index[:limit]
     cards: list[str] = []
-    for entry in reversed(index[-8:]):
+    for entry in index:
         ts = entry.get("ts", "")
         doc = load_review(report_dir, ts) or {}
         suggestions = sorted(
@@ -655,77 +671,261 @@ def _review_section(report_dir: Path, run_enabled: bool) -> str:
                 str(s.get("priority", "low")), 3))
         items = "".join(
             f'<div class="rvitem">'
-            f'<span class="chip {(_esc(str(s.get("priority", "low")))).lower()}">'
+            f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
             f'{_esc(str(s.get("priority", "low")))}</span> '
             f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
             f'<b>{_esc(str(s.get("title", "")))}</b>'
             f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
-            for s in suggestions[:12]
-        )
+            for s in suggestions[:12])
         if not items and doc.get("raw"):
-            items = (f'<div class="rvitem dim">model output could not be '
-                     f'parsed as JSON — raw text kept below</div>'
+            items = ('<div class="rvitem dim">model output could not be '
+                     'parsed as JSON — raw text kept below</div>'
                      f'<pre class="rvraw">{_esc(str(doc["raw"])[:2000])}</pre>')
         head = (f'<b>{_esc(str(entry.get("ts_display", ts)))}</b> '
-                f'<span class="dim">{_esc(str(entry.get("model", "?")))}</span>')
+                f'<span class="dim">{_esc(str(entry.get("model", "?")))}'
+                + (f' · {_esc(str(doc.get("mode")))}' if doc.get("mode") else "")
+                + f' · {_esc(str(doc.get("files_read", 0)))} files read</span>')
         cards.append(f'<div class="rtcard">{head}{items or ""}</div>')
-    history = "".join(cards) or (
+    return "".join(cards) or (
         '<div class="dim">no reviews yet — judgment calls the static '
         'analyzers cannot make</div>')
-    from .review_dive import load_progress as _dive_progress
 
-    dive_live = ""
-    progress = _dive_progress(report_dir)
-    if run_enabled and progress:
-        pct = min(100, round(100 * int(progress.get("files_read", 0))
-                             / max(int(progress.get("files_estimate", 30)), 1)))
-        live_state = (
-            f'<div class="dim">{_esc(str(progress.get("phase", "")))}'
-            f' · {_esc(str(progress.get("current", "")))}</div>')
-        dive_live = (
-            f'<div class="rtcard" id="rvlive"><b>Live</b> {live_state}'
-            f'<div class="rvbar"><div class="rvbarfill" style="width:{pct}%"></div></div>'
-            f'<div class="dim">{progress.get("files_read", 0)} files read · '
-            f'{progress.get("chars_read", 0):,} chars · {pct}% est. coverage</div>'
-            f'<div class="mono rvfiles">{_esc(" · ".join(progress.get("files_read_list", [])[-6:]))}</div></div>')
-    elif run_enabled:
-        dive_live = '<div class="rtcard" id="rvlive" hidden></div>'
+
+def _review_teaser(report_dir: Path, run_enabled: bool) -> str:
+    """Compact LLM Review card on the findings dashboard: the latest
+    review's state plus the link into the dedicated review view. The
+    full form, live view, and history live on review.html — the lanes
+    pattern: one view per analysis type."""
+    from .review import load_review, load_reviews
+
+    index = load_reviews(report_dir)
+    body: str
+    if index:
+        latest = index[-1]
+        doc = load_review(report_dir, latest.get("ts", "")) or {}
+        n = len(doc.get("suggestions") or [])
+        top = sorted(
+            doc.get("suggestions") or [],
+            key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(
+                str(s.get("priority", "low")), 3))[:3]
+        top_html = "".join(
+            '<div class="rvitem"><span class="chip '
+            f'{_esc(str(s.get("priority", "low"))).lower()}">'
+            f'{_esc(str(s.get("priority", "low")))}</span> '
+            f'<b>{_esc(str(s.get("title", "")))}</b></div>' for s in top)
+        body = (f'<div class="dim">{_esc(str(latest.get("ts_display", "")))}'
+                f' · {_esc(str(latest.get("model", "?")))} · {n} suggestions</div>'
+                + top_html)
+    else:
+        body = ('<div class="dim">no reviews yet — judgment calls the '
+                'static analyzers cannot make</div>')
+    run_hint = ('<div class="dim">Run reviews from the LLM Review view.'
+                '</div>' if run_enabled else "")
+    return (
+        '<div class="runtime" id="reviewsection"><h2>LLM Review</h2>'
+        f'<div class="rtcard">{body}</div>{run_hint}'
+        '<a class="lane" href="review.html" style="display:inline-block;'
+        'margin-top:8px">Open LLM Review →</a></div>')
+
+
+def _rescan_possible(report_dir: Path) -> bool:
+    """A review can run when the project's scan history records the repo
+    path (the GUI starts jobs against it)."""
+    index = load_index(report_dir)
+    return bool(index and (index[-1].get("repo_path") or "").strip())
+
+
+REVIEW_PAGE_TEMPLATE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLM Review — __TITLE__</title>
+<style>
+:root{--bg:#141416;--card:#1b1b1e;--text:#e8e6e1;--muted:#a5a1a0;--dim:#6f6c6a;--line:#2c2c2f;--line-soft:#232326;--amber:#f5a623;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sans:system-ui,sans-serif;--radius:10px}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--text);font-family:var(--sans);padding:0 28px 60px;max-width:1180px}
+header{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;border-bottom:1px solid var(--line)}
+.wordmark{font-weight:800;font-size:20px}
+.lanes{display:flex;gap:4px;margin-left:auto}
+.lane{font-size:12px;padding:4px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}
+.lane.active{background:var(--amber);border-color:var(--amber);color:#0c0c0e;font-weight:700}
+h1{font-size:22px;margin:24px 0 6px}
+h2{font-size:16px;margin:26px 0 10px}
+a{color:var(--amber)}
+.rtcard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:12px}
+.rvin{background:var(--bg);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:12px;padding:6px 8px;margin:0 6px 6px 0;width:270px}
+button{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+.dim,.rvfact{color:var(--muted);font-size:12px}
+.mono{font-family:var(--mono);font-size:11px}
+.rvfact{margin-bottom:6px}
+.hidden{display:none}
+.chip{font-family:var(--mono);font-size:10px;padding:1px 6px;border:1px solid var(--line)}
+.chip.high{color:#ff6b6b;border-color:#ff6b6b}
+.chip.medium{color:var(--amber);border-color:var(--amber)}
+.chip.low{color:var(--muted)}
+.rvitem{padding:8px 0;border-top:1px solid var(--line-soft)}
+.rvitem .rcat{font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--dim);margin:0 6px}
+.rvitem .msg{color:var(--muted);font-size:12.5px;margin-top:2px}
+.rvbar{height:6px;background:var(--line);margin:8px 0 4px}
+.rvbarfill{height:6px;background:var(--amber);transition:width .6s}
+.rvfiles{font-size:10.5px;color:var(--dim);word-break:break-all}
+label{font-size:12.5px}
+.rvseg{display:flex;gap:18px;margin-bottom:10px}
+</style></head>
+<body>
+<header>
+  <a class="lane" href="dashboard.html">← Findings</a>
+  <span class="wordmark">polycheck</span>
+  <span class="lanes">
+    <a class="lane" href="dashboard.html">Findings</a>
+    <a class="lane active" href="review.html">LLM Review</a>
+  </span>
+</header>
+<h1>LLM Review — __TITLE__</h1>
+<div class="dim">Judgment-based improvements the static analyzers cannot express — structure, docs, architecture, workflows, UX. Prioritized high → low. Results never enter the baseline or the score.</div>
+__FORM__
+<div class="rtcard" id="rvlive" hidden></div>
+<h2>Review history</h2>
+__CARDS__
+__STATIC_NOTE__
+<script>
+var PC = {project: __PROJECT__, local: __LOCAL__};
+var rvrun = document.getElementById("rvrun");
+var rvlocal = document.getElementById("rvlocal");
+var rvremote = document.getElementById("rvremote");
+function syncMode() {
+  if (!rvlocal) return;
+  document.getElementById("rvlocalbox").className = rvlocal.checked ? "" : "hidden";
+  document.getElementById("rvremotebox").className = rvlocal.checked ? "hidden" : "";
+}
+if (rvlocal) { rvlocal.addEventListener("change", syncMode);
+  rvremote.addEventListener("change", syncMode); syncMode(); }
+var rvload = document.getElementById("rvload");
+if (rvload) rvload.addEventListener("click", function() {
+  rvload.disabled = true;
+  fetch("/api/review/models", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({base_url: document.getElementById("rvbase").value.trim(),
+      api_key: document.getElementById("rvkey").value})})
+  .then(function(r){ return r.json(); }).then(function(d){
+    rvload.disabled = false;
+    var list = document.getElementById("rvmodels");
+    list.innerHTML = "";
+    if (!d.ok) { document.getElementById("rvstatus").textContent = "Models: " + (d.error || "failed"); return; }
+    (d.models || []).forEach(function(m){
+      var opt = document.createElement("option");
+      opt.value = m; list.appendChild(opt);
+    });
+    document.getElementById("rvstatus").textContent = (d.models || []).length + " models loaded";
+  }).catch(function(){ rvload.disabled = false;
+    document.getElementById("rvstatus").textContent = "GUI server not running"; });
+});
+if (rvrun) rvrun.addEventListener("click", function() {
+  var st = document.getElementById("rvstatus");
+  var isLocal = rvlocal.checked;
+  rvrun.disabled = true;
+  st.textContent = isLocal ? "Starting the local reviewer (loads Qwen4 on demand)…" : "Reviewing…";
+  fetch("/api/review", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({project: PC.project,
+      base_url: isLocal ? PC.local.base_url : document.getElementById("rvbase").value.trim(),
+      model: isLocal ? PC.local.model : document.getElementById("rvmodel").value.trim(),
+      api_key: isLocal ? "" : document.getElementById("rvkey").value,
+      mode: document.getElementById("rvbundle").checked ? "bundle" : "dive"})})
+  .then(function(r){ return r.json(); }).then(function(d){
+    if (!d.ok) { st.textContent = "Error: " + (d.error || "failed"); rvrun.disabled = false; return; }
+    var poll = setInterval(function(){
+      fetch("/api/jobs").then(function(r){ return r.json(); }).then(function(jd){
+        var job = (jd.jobs || []).filter(function(x){ return x.id === d.job.id; })[0];
+        if (d.job.profile === "review") {
+          fetch("/api/review/progress?project=" + encodeURIComponent(PC.project))
+            .then(function(r){ return r.json(); }).then(function(pd){
+            if (!pd.ok || !pd.active) return;
+            var live = document.getElementById("rvlive");
+            live.hidden = false;
+            var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
+            live.innerHTML = "<b>Live</b> <div class=dim>" + (pd.phase || "") + " · " + (pd.current || "") + "</div>"
+              + "<div class=rvbar><div class=rvbarfill style=\"width:" + pct + "%\"></div></div>"
+              + "<div class=dim>" + (pd.files_read || 0) + " files read · " + (pd.chars_read || 0).toLocaleString() + " chars · " + pct + "% est. coverage</div>"
+              + "<div class=\"mono rvfiles\">" + ((pd.files_read_list || []).slice(-6).join(" · ")) + "</div>";
+          });
+        }
+        if (job && job.status === "running") return;
+        clearInterval(poll);
+        location.reload();
+      });
+    }, 2000);
+  }).catch(function(){ rvrun.disabled = false;
+    st.textContent = "GUI server not running — polycheck dashboard --serve"; });
+});
+</script>
+</body></html>
+"""
+
+
+def generate_review_page(report_dir: Path, project: str = "") -> Path:
+    """Generate the dedicated LLM Review view (review.html): local-first
+    config (Qwen4 keyless on loopback by default, remote endpoints via
+    toggle), deep-dive default, live progress, prioritized history.
+    One view per analysis lane — the findings dashboard stays lean."""
+    report_dir = Path(report_dir)
+    local = LOCAL_REVIEW_DEFAULTS
+    run_enabled = _rescan_possible(report_dir)
+    cards = _review_history_cards(report_dir)
+    title = "LLM Review — " + (project or "project")
     form = ""
     if run_enabled:
+        local_facts = (
+            '<div class="rvfact mono">endpoint '
+            f'{_esc(local["base_url"])} · model {_esc(local["model"])}</div>'
+            '<div class="dim">Runs on this machine: the 36 GB model lives '
+            'on the SSD, attention sits in the 12 GB VRAM, MoE experts and '
+            'the quantized KV cache stream through RAM, weights + engram '
+            'stream from the SSD. The server starts on demand and stops '
+            'after the review — VRAM/RAM freed. Nothing is uploaded '
+            'anywhere.</div>')
         form = (
-            '<div class="rtcard">'
-            '<input id="rvbase" class="rvin" placeholder="https://openrouter.ai/api/v1 '
-            'or http://127.0.0.1:8138/v1" autocomplete="off">'
+            '<div class="rtcard" id="rvform">'
+            '<div class="rvseg">'
+            '<label><input type="radio" name="rvwhere" id="rvlocal" checked>'
+            ' <b>Local (default)</b> — Qwen4-35B-A3B, keyless, code never '
+            'leaves this machine</label>'
+            '<label><input type="radio" name="rvwhere" id="rvremote"> '
+            '<b>Remote</b> — any OpenAI-compatible endpoint</label>'
+            '</div>'
+            '<div id="rvlocalbox">' + local_facts + '</div>'
+            '<div id="rvremotebox" class="hidden">'
+            '<input id="rvbase" class="rvin" '
+            'placeholder="https://openrouter.ai/api/v1" autocomplete="off">'
             '<input id="rvmodel" class="rvin" list="rvmodels" '
             'placeholder="model id (or pick below)" autocomplete="off">'
             '<datalist id="rvmodels"></datalist>'
             '<button type="button" id="rvload">Load models</button>'
             '<input id="rvkey" class="rvin" type="password" '
-            'placeholder="API key (empty for local/keyless)" autocomplete="off">'
-            '<label class="dim"><input type="checkbox" id="rvdive"> deep dive '
-            '(model explores the repo itself — local server auto-starts '
-            'and is stopped after)</label>'
-            '<button type="button" id="rvrun">Run review</button>'
-            '<span id="rvstatus" class="dim"></span>'
-            '<div class="dim">bundle mode sends a curated bundle; deep dive lets '
-            'the model request files itself — refused if a credential pattern '
-            'matches; suggestions never enter the baseline or the score</div>'
+            'placeholder="API key" autocomplete="off">'
             '</div>'
-            + dive_live)
-    return (
-        '<div class="runtime" id="reviewsection"><h2>LLM Review</h2>'
-        + form + history + '</div>'
-    )
+            '<label class="dim"><input type="checkbox" id="rvdive" checked> '
+            'deep dive (default — the model explores the repo itself, '
+            'live progress below)</label> · '
+            '<label class="dim"><input type="checkbox" id="rvbundle"> '
+            'bundle mode (single-shot, curated bundle)</label>'
+            '<br><button type="button" id="rvrun">Run review</button>'
+            '<span id="rvstatus" class="dim"></span>'
+            '<div class="dim">A credential guard refuses the run if the '
+            'material matches a secret pattern. Suggestions never enter '
+            'the baseline, the diff, or the score.</div>'
+            '</div>')
+    static_note = "" if run_enabled else (
+        '<div class="dim">Static page — run reviews from the GUI '
+        '(polycheck dashboard --serve).</div>')
+    doc = (REVIEW_PAGE_TEMPLATE
+           .replace("__TITLE__", _esc(title))
+           .replace("__FORM__", form)
+           .replace("__CARDS__", cards)
+           .replace("__STATIC_NOTE__", static_note)
+           .replace("__PROJECT__", json.dumps(project, ensure_ascii=False))
+           .replace("__LOCAL__", json.dumps(local, ensure_ascii=False)))
+    out = report_dir / "review.html"
+    out.write_text(doc, encoding="utf-8")
+    return out
 
-
-_RUNTIME_LABELS = {"lighthouse": "Lighthouse", "axe-core": "axe-core"}
-
-_RUNTIME_SUMMARY_KEYS = {
-    # metrics keys → card summary, in render order
-    "lighthouse": ("score_performance", "score_accessibility",
-                   "score_best-practices", "score_seo"),
-    "axe-core": ("violations",),
-}
 
 
 def _runtime_card_summary(tool: str, metrics: dict | None) -> str:
@@ -817,7 +1017,7 @@ def _chrome_ctx(
         "nested": nested,
         "rescan_html": rescan_html,
         "runtime_section": _runtime_html(snap.get("tools", []), run_enabled),
-        "review_section": _review_section(report_dir, run_enabled),
+        "review_section": _review_teaser(report_dir, run_enabled),
         "back_html": back_html,
         "hist_banner": hist_banner,
         "stepper": _stepper_html(compute_state(report_dir, snap, index)),
@@ -922,6 +1122,10 @@ def _dashboard_doc(ctx: dict) -> str:
   .wordmark::after{{content:"";display:inline-block;width:9px;height:9px;background:var(--amber);margin-left:3px}}
   .ver{{font-family:var(--mono);font-size:12px;color:var(--muted)}}
   .proj{{margin-left:auto;font-family:var(--mono);font-size:13px;color:var(--muted)}}
+  .lanes{{display:flex;gap:4px;margin-left:auto}}
+  .lane{{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}}
+  .lane.active{{background:var(--amber);border-color:var(--amber);color:#0c0c0e;font-weight:700}}
+  .lane:not(.active):not(.dim):hover{{border-color:var(--amber);color:var(--amber)}}
   .proj b{{color:var(--text);font-weight:600}}
   .state{{display:flex;border:1px solid var(--line);border-top:none;font-family:var(--mono);font-size:11px;overflow-x:auto}}
   .state span{{padding:7px 14px;color:var(--dim);white-space:nowrap;border-right:1px solid var(--line-soft)}}
@@ -1035,6 +1239,11 @@ def _dashboard_doc(ctx: dict) -> str:
   <span class="wordmark">polycheck</span>
   <span class="ver">v{_esc(snap.get("polycheck_version", "?"))} · {_esc(snap["profile"])} profile</span>
   <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
+  <nav class="lanes">
+    <a class="lane active" href="dashboard.html">Findings</a>
+    <a class="lane" href="review.html">LLM Review</a>
+    <a class="lane dim" href="#" title="runtime lane — web-app repos see cards in the Tools column">Runtime</a>
+  </nav>
 </header>
 <div class="state">{stepper}</div>
 <div class="hero">
@@ -1091,13 +1300,13 @@ def _dashboard_doc(ctx: dict) -> str:
         for f in _findings_rows(snap)[:6]
       ) or '<div class="dim">no findings — nothing to start with</div>'}
     </div>
+  </div>
+</div>
     <h2>Scan history (latest {len(hist_rows)})</h2>
     <table>
       <tr><th>when</th><th>profile</th><th class="num">score</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
       {hist_html or '<tr><td colspan="7" class="dim">first scan — history starts here</td></tr>'}
     </table>
-  </div>
-</div>
 {review_section}
 <h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
 <div class="copybar">

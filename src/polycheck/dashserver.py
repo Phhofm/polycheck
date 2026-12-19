@@ -36,10 +36,16 @@ from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
-from .history import RUNTIME_TOOLS, generate_dashboard, generate_projects_index
+from .history import (
+    RUNTIME_TOOLS,
+    generate_dashboard,
+    generate_projects_index,
+    generate_review_page,
+)
 
 _INDEX_HTML = "/index.html"
 _DASHBOARD_HTML = "dashboard.html"
+_REVIEW_HTML = "review.html"
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PROFILES = ("default", "deep", "pr")
@@ -394,7 +400,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 — http.server dispatch requires this exact name
         if self.path in ("/", _INDEX_HTML):
             generate_projects_index(self.root)  # fresh cards on every view
-        if self.path.endswith((_DASHBOARD_HTML, _INDEX_HTML)):
+        if self.path.endswith((_DASHBOARD_HTML, _REVIEW_HTML, _INDEX_HTML)):
             self._refresh_dashboard()
         if self.path.startswith("/api/review/progress"):
             return self._api_review_progress()
@@ -421,7 +427,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         (written by an older polycheck) silently breaks GUI features —
         same policy as the projects index: fresh on every view."""
         parts = self.path.split("?")[0].strip("/").split("/")
-        if len(parts) == 2 and parts[1] in (_DASHBOARD_HTML, _INDEX_HTML):
+        if len(parts) == 2 and parts[1] in (_DASHBOARD_HTML, _REVIEW_HTML,
+                                            _INDEX_HTML):
             # /<project>/index.html is the intuitive alias a user types
             # after seeing the projects index at / — serve the dashboard.
             name, ts = parts[0], None
@@ -434,7 +441,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if not (report_dir / "scan-index.json").exists():
             return
         try:
-            generate_dashboard(report_dir, project=name, ts=ts)
+            if self.path.endswith(_REVIEW_HTML):
+                generate_review_page(report_dir, project=name)
+            else:
+                generate_dashboard(report_dir, project=name, ts=ts)
         except Exception:  # noqa: BLE001 — serving must never break on cosmetics
             pass
 

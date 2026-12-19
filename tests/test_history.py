@@ -635,7 +635,9 @@ def test_dashboard_has_no_runtime_section_for_static_repos(tmp_path: Path):
     assert "Runtime" not in html.split("Findings")[0] or "runruntime" not in html
 
 
-def test_dashboard_renders_review_section_with_history(tmp_path: Path):
+def test_dashboard_renders_review_teaser_with_link(tmp_path: Path):
+    """The lanes pattern: the findings dashboard shows a compact LLM
+    Review teaser with a link into the dedicated review view."""
     from polycheck.history import snapshot_history
     from polycheck.review import save_review
 
@@ -643,15 +645,46 @@ def test_dashboard_renders_review_section_with_history(tmp_path: Path):
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
                      "default", repo="py", repo_path=str(tmp_path))
     save_review(tmp_path, {"model": "test-model", "status": "ok",
-                           "parse_ok": True,
+                           "parse_ok": True, "mode": "dive",
+                           "files_read": 10,
                            "suggestions": [
                                {"category": "docs", "title": "Update README",
                                 "detail": "stale claim", "priority": "high"}]})
     html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
     assert "LLM Review" in html
-    assert "Update README" in html and "stale claim" in html
-    assert 'id="rvrun"' in html          # serve-mode form (repo_path present)
-    assert 'id="rvkey"' in html          # key input, browser memory only
+    assert "Update README" in html
+    assert 'href="review.html"' in html   # lane link into the review view
+    assert 'id="rvrun"' not in html       # the form lives on review.html now
+
+
+def test_review_page_local_first_with_dive_default(tmp_path: Path):
+    """The dedicated review view: Local (Qwen4, keyless) is the default,
+    remote fields hidden, deep dive checked, resource + privacy text
+    rendered."""
+    from polycheck.history import generate_review_page, snapshot_history
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    html = generate_review_page(tmp_path, project="py").read_text(encoding="utf-8")
+    assert 'id="rvlocal"' in html and "checked" in html.split('id="rvlocal"')[1][:60]
+    assert 'id="rvremotebox" class="hidden"' in html
+    assert 'id="rvdive" checked' in html
+    assert "code never leaves this machine" in html.lower() or \
+        "code never" in html
+    assert "127.0.0.1:8138" in html       # the local endpoint default
+    assert "36 GB" in html                # resource hint
+
+
+def test_review_page_static_mode_has_no_form(tmp_path: Path):
+    from polycheck.history import generate_review_page, snapshot_history
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py")  # no repo_path
+    html = generate_review_page(tmp_path, project="py").read_text(encoding="utf-8")
+    assert 'id="rvrun"' not in html
+    assert "Static page" in html
 
 
 def test_dashboard_review_section_static_mode_has_no_form(tmp_path: Path):

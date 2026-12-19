@@ -38,7 +38,7 @@ class _FakeAgent(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("Content-Length", 0))
-        payload = json.loads(self.rfile.read(length) or b"{}")
+        self.rfile.read(length)
         step = _FakeAgent.script[min(_FakeAgent.hits, len(_FakeAgent.script) - 1)]
         _FakeAgent.hits += 1
         if step == "tool1":
