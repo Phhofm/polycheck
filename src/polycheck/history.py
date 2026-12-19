@@ -684,7 +684,8 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
         head = (f'<b>{_esc(str(entry.get("ts_display", ts)))}</b> '
                 f'<span class="dim">{_esc(str(entry.get("model", "?")))}'
                 + (f' · {_esc(str(doc.get("mode")))}' if doc.get("mode") else "")
-                + f' · {_esc(str(doc.get("files_read", 0)))} files read</span>')
+                + (f' · {_esc(str(doc.get("files_read", 0)))} files read'
+                   if doc.get("mode") == "dive" else "") + '</span>')
         cards.append(f'<div class="rtcard">{head}{items or ""}</div>')
     return "".join(cards) or (
         '<div class="dim">no reviews yet — judgment calls the static '

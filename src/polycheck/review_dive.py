@@ -186,7 +186,8 @@ class DiveReview:
                  api_key: str = "", temperature: float = 1.0,
                  max_turns: int = MAX_TURNS,
                  max_total_chars: int = MAX_TOTAL_CHARS,
-                 extra_notes: str = "", server_pid: int | None = None):
+                 extra_notes: str = "", server_pid: int | None = None,
+                 prompt_override: str | None = None):
         self.repo = repo
         self.report_dir = report_dir
         self.base_url = base_url
@@ -196,6 +197,7 @@ class DiveReview:
         self.max_turns = max_turns
         self.max_total_chars = max_total_chars
         self.extra_notes = extra_notes
+        self.prompt_override = prompt_override
         self.server_pid = server_pid
         self.read_budget = max_total_chars
         self.files_read: list[str] = []
@@ -217,9 +219,12 @@ class DiveReview:
         write_progress(self.report_dir, state)
 
     def system_prompt(self, bundle: dict) -> str:
-        from .review import _prompt_template
+        if self.prompt_override:
+            base = self.prompt_override
+        else:
+            from .review import _prompt_template
 
-        base = _prompt_template()
+            base = _prompt_template()
         dive = (
             "\n\n## Mode: map-then-dive\n"
             "You have the repository MAP below (tree, docs, entry points, "
