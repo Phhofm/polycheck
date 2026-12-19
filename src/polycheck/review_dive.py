@@ -56,7 +56,8 @@ _LOCAL_MODEL = Path("/media/phhofm/SSD/models/Qwen4-35B-A3B-UD-Q4_K_XL/"
                     "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
 
 
-def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None]:
+def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None,
+                                            int | None]:
     """Return (base_url, stop_fn). If a server already answers on the
     configured port it is LEFT ALONE (stop_fn None — never kill what
     you didn't start); otherwise llama-server is spawned with the
@@ -71,7 +72,7 @@ def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None]:
     try:
         with urllib.request.urlopen(f"{base_url.rstrip('/')}/models",
                                     timeout=3):
-            return base_url, None  # already up — leave it alone
+            return base_url, None, None  # already up — leave it alone
     except (urllib.error.URLError, TimeoutError, OSError):
         pass
     model_path = Path(local.get("model_path", _LOCAL_MODEL))
@@ -98,7 +99,7 @@ def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None]:
         try:
             with urllib.request.urlopen(f"{base_url.rstrip('/')}/models",
                                         timeout=3):
-                return base_url, proc.terminate
+                return base_url, proc.terminate, proc.pid
         except (urllib.error.URLError, TimeoutError, OSError):
             time.sleep(2.0)
     proc.terminate()
@@ -185,7 +186,7 @@ class DiveReview:
                  api_key: str = "", temperature: float = 1.0,
                  max_turns: int = MAX_TURNS,
                  max_total_chars: int = MAX_TOTAL_CHARS,
-                 extra_notes: str = ""):
+                 extra_notes: str = "", server_pid: int | None = None):
         self.repo = repo
         self.report_dir = report_dir
         self.base_url = base_url
@@ -195,6 +196,7 @@ class DiveReview:
         self.max_turns = max_turns
         self.max_total_chars = max_total_chars
         self.extra_notes = extra_notes
+        self.server_pid = server_pid
         self.read_budget = max_total_chars
         self.files_read: list[str] = []
 
@@ -208,6 +210,8 @@ class DiveReview:
             "chars_read": self.max_total_chars - self.read_budget,
             "turns": len(self.messages) // 2,
         }
+        if self.server_pid:
+            state["server_pid"] = self.server_pid
         if files_estimate is not None:
             state["files_estimate"] = files_estimate
         write_progress(self.report_dir, state)

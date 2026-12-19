@@ -696,3 +696,18 @@ def test_dashboard_review_section_static_mode_has_no_form(tmp_path: Path):
     html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
     assert "LLM Review" in html
     assert 'id="rvrun"' not in html      # static page: no form, history only
+
+
+def test_review_page_resumes_polling_and_has_stop(tmp_path: Path):
+    """After a refresh the page must resume the live view on its own
+    (poll on load, no click needed) and offer a Stop button."""
+    from polycheck.history import generate_review_page, snapshot_history
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    html = generate_review_page(tmp_path, project="py").read_text(encoding="utf-8")
+    assert 'id="rvstop"' in html
+    assert "resumePolling" in html
+    assert 'x.profile === "review"' in html
+    assert "/api/stop" in html

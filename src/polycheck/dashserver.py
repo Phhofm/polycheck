@@ -309,6 +309,29 @@ class JobRunner:
             threading.Thread(target=self._watch, args=(job_id,), daemon=True).start()
             return job
 
+    def _stop_review_server(self, job: Job) -> None:
+        """Kill the llama-server the review child spawned, identified by
+        the server_pid recorded in the dive progress file — only when
+        the PID's cmdline really is a llama-server (never guess)."""
+        import signal
+
+        from .review_dive import load_progress
+
+        progress = load_progress(self.root / job.project)
+        pid = (progress or {}).get("server_pid")
+        if not pid:
+            return
+        try:
+            cmdline = Path(f"/proc/{int(pid)}/cmdline").read_bytes()
+        except (OSError, ValueError):
+            return
+        if b"llama-server" not in cmdline:
+            return
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+
     def _watch(self, job_id: str) -> None:
         proc = self._procs[job_id]
         proc.wait()
@@ -329,10 +352,14 @@ class JobRunner:
 
     def stop(self, job: Job) -> bool:
         """Terminate a running scan. The partial run wrote no reports —
-        the previous dashboard stays as it was (honest stop)."""
+        the previous dashboard stays as it was (honest stop). For review
+        jobs the local llama-server spawned by the child is terminated
+        too — the whole point of stopping is freeing VRAM/RAM."""
         proc = self._procs.get(job.id)
         if proc is None or job.status != "running":
             return False
+        if job.profile == "review":
+            self._stop_review_server(job)
         proc.terminate()
         try:
             proc.wait(timeout=10)

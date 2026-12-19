@@ -783,7 +783,7 @@ label{font-size:12.5px}
 <h1>LLM Review — __TITLE__</h1>
 <div class="dim">Judgment-based improvements the static analyzers cannot express — structure, docs, architecture, workflows, UX. Prioritized high → low. Results never enter the baseline or the score.</div>
 __FORM__
-<div class="rtcard" id="rvlive" hidden></div>
+<div class="rtcard" id="rvlive" hidden><button type="button" id="rvstop">Stop review</button></div>
 <h2>Review history</h2>
 __CARDS__
 __STATIC_NOTE__
@@ -818,6 +818,55 @@ if (rvload) rvload.addEventListener("click", function() {
   }).catch(function(){ rvload.disabled = false;
     document.getElementById("rvstatus").textContent = "GUI server not running"; });
 });
+function pollReview(jobId) {
+  var st = document.getElementById("rvstatus");
+  var live = document.getElementById("rvlive");
+  var stopBtn = document.getElementById("rvstop");
+  if (stopBtn) {
+    stopBtn.hidden = false;
+    stopBtn.onclick = function() {
+      stopBtn.disabled = true;
+      st.textContent = "Stopping — freeing VRAM/RAM…";
+      fetch("/api/stop", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({job_id: jobId})});
+    };
+  }
+  var poll = setInterval(function(){
+    fetch("/api/jobs").then(function(r){ return r.json(); }).then(function(jd){
+      var job = (jd.jobs || []).filter(function(x){ return x.id === jobId; })[0];
+      {
+        fetch("/api/review/progress?project=" + encodeURIComponent(PC.project))
+          .then(function(r){ return r.json(); }).then(function(pd){
+          if (!pd.ok || !pd.active) return;
+          live.hidden = false;
+          var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
+          live.innerHTML = "<b>Live</b> <div class=dim>" + (pd.phase || "") + " · " + (pd.current || "") + "</div>"
+            + '<div class=rvbar><div class=rvbarfill style="width:' + pct + '%"></div></div>'
+            + "<div class=dim>" + (pd.files_read || 0) + " files read · " + (pd.chars_read || 0).toLocaleString() + " chars · " + pct + "% est. coverage</div>"
+            + '<div class="mono rvfiles">' + ((pd.files_read_list || []).slice(-6).join(" · ")) + "</div>";
+        });
+      }
+      if (job && job.status === "running") return;
+      clearInterval(poll);
+      location.reload();
+    });
+  }, 2000);
+}
+var diveJobActive = false;
+(function resumePolling() {
+  if (!rvrun) return;
+  fetch("/api/jobs").then(function(r){ return r.json(); }).then(function(jd){
+    var job = (jd.jobs || []).filter(function(x){
+      return x.profile === "review" && x.status === "running"
+        && x.project === PC.project; })[0];
+    if (!job) return;
+    diveJobActive = true;
+    var st = document.getElementById("rvstatus");
+    if (st) st.textContent = "A review is running — live progress below.";
+    rvrun.disabled = true;
+    pollReview(job.id);
+  });
+})();
 if (rvrun) rvrun.addEventListener("click", function() {
   var st = document.getElementById("rvstatus");
   var isLocal = rvlocal.checked;
@@ -831,27 +880,7 @@ if (rvrun) rvrun.addEventListener("click", function() {
       mode: document.getElementById("rvbundle").checked ? "bundle" : "dive"})})
   .then(function(r){ return r.json(); }).then(function(d){
     if (!d.ok) { st.textContent = "Error: " + (d.error || "failed"); rvrun.disabled = false; return; }
-    var poll = setInterval(function(){
-      fetch("/api/jobs").then(function(r){ return r.json(); }).then(function(jd){
-        var job = (jd.jobs || []).filter(function(x){ return x.id === d.job.id; })[0];
-        if (d.job.profile === "review") {
-          fetch("/api/review/progress?project=" + encodeURIComponent(PC.project))
-            .then(function(r){ return r.json(); }).then(function(pd){
-            if (!pd.ok || !pd.active) return;
-            var live = document.getElementById("rvlive");
-            live.hidden = false;
-            var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
-            live.innerHTML = "<b>Live</b> <div class=dim>" + (pd.phase || "") + " · " + (pd.current || "") + "</div>"
-              + "<div class=rvbar><div class=rvbarfill style=\"width:" + pct + "%\"></div></div>"
-              + "<div class=dim>" + (pd.files_read || 0) + " files read · " + (pd.chars_read || 0).toLocaleString() + " chars · " + pct + "% est. coverage</div>"
-              + "<div class=\"mono rvfiles\">" + ((pd.files_read_list || []).slice(-6).join(" · ")) + "</div>";
-          });
-        }
-        if (job && job.status === "running") return;
-        clearInterval(poll);
-        location.reload();
-      });
-    }, 2000);
+    pollReview(d.job.id);
   }).catch(function(){ rvrun.disabled = false;
     st.textContent = "GUI server not running — polycheck dashboard --serve"; });
 });
@@ -869,7 +898,6 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
     local = LOCAL_REVIEW_DEFAULTS
     run_enabled = _rescan_possible(report_dir)
     cards = _review_history_cards(report_dir)
-    title = "LLM Review — " + (project or "project")
     form = ""
     if run_enabled:
         local_facts = (
@@ -916,7 +944,7 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
         '<div class="dim">Static page — run reviews from the GUI '
         '(polycheck dashboard --serve).</div>')
     doc = (REVIEW_PAGE_TEMPLATE
-           .replace("__TITLE__", _esc(title))
+           .replace("__TITLE__", _esc(project or "project"))
            .replace("__FORM__", form)
            .replace("__CARDS__", cards)
            .replace("__STATIC_NOTE__", static_note)

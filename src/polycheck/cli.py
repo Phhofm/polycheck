@@ -842,14 +842,16 @@ def review(
                           "review.base_url / review.model in .polycheck.yml "
                           "or --flags.[/red]")
             raise typer.Exit(code=2)
-        base_url_val, stop_server = ensure_local_server(rcfg.get("local") or {})
+        base_url_val, stop_server, server_pid = ensure_local_server(
+            rcfg.get("local") or {})
         try:
             bundle = build_bundle(repo, rcfg, snapshot)
             dive_review = DiveReview(
                 repo, report_path, str(base_url_val), str(model_val),
                 api_key=os.environ.get("POLYCHECK_REVIEW_API_KEY", ""),
                 temperature=float(rcfg.get("temperature", 1.0)),
-                extra_notes=str(rcfg.get("extra_notes", "")))
+                extra_notes=str(rcfg.get("extra_notes", "")),
+                server_pid=server_pid)
             doc = dive_review.run(bundle)
             doc["base_url"] = str(base_url_val)
             save_review(report_path, doc)
