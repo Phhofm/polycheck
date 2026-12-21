@@ -367,6 +367,27 @@ mode found (coverage per dimension, wall-time = single dive on
 OpenRouter; locally feasible via llama-server's 4 slots, each lane
 slower from shared compute). The Kilo/polycheck pattern transfers.
 
+## Feature + live proof: review quality pipeline (2026-12-21)
+
+Built: (1) evidence requirement — every suggestion must cite the file
+it judges (prompt v3 division-of-labor: static analyzers' territory
+explicitly excluded, LLM exclusive territory explicit); (2) stage-1
+deterministic citation check against the bundle's real file list;
+(3) stage-2 LLM validation pass (RepoAudit pattern — a short judge
+call confirming/rejecting each suggestion against the cited content;
+degrades honestly to verified=None on endpoint failure, never drops
+findings); (4) scripted review score = 100 × (0.5×verified +
+0.3×evidence + 0.2×category-coverage), shown per history card.
+
+Live dive proof (OpenRouter qwen4-35b-a3b, dive, temp 1.0): 11
+suggestions, evidence_ratio 1.0 (every citation names file + symbols —
+including unread files via the v3 signature map: "tests/test_llm.py —
+_FakeOpenAI, endpoint()"), validation confirmed 4 / uncertain 7 /
+rejected 0, score 98/100. Findings match the known backlog themes
+with precise anchors. 551 tests green.
+Verdict: ACCEPTED — the review output is now mechanically quality-
+gated; hallucinated citations are dropped before a human sees them.
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
