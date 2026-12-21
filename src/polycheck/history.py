@@ -781,6 +781,72 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
         'analyzers cannot make</div>')
 
 
+_SYSCARD_HTML = """<div class="syscard" id="syscard">
+  <div class="sysrow"><b>System</b>
+    <span id="sysmodel" class="dim">checking model…</span>
+    <button type="button" id="sysload" class="hidden">Load LLM model</button>
+    <button type="button" id="sysunload" class="hidden">Unload LLM model (free resources)</button>
+  </div>
+  <div class="sysbar">VRAM <div class="pbar"><div class="pfill" id="srvram"></div></div><span id="svram" class="mono"></span></div>
+  <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
+  <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
+</div>"""
+
+_SYSTEM_CSS = """
+.syscard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+padding:12px 14px;margin-bottom:10px;font-size:12.5px}
+.sysrow{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.sysrow button{background:var(--bg);border:1px solid var(--line);color:var(--muted);
+font-size:11px;padding:3px 10px;cursor:pointer}
+.sysrow button:hover{color:var(--amber);border-color:var(--amber)}
+.hidden{display:none}
+.sysbar{display:flex;align-items:center;gap:8px;margin:5px 0;font-family:var(--mono);
+font-size:11px;color:var(--muted)}
+.pbar{flex:1;height:6px;background:#101013;border-radius:4px;overflow:hidden;min-width:120px}
+.pfill{height:100%;background:var(--amber);width:0;transition:width .4s}
+"""
+
+# Plain JavaScript (single braces) — interpolated into f-string templates
+# via {SYSTEM_JS} and into .replace() templates via __SYSTEM_JS__.
+_SYSTEM_JS = """
+function refreshSystem() {
+  fetch('/api/system').then(function(r) { return r.json(); }).then(function(d) {
+    if (!d.ok) return;
+    function bar(fillId, labelId, used, total) {
+      var pct = total > 0 ? Math.min(100, Math.round(100 * used / total)) : 0;
+      document.getElementById(fillId).style.width = pct + '%';
+      document.getElementById(labelId).textContent =
+        (used / 1073741824).toFixed(1) + ' / ' + (total / 1073741824).toFixed(1) + ' GB (' + pct + '%)';
+    }
+    if (d.vram) bar('srvram', 'svram', d.vram.used_mib * 1048576, d.vram.total_mib * 1048576);
+    bar('sram', 'sramv', d.ram.used, d.ram.total);
+    bar('sdisk', 'sdiskv', d.disk.used, d.disk.total);
+    var model = document.getElementById('sysmodel');
+    var loadBtn = document.getElementById('sysload');
+    var unloadBtn = document.getElementById('sysunload');
+    model.textContent = d.local_model_loaded
+      ? 'Qwen4 loaded (warm) — LLM review ready'
+      : 'Qwen4 not loaded — LLM review loads it on demand';
+    loadBtn.classList.toggle('hidden', d.local_model_loaded);
+    unloadBtn.classList.toggle('hidden', !d.local_model_loaded);
+    loadBtn.onclick = function() { modelAction('load', loadBtn); };
+    unloadBtn.onclick = function() { modelAction('unload', unloadBtn); };
+  }).catch(function() {});
+}
+function modelAction(action, btn) {
+  btn.disabled = true;
+  fetch('/api/review/model', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: action})})
+  .then(function(r) { return r.json(); }).then(function(d) {
+    btn.disabled = false;
+    if (!d.ok) { document.getElementById('sysmodel').textContent = d.error; return; }
+    refreshSystem();
+  }).catch(function() { btn.disabled = false; });
+}
+refreshSystem();
+setInterval(refreshSystem, 5000);
+"""
+
 _RUNTIME_PAGE_CSS = """
 :root{--bg:#141416;--card:#1b1b1e;--text:#e8e6e1;--muted:#a5a1a0;--dim:#6f6c6a;
 --line:#2c2c2f;--line-soft:#232326;--amber:#f5a623;--ok:#6fbf73;--crit:#e05252;
@@ -813,14 +879,47 @@ border:1px solid var(--line)}
 """
 
 
+def _runtime_scan_card(entry: dict, snap: dict) -> str:
+    """One runtime-results card: tool rows with summaries + the findings
+    table, shared by the runtime lane's history and full-scan results."""
+    rows = "".join(
+        f'<tr><td><span class="sev {_esc(str(f.get("severity")))}">'
+        f'{_esc(str(f.get("severity")))}</span></td>'
+        f'<td class="mono">{_esc(str(f.get("tool")))} · '
+        f'{_esc(str(f.get("rule")))}</td>'
+        f'<td class="mono">{_esc(str(f.get("file") or ""))}:'
+        f'{_esc(str(f.get("line") or ""))}</td>'
+        f'<td>{_esc(str(f.get("message", "")))}</td></tr>'
+        for f in (snap.get("findings") or [])[:40])
+    tool_cards = []
+    for t in snap.get("tools") or []:
+        if t.get("name") not in RUNTIME_TOOLS:
+            continue
+        summary = _runtime_card_summary(t.get("name", ""), t.get("metrics"))
+        tool_cards.append(
+            f'<div><b>{_esc(_RUNTIME_LABELS.get(t.get("name", ""), t.get("name", "")))}</b> '
+            f'<span class="dim">{_esc(str(t.get("status", "")))} · '
+            f'{t.get("findings", 0)} findings</span>'
+            + (f'<div class="rtsum">{_esc(summary)}</div>' if summary else "")
+            + "</div>")
+    return (
+        f'<div class="rtcard"><b>{_esc(str(entry.get("ts_display", entry.get("ts", ""))))}</b>'
+        + "".join(f'<div style="margin-top:8px">{c}</div>' for c in tool_cards)
+        + (f'<table><tr><th>sev</th><th>tool · rule</th><th>location</th>'
+           f'<th>message</th></tr>{rows}</table>' if rows else "")
+        + "</div>")
+
+
 def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
-    """The Runtime lane view (runtime.html): one card per runtime scan
+    """The Runtime lane view (runtime.html): the runtime tools (Run
+    buttons in serve mode, System card) plus one card per runtime scan
     (Lighthouse, axe-core), newest first — findings, category scores,
     violation counts. The runtime scans never touch the findings
     dashboard's data; this page is where they live."""
     from .review import load_review  # noqa: F401 — parity with review page
 
     report_dir = Path(report_dir)
+    run_enabled = _rescan_possible(report_dir)
     index = load_runtime_index(report_dir)
     cards: list[str] = []
     for entry in reversed(index):
@@ -829,53 +928,87 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
             snap = json.loads(snap_file.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             continue
-        rows = "".join(
-            f'<tr><td><span class="sev {_esc(str(f.get("severity")))}">'
-            f'{_esc(str(f.get("severity")))}</span></td>'
-            f'<td class="mono">{_esc(str(f.get("tool")))} · '
-            f'{_esc(str(f.get("rule")))}</td>'
-            f'<td class="mono">{_esc(str(f.get("file") or ""))}:'
-            f'{_esc(str(f.get("line") or ""))}</td>'
-            f'<td>{_esc(str(f.get("message", "")))}</td></tr>'
-            for f in (snap.get("findings") or [])[:40])
-        tool_cards = []
-        for t in snap.get("tools") or []:
-            summary = _runtime_card_summary(t.get("name", ""), t.get("metrics"))
-            tool_cards.append(
-                f'<div><b>{_esc(_RUNTIME_LABELS.get(t.get("name", ""), t.get("name", "")))}</b> '
-                f'<span class="dim">{_esc(str(t.get("status", "")))} · '
-                f'{t.get("findings", 0)} findings</span>'
-                + (f'<div class="rtsum">{_esc(summary)}</div>' if summary else "")
-                + "</div>")
-        cards.append(
-            f'<div class="rtcard"><b>{_esc(str(entry.get("ts_display", entry.get("ts", ""))))}</b>'
-            + "".join(f'<div style="margin-top:8px">{c}</div>' for c in tool_cards)
-            + (f'<table><tr><th>sev</th><th>tool · rule</th><th>location</th>'
-               f'<th>message</th></tr>{rows}</table>' if rows else "")
-            + "</div>")
-    empty = ('<div class="rtcard dim">no runtime results yet — run Lighthouse '
-             'or axe-core from the findings dashboard\'s Runtime section, or '
-             'scan with <span class="mono">--tool lighthouse</span></div>'
-             if not cards else "")
+        cards.append(_runtime_scan_card(entry, snap))
+    # full scans that ran runtime tools as part of a static scan keep
+    # their runtime results visible here too (deep profile on web repos)
+    shown_ts = {e.get("ts") for e in index}
+    for entry in reversed(load_index(report_dir)):
+        if entry.get("ts") in shown_ts:
+            continue
+        if not any(t.get("name") in RUNTIME_TOOLS
+                   for t in (entry.get("tools") or [])):
+            continue
+        snap_file = report_dir / entry.get("file", "")
+        try:
+            snap = json.loads(snap_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        cards.append(_runtime_scan_card(entry, snap))
+    tools_section = _runtime_html(_latest_static_runtime_rows(report_dir),
+                                  run_enabled, report_dir=report_dir)
+    if not tools_section:
+        tools_section = ('<div class="rtcard dim">no runtime tool has run '
+                         'on this project yet — Lighthouse and axe-core '
+                         'appear here after their first run</div>')
+    static_note = "" if run_enabled else (
+        '<div class="dim">Static page — runtime scans run from the GUI '
+        '(polycheck dashboard --serve).</div>')
+    syscard = _SYSCARD_HTML if run_enabled else ""
+    empty = ('<div class="rtcard dim">no runtime results yet — hit Run on '
+             'a tool above</div>' if not cards and run_enabled else
+             ('' if cards else
+              '<div class="rtcard dim">no runtime results recorded</div>'))
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Runtime — {_esc(project) if project else "project"}</title>
-<style>{_RUNTIME_PAGE_CSS}</style></head>
+<style>{_RUNTIME_PAGE_CSS}{_SYSTEM_CSS}
+.runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
+font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-top:8px}}
+.runtime-run:disabled{{opacity:.5;cursor:default}}
+</style></head>
 <body>
 <header><a class="lane" href="dashboard.html">← Findings</a>
 <span class="wordmark">polycheck</span>
-<span class="lane active" href="#">Runtime</span>
 <nav class="lanes">
 <a class="lane" href="dashboard.html">Findings</a>
 <a class="lane" href="review.html">LLM Review</a>
+<a class="lane active" href="runtime.html">Runtime</a>
 </nav></header>
+{syscard}
+<h2>Runtime tools</h2>
+{tools_section}
 <h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
 <p class="dim">Runtime scans audit the BUILT app (Lighthouse: Core Web Vitals
 and accessibility scores; axe-core: accessibility violations). They record
 here and never displace the static findings dashboard's history.</p>
 {empty}{"".join(cards)}
+{static_note}
+<script>var PC = {{project: {json.dumps(project, ensure_ascii=False)}}};</script>
+<script>{_SYSTEM_JS}
+document.querySelectorAll('.runtime-run').forEach(function(b) {{
+  b.addEventListener('click', function() {{
+    b.disabled = true;
+    fetch('/api/run-runtime', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{project: PC.project, tool: b.dataset.tool}})}})
+    .then(function(r) {{ return r.json(); }}).then(function(d) {{
+      if (!d.ok) {{ b.disabled = false; return; }}
+      pollRuntime(d.job.id);
+    }}).catch(function() {{ b.disabled = false; }});
+  }});
+}});
+function pollRuntime(jobId) {{
+  var poll = setInterval(function() {{
+    fetch('/api/jobs').then(function(r) {{ return r.json(); }}).then(function(jd) {{
+      var job = (jd.jobs || []).filter(function(x) {{ return x.id === jobId; }})[0];
+      if (job && job.status === 'running') return;
+      clearInterval(poll);
+      location.reload();
+    }}).catch(function() {{}});
+  }}, 2000);
+}}
+</script>
 </body></html>
 """
     out = report_dir / "runtime.html"
@@ -963,6 +1096,7 @@ button:disabled{opacity:.5;cursor:default}
 .rvfiles{font-size:10.5px;color:var(--dim);word-break:break-all}
 label{font-size:12.5px}
 .rvseg{display:flex;gap:18px;margin-bottom:10px}
+__SYSTEM_CSS__
 </style></head>
 <body>
 <header>
@@ -975,6 +1109,7 @@ label{font-size:12.5px}
   </span>
 </header>
 <h1>LLM Review — __TITLE__</h1>
+__SYSCARD__
 <div class="dim">Judgment-based improvements the static analyzers cannot express — structure, docs, architecture, workflows, UX. Prioritized high → low. Results never enter the baseline or the score.</div>
 __FORM__
 <div class="rtcard" id="rvlive" hidden><button type="button" id="rvstop">Stop review</button></div>
@@ -1079,37 +1214,6 @@ if (rvrun) rvrun.addEventListener("click", function() {
   }).catch(function(){ rvrun.disabled = false;
     st.textContent = "GUI server not running — polycheck dashboard --serve"; });
 });
-function refreshSystem() {
-  fetch('/api/system').then(function(r){ return r.json(); }).then(function(d){
-    if (!d.ok) return;
-    function bar(fillId, labelId, used, total) {
-      var pct = total > 0 ? Math.min(100, Math.round(100 * used / total)) : 0;
-      document.getElementById(fillId).style.width = pct + '%';
-      document.getElementById(labelId).textContent =
-        (used / 1073741824).toFixed(1) + ' / ' + (total / 1073741824).toFixed(1) + ' GB (' + pct + '%)';
-    }
-    if (d.vram) bar('srvram', 'svram', d.vram.used_mib * 1048576, d.vram.total_mib * 1048576);
-    bar('sram', 'sramv', d.ram.used, d.ram.total);
-    bar('sdisk', 'sdiskv', d.disk.used, d.disk.total);
-    var model = document.getElementById('sysmodel');
-    var loadBtn = document.getElementById('sysload');
-    var unloadBtn = document.getElementById('sysunload');
-    model.textContent = d.local_model_loaded
-      ? 'Qwen4 loaded (warm) — LLM review ready'
-      : 'Qwen4 not loaded — LLM review loads it on demand';
-    loadBtn.classList.toggle('hidden', d.local_model_loaded);
-    unloadBtn.classList.toggle('hidden', !d.local_model_loaded);
-    loadBtn.onclick = function(){ modelAction('load', loadBtn); };
-    unloadBtn.onclick = function(){ modelAction('unload', unloadBtn); };
-  }).catch(function(){});
-}
-function modelAction(action, btn) {
-  btn.disabled = true;
-  fetch('/api/review/model', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action: action})})
-  .then(function(r){ return r.json(); }).then(function(d){
-    btn.disabled = false;
-    if (!d.ok) { document.getElementById('sysmodel').textContent = d.error; return; }
 function reviewMd(ts) {
   var el = document.querySelector('script[data-review="' + ts + '"]');
   if (!el) return "";
@@ -1147,11 +1251,7 @@ document.querySelectorAll(".rvdl").forEach(function(b) {
     URL.revokeObjectURL(a.href);
   });
 });
-refreshSystem();
-  }).catch(function(){ btn.disabled = false; });
-}
-refreshSystem();
-setInterval(refreshSystem, 5000);
+__SYSTEM_JS__
 </script>
 </body></html>
 """
@@ -1214,6 +1314,9 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
         '(polycheck dashboard --serve).</div>')
     doc = (REVIEW_PAGE_TEMPLATE
            .replace("__TITLE__", _esc(project or "project"))
+           .replace("__SYSCARD__", _SYSCARD_HTML if run_enabled else "")
+           .replace("__SYSTEM_JS__", _SYSTEM_JS if run_enabled else "")
+           .replace("__SYSTEM_CSS__", _SYSTEM_CSS if run_enabled else "")
            .replace("__FORM__", form)
            .replace("__CARDS__", cards)
            .replace("__STATIC_NOTE__", static_note)
@@ -1244,6 +1347,17 @@ def _runtime_card_summary(tool: str, metrics: dict | None) -> str:
         if key in metrics:
             parts.append(f"{labels[key]} {metrics[key]}")
     return " · ".join(parts)
+
+
+def _latest_static_runtime_rows(report_dir: Path) -> list[dict]:
+    """The latest static snapshot's runtime tool rows (empty when the
+    latest scan ran no runtime tools) — the runtime page's Run buttons
+    also come from full scans that included lighthouse/axe-core."""
+    index = load_index(report_dir)
+    if not index:
+        return []
+    return [t for t in (index[-1].get("tools") or [])
+            if t.get("name") in RUNTIME_TOOLS]
 
 
 def _runtime_html(tools: list[dict], run_enabled: bool, report_dir=None) -> str:
@@ -1327,14 +1441,10 @@ def _chrome_ctx(
         if historical else ""
     )
     score = _score_for_page(report_dir, snap, historical)["score"]
-    run_enabled = bool(snap.get("repo_path")) and not historical
     return {
         "nested": nested,
         "lane_prefix": "../../" if nested else "",
         "rescan_html": rescan_html,
-        "runtime_section": _runtime_html(snap.get("tools", []), run_enabled,
-                                         report_dir=report_dir),
-        "review_section": _review_teaser(report_dir, run_enabled),
         "back_html": back_html,
         "hist_banner": hist_banner,
         "stepper": _stepper_html(compute_state(report_dir, snap, index)),
@@ -1405,8 +1515,6 @@ def _dashboard_doc(ctx: dict) -> str:
     score_info = ctx["score_info"]
     grade = ctx["grade"]
     rescan_html = ctx["rescan_html"]
-    runtime_section = ctx.get("runtime_section", "")
-    review_section = ctx.get("review_section", "")
     counts = ctx["counts"]
     tool_rows = ctx["tool_rows"]
     hist_rows = ctx["hist_rows"]
@@ -1567,7 +1675,7 @@ def _dashboard_doc(ctx: dict) -> str:
   <nav class="lanes">
     <a class="lane{' active' if not nested else ''}" href="{lane_prefix}dashboard.html">Findings</a>
     <a class="lane" href="{lane_prefix}review.html">LLM Review</a>
-    <a class="lane dim" href="{lane_prefix}runtime.html" title="runtime lane — audits the built app (Lighthouse, axe-core); runs land here, never in the findings history">Runtime</a>
+    <a class="lane" href="{lane_prefix}runtime.html" title="runtime lane — audits the built app (Lighthouse, axe-core); runs land here, never in the findings history">Runtime</a>
   </nav>
 </header>
 <div class="state">{stepper}</div>
@@ -1586,6 +1694,9 @@ def _dashboard_doc(ctx: dict) -> str:
   <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
   <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
 </div>
+<script>
+{_SYSTEM_JS}
+</script>
 <div class="next">
       <div class="label">{_esc(label)}</div>
       <p>{_esc(action)}</p>
@@ -1625,7 +1736,6 @@ def _dashboard_doc(ctx: dict) -> str:
     </table>
   </div>
   <div>
-    {runtime_section}
     <h2>Start here</h2>
     <div class="start">
       {"".join(
@@ -1642,7 +1752,6 @@ def _dashboard_doc(ctx: dict) -> str:
       <tr><th>when</th><th>profile</th><th class="num">score</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
       {hist_html or '<tr><td colspan="7" class="dim">first scan — history starts here</td></tr>'}
     </table>
-{review_section}
 <h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
 <div class="copybar">
   <button type="button" id="cptprompt">Copy triage prompt</button>
@@ -1764,20 +1873,6 @@ if (rvrun) rvrun.addEventListener('click', function(){{
     }}, 2000);
   }}).catch(function(){{ rvrun.disabled = false;
     st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
-}});
-document.querySelectorAll('.runtime-run').forEach(function(b){{
-  b.addEventListener('click', function(){{
-    var st = document.getElementById('rescanstatus');
-    b.disabled = true;
-    fetch('/api/run-runtime', {{method:'POST', headers:{{'Content-Type':'application/json'}},
-      body: JSON.stringify({{project: PC.project, tool: b.dataset.tool}})}})
-    .then(function(r){{ return r.json(); }}).then(function(d){{
-      if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); b.disabled = false; return; }}
-      activeJobId = d.job.id;
-      document.getElementById('scanlive').classList.remove('hidden');
-      pollScan(activeJobId);
-    }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; b.disabled = false; }});
-  }});
 }});
 if (rescanbtn) rescanbtn.addEventListener('click', function(){{
   var st = document.getElementById('rescanstatus');

@@ -2,6 +2,22 @@
 
 ## 0.3.48 - 2026-12-21 (release candidate — NOT published, user tests first)
 
+Added — dashboard UX round 3 (RC test, continued):
+
+  * **Lane separation completed**: the findings dashboard shows only
+    findings — the Runtime section and the LLM Review teaser moved to
+    their own lanes (runtime.html, review.html). Every lane carries
+    the System card (VRAM/RAM/disk + model load/unload); its JS was
+    MISSING from the dashboard template entirely (lost in the history
+    split — the card could never work; root cause of the stuck
+    "checking model…" state). The Runtime tab is a first-class lane
+    now: Run buttons for Lighthouse/axe-core on the runtime page,
+    results from runtime-only runs AND from full scans that included
+    runtime tools.
+  * Internal: the xalgorix name is dropped from the public log and the
+    development notes (Philip's call after a mixed external
+    experience); the underlying GUI/progress decisions stay documented.
+
 Added — dashboard UX round 2 (from the user's live RC test):
 
   * **Scan progress is alive**: the running tool shows a spinner +
@@ -252,7 +268,7 @@ Validation:
 
 ## 0.3.40 - 2026-12-16
 
-Added — **live scan progress** (the xalgorix-style per-tool animation):
+Added — **live scan progress** (per-tool progress animation):
 
   * The runner emits progress events: the plan up front, then one event
     per finished tool — in sequential AND parallel mode (as_completed

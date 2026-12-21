@@ -604,29 +604,37 @@ def test_tool_row_carries_metrics(tmp_path: Path):
 
 
 def test_dashboard_renders_runtime_section_for_runtime_tools(tmp_path: Path):
+    """Lane separation: the findings dashboard has NO runtime section —
+    runtime results (from a runtime-only run AND from a full scan that
+    included runtime tools) live on the runtime page."""
     from types import SimpleNamespace
 
-    from polycheck.history import snapshot_history
+    from polycheck.history import generate_dashboard, generate_runtime_page, snapshot_history
 
     (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
     results = [
         SimpleNamespace(tool="ruff", status="ok", finding_count=0,
                         duration_sec=0.1, metrics=None),
-        SimpleNamespace(tool="lighthouse", status="ok", finding_count=10,
+        SimpleNamespace(tool="lighthouse", status="ok", findings=[1, 2, 3, 4, 5],
                         duration_sec=8.0,
                         metrics={"score_performance": 0.99,
                                  "score_accessibility": 0.44}),
-        SimpleNamespace(tool="axe-core", status="ok", finding_count=6,
+        SimpleNamespace(tool="axe-core", status="ok", findings=[1, 2, 3, 4, 5, 6],
                         duration_sec=3.0, metrics={"violations": 6}),
     ]
     snapshot_history(tmp_path, [], results, None, "deep", repo="web",
                      repo_path=str(tmp_path))
     html = generate_dashboard(tmp_path, project="web").read_text(encoding="utf-8")
-    assert "Runtime" in html
-    assert "Lighthouse" in html
-    assert "axe-core" in html
-    assert "0.99" in html and "0.44" in html   # card summaries
-    assert 'id="runruntime-lighthouse"' in html  # per-card Run buttons
+    assert 'id="runruntime-lighthouse"' not in html
+    assert "Runtime</h2>" not in html    # no runtime section on findings
+    assert 'class="rtsum"' not in html
+
+    rtp = generate_runtime_page(tmp_path, project="web").read_text(
+        encoding="utf-8")
+    assert "Lighthouse" in rtp and "axe-core" in rtp
+    assert "0.99" in rtp and "0.44" in rtp   # card summaries from the scan
+    assert 'id="runruntime-lighthouse"' in rtp  # per-card Run buttons
+    assert "5 findings" in rtp
 
 
 def test_dashboard_has_no_runtime_section_for_static_repos(tmp_path: Path):
@@ -637,10 +645,11 @@ def test_dashboard_has_no_runtime_section_for_static_repos(tmp_path: Path):
     assert "Runtime" not in html.split("Findings")[0] or "runruntime" not in html
 
 
-def test_dashboard_renders_review_teaser_with_link(tmp_path: Path):
-    """The lanes pattern: the findings dashboard shows a compact LLM
-    Review teaser with a link into the dedicated review view."""
-    from polycheck.history import snapshot_history
+def test_dashboard_has_no_review_teaser_lanes_pattern(tmp_path: Path):
+    """The lanes pattern, complete: the findings dashboard shows only
+    findings — review history lives on review.html, reachable via the
+    lane tab."""
+    from polycheck.history import generate_dashboard, generate_review_page, snapshot_history
     from polycheck.review import save_review
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
@@ -653,10 +662,12 @@ def test_dashboard_renders_review_teaser_with_link(tmp_path: Path):
                                {"category": "docs", "title": "Update README",
                                 "detail": "stale claim", "priority": "high"}]})
     html = generate_dashboard(tmp_path, project="py").read_text(encoding="utf-8")
-    assert "LLM Review" in html
-    assert "Update README" in html
-    assert 'href="review.html"' in html   # lane link into the review view
-    assert 'id="rvrun"' not in html       # the form lives on review.html now
+    assert "Update README" not in html          # teaser gone from findings
+    assert 'href="review.html"' in html         # lane tab still links there
+    assert 'id="rvrun"' not in html             # the form lives on review.html
+    review = generate_review_page(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    assert "Update README" in review            # history on the review view
 
 
 def test_review_page_local_first_with_dive_default(tmp_path: Path):
@@ -859,4 +870,4 @@ def test_runtime_page_empty_state(tmp_path: Path):
 
     html = generate_runtime_page(tmp_path, project="py").read_text(
         encoding="utf-8")
-    assert "no runtime results yet" in html
+    assert "no runtime results recorded" in html
