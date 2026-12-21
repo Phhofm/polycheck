@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from polycheck.finding import Category, Finding, Severity
 from polycheck.history import (
     _triage_prompt,
@@ -871,3 +873,86 @@ def test_runtime_page_empty_state(tmp_path: Path):
     html = generate_runtime_page(tmp_path, project="py").read_text(
         encoding="utf-8")
     assert "no runtime results recorded" in html
+
+
+def _js_blocks(html: str) -> list:
+    """Executable <script> blocks of a generated page — JSON payload
+    blocks (type=application/json) are data, not JavaScript."""
+    from html.parser import HTMLParser
+
+    class _P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.blocks = []
+            self.cur = None
+            self.kind = None
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "script":
+                self.kind = dict(attrs).get("type", "js")
+                self.cur = []
+
+        def handle_endtag(self, tag):
+            if tag == "script" and self.cur is not None:
+                if self.kind == "js":
+                    self.blocks.append("".join(self.cur))
+                self.cur = None
+
+        def handle_data(self, data):
+            if self.cur is not None:
+                self.cur.append(data)
+
+    p = _P()
+    p.feed(html)
+    return p.blocks
+
+
+def test_generated_lane_pages_ship_valid_javascript(tmp_path: Path):
+    """Every generated page's real JS must parse — the history split
+    once lost the dashboard's system-card JS entirely and shipped an
+    invalid template; a syntax-level guard makes that class of loss
+    impossible to miss (node --check per lane page)."""
+    import shutil
+    import subprocess
+
+    from polycheck.history import (
+        generate_dashboard,
+        generate_projects_index,
+        generate_review_page,
+        generate_runtime_page,
+        snapshot_history,
+    )
+    from polycheck.review import save_review
+
+    if not shutil.which("node"):
+        pytest.skip("node not on PATH")
+    report_dir = tmp_path / "proj"
+    report_dir.mkdir()
+    (report_dir / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    (report_dir / "index.html").write_text("<h1>demo</h1>", encoding="utf-8")
+    snapshot_history(report_dir, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(report_dir))
+    snapshot_history(report_dir, [], [_runtime_result(
+        "lighthouse", 4, {"score_performance": 1})], None,
+        profile="deep", repo="py")
+    save_review(report_dir, {"model": "m", "status": "ok", "parse_ok": True,
+                             "mode": "dive", "files_read": 2,
+                             "suggestions": [
+                                 {"category": "docs", "title": "t",
+                                  "detail": "d", "priority": "low"}]})
+    pages = {
+        "dashboard": generate_dashboard(report_dir, project="py"),
+        "review": generate_review_page(report_dir, project="py"),
+        "runtime": generate_runtime_page(report_dir, project="py"),
+        "projects-index": generate_projects_index(tmp_path),
+    }
+    for name, path in pages.items():
+        assert path is not None, name
+        blocks = _js_blocks(path.read_text(encoding="utf-8"))
+        assert blocks, f"{name}: no executable JS found"
+        js_file = path.parent / f".{name}-jscheck.js"
+        js_file.write_text("\n;\n".join(blocks), encoding="utf-8")
+        proc = subprocess.run(["node", "--check", str(js_file)],
+                              capture_output=True, text=True)
+        js_file.unlink()
+        assert proc.returncode == 0, f"{name}: invalid JS — {proc.stderr[:300]}"
