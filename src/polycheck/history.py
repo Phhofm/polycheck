@@ -134,7 +134,9 @@ def snapshot_history(
     (history_dir / f"{ts}.json").write_text(
         json.dumps(snap, ensure_ascii=False), encoding="utf-8"
     )
-    entry = _index_entry(report_dir, snap, by_sev, repo, repo_path)
+    entry = _index_entry(
+        report_dir, snap, by_sev, repo, repo_path,
+        index_file=None if lane == "static" else index_file)
     entry["lane"] = lane
     if lane == "runtime":
         entry["file"] = f"runtime-history/{ts}.json"
@@ -163,11 +165,15 @@ def load_runtime_index(report_dir: Path) -> list[dict]:
 def _index_entry(
     report_dir: Path, snap: dict, by_sev: Counter,
     repo: str, repo_path: str,
+    index_file: Path | None = None,
 ) -> dict:
-    """The scan-index row for a fresh snapshot (delta vs the previous)."""
-    index = load_index(report_dir)
-    prev_total = index[-1]["total"] if index else 0
-    prev_findings = _entry_findings(report_dir, index[-1]) if index else []
+    """The scan-index row for a fresh snapshot (delta vs the previous
+    entry of the SAME lane — runtime snapshots never delta against the
+    static index)."""
+    prev_index = (load_index(report_dir) if index_file is None
+                  else _load_index_file(report_dir, index_file))
+    prev_total = prev_index[-1]["total"] if prev_index else 0
+    prev_findings = _entry_findings(report_dir, prev_index[-1]) if prev_index else []
     new, fixed = delta_content_keys(snap["findings"], prev_findings)
     return {
         "ts": snap["ts"],
@@ -190,6 +196,13 @@ def _index_entry(
 
 def load_index(report_dir: Path) -> list[dict]:
     idx = Path(report_dir) / SCAN_INDEX_FILENAME
+    if not idx.exists():
+        return []
+    return json.loads(idx.read_text(encoding="utf-8"))
+
+
+def _load_index_file(report_dir: Path, index_file: Path) -> list[dict]:
+    idx = Path(report_dir) / index_file
     if not idx.exists():
         return []
     return json.loads(idx.read_text(encoding="utf-8"))

@@ -403,12 +403,13 @@ repo ─▶ detect (languages, manifests, subpackages)
 
 ## MCP Server Reference
 
-`polycheck` exposes a deliberately slim MCP surface (two tools + five resources) following [Code Mode](https://blog.cloudflare.com/code-mode/) guidance:
+`polycheck` exposes a deliberately slim MCP surface (three tools + five resources) following [Code Mode](https://blog.cloudflare.com/code-mode/) guidance:
 
 | Tool | Description |
 |------|-------------|
 | `polycheck.run` | Guided workflow: dependency check, optional install approval, scan, reports, coverage metadata, optional `diff: true`, and next action. Emits MCP progress notifications. |
 | `polycheck.audit_run` | Low-level scan primitive: report paths, dependency context, and one-line summary. |
+| `polycheck.doctor` | Read-only readiness check: installed analyzers, system prerequisites (Docker for sonarless), and a per-profile install plan. |
 
 | Resource | Description |
 |----------|-------------|

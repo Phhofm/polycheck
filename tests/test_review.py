@@ -382,3 +382,23 @@ def test_finalize_review_wires_all_layers(tmp_path: Path, monkeypatch):
     assert [s["title"] for s in out["suggestions"]] == ["a"]
     assert out["review_score"]["score"] > 0
     assert out["validation"]["confirmed"] == 1
+
+
+def test_chat_forwards_extra_body_to_the_payload(monkeypatch):
+    """chat_template_kwargs passthrough — thinking models on local
+    llama.cpp answer with empty content unless thinking is disabled
+    (Mellum2.1, live 2026-12-21)."""
+    import polycheck.llm as llm_mod
+
+    captured = {}
+
+    def fake_chat_messages(base_url, model, api_key, messages,
+                           timeout=300.0, temperature=0.2, extra_body=None):
+        captured["payload_extra"] = extra_body
+        return {"content": "{}"}
+
+    monkeypatch.setattr(llm_mod, "chat_messages", fake_chat_messages)
+    llm_mod.chat("http://127.0.0.1:8139/v1", "m", "", "s", "u",
+                 extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+    assert captured["payload_extra"] == {"chat_template_kwargs":
+                                         {"enable_thinking": False}}

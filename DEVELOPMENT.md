@@ -377,6 +377,64 @@ with precise anchors. 551 tests green.
 Verdict: ACCEPTED — the review output is now mechanically quality-
 gated; hallucinated citations are dropped before a human sees them.
 
+## E6: the review lane was CPU-only the whole time — CUDA lib path (2026-12-21)
+
+The "Qwen4 too slow" hypothesis (6.2 tok/s decode, warm dive ~13 min)
+had a mundane root cause: the unsloth llama.cpp build ships
+libggml-cuda.so, but its CUDA-13 runtime deps (libcudart.so.13,
+libcublas.so.13) were never on the loader path — `--list-devices`
+reported none and EVERY local inference ran pure CPU. The "12 GB
+VRAM / attention on GPU" story in earlier notes was aspirational, not
+real. Fix: LD_LIBRARY_PATH=/usr/local/lib/ollama/cuda_v13 (or any dir
+with libcudart.so.13). The auto-start now detects and injects it
+(review.local.ld_library_path overrides), guard-tested.
+
+Measured (same prompt, 400 completion tokens, thinking disabled):
+  * Qwen4-35B-A3B UD-Q4_K_XL: 6.2 tok/s (CPU-only) → **25.7 tok/s**
+    with CUDA (4.1×; attention + KV on GPU ~7.5 GB, experts on CPU
+    as designed). Warm dive estimate: ~13 min → ~4 min.
+  * Mellum2.1-12B-A2.5B Q4_K_M (full model on GPU, 9.5 GB):
+    8.1 tok/s CPU-only → **193 tok/s** (24×, 98 % GPU util).
+E6's planned --n-cpu-moe/--moe-cache-mib sweep is DEFERRED: with CUDA
+working, the placement flags optimize from 25.7 upward only if the
+4× speedup still feels slow. VERDICT: the lib path was the fix.
+
+Related environment repair: Qwen4 shard 2 was a dangling symlink into
+the deleted HF cache (the 2026-12-21 "bf-cache cleanup" note was wrong
+— the server "using the plain model dir" kept shard 2 alive only via
+its open mmap handle). Both shards are now real files under
+/media/phhofm/SSD/models/Qwen4-35B-A3B-UD-Q4_K_XL/ (36.2 GB total);
+Mellum2.1 Q4_K_M lives at /media/phhofm/SSD/models/mellum21/ (8.07 GB).
+
+## E7: review-model bake-off (2026-12-21, bundle mode + partial dive)
+
+Same repo (polycheck itself), same prompt, candidates over OpenRouter
++ local. Bundle-mode results (score = scripted evidence score,
+val = validation pass confirmed/rejected/uncertain):
+  * qwen4-35b-a3b (remote): 10 sugg, score 98, val 2C/2R/8U — WINNER:
+    specific, found 2 real bugs independently (runtime-lane delta vs
+    static index — fixed with regression test; MCP tool count docs
+    drift — fixed).
+  * muse-glimmer-1.5: 13 sugg, score 48 — sharp (independently found
+    the same delta bug + docs drift) but weak evidence discipline.
+  * nemotron-3-nano-omni-30b-a3b-reasoning:free: 14 sugg, score 100,
+    val 14C/1R — self-validation bias caveat (its own model judged it);
+    content included already-shipped work → shallow read.
+  * inkling-2-mini: 15 sugg, score 98, val 1C/14U — safe, generic.
+  * nemotron-3-nano-30b-a3b: 3 sugg, val 3C/6R — weak, mostly rejected.
+  * mellum2.1-12b (local, full GPU): bundle 1 sugg (a stale-state
+    claim — runtime lane separation shipped hours earlier); dive read
+    1 file and reported 0 suggestions. Speed spectacular (193 tok/s),
+    review quality NOT competitive yet.
+Method caveat (Philip's, correct): bundle ≠ dive. Remote dive re-runs
+were attempted; the qwen4 remote dive limped in recovery loops
+(cause unconfirmed — provider rate limits or turn timeouts) and was
+stopped; nemotron/inkling dives not completed. The dive-mode quality
+comparison remains OPEN.
+VERDICT: Qwen4-35B-A3B stays the review model; with the CUDA fix at
+25.7 tok/s the speed case for a model swap collapsed. Mellum stays a
+speed reference only until its quality improves.
+
 ## Self-test: polycheck on polycheck — deep scan + dive under GRPO contention (2026-12-21)
 
 The full session queue item 1+2: deep static self-scan (all 18

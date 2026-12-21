@@ -121,15 +121,18 @@ def chat_messages(base_url: str, model: str, api_key: str, messages: list,
 
 
 def chat(base_url: str, model: str, api_key: str, system: str, user: str,
-         timeout: float = 300.0, temperature: float = 0.2) -> str:
+         timeout: float = 300.0, temperature: float = 0.2,
+         extra_body: dict | None = None) -> str:
     """One chat completion; returns the assistant message content.
     Retries retriable failures (429/5xx/unreachable) with backoff, then
     surfaces the last error — a silent empty answer is forbidden.
     temperature is configurable per call: Qwen4's thinking mode wants
-    1.0 (vendor spec), triage-style calls want low temperature."""
+    1.0 (vendor spec), triage-style calls want low temperature.
+    extra_body passes provider-specific fields through (e.g.
+    chat_template_kwargs to disable thinking on local llama.cpp)."""
     result = chat_messages(
         base_url, model, api_key,
         [{"role": "system", "content": system},
          {"role": "user", "content": user}],
-        timeout=timeout, temperature=temperature)
+        timeout=timeout, temperature=temperature, extra_body=extra_body)
     return result["content"]

@@ -29,6 +29,9 @@ class _FakeAgent(http.server.BaseHTTPRequestHandler):
         # BaseHTTPRequestHandler stub: no request log noise in tests.
         pass
 
+    def do_GET(self):  # noqa: N802 — /models is the "server up" probe
+        self._reply({"data": [{"id": "fake-model"}]})
+
     def _reply(self, body: dict):
         raw = json.dumps(body).encode()
         self.send_response(200)
@@ -124,3 +127,33 @@ def test_dive_final_forced_when_budget_exhausted(endpoint, tmp_path: Path):
     review = DiveReview(_repo(tmp_path), tmp_path, endpoint, "m", max_turns=1)
     doc = review.run({})
     assert doc["parse_ok"] is True and doc["suggestions"]
+
+
+def test_ensure_local_server_respects_base_url_override(endpoint):
+    """--base-url wins over review.local.base_url: a live server at the
+    CLI-provided endpoint is left alone (bug found 2026-12-21 — the CLI
+    checked the config's stale endpoint and spawned a second server)."""
+    from polycheck.review_dive import ensure_local_server
+
+    base_url, stop_fn, pid = ensure_local_server(
+        {"base_url": "http://127.0.0.1:9", "port": 9},
+        base_url_override=endpoint)
+    assert base_url == endpoint
+    assert stop_fn is None and pid is None
+
+
+def test_cuda_lib_path_detects_the_cuda13_runtime(tmp_path, monkeypatch):
+    """The llama.cpp CUDA backend needs libcudart.so.13 on the loader
+    path — without it the review lane silently ran CPU-only for days
+    (found live 2026-12-21). The auto-start must detect and inject a
+    working lib dir; config can pin one via review.local.ld_library_path."""
+    import polycheck.review_dive as rd
+
+    fake = tmp_path / "cuda_v13"
+    fake.mkdir()
+    (fake / "libcudart.so.13").write_text("", encoding="utf-8")
+    monkeypatch.setattr(rd, "_CUDA_LIB_DIRS", (str(fake),))
+    assert rd._cuda_lib_path({}) == str(fake)
+    assert rd._cuda_lib_path({"ld_library_path": "/nonexistent"}) == str(fake)
+    monkeypatch.setattr(rd, "_CUDA_LIB_DIRS", ())
+    assert rd._cuda_lib_path({}) is None

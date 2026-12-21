@@ -956,3 +956,30 @@ def test_generated_lane_pages_ship_valid_javascript(tmp_path: Path):
                               capture_output=True, text=True)
         js_file.unlink()
         assert proc.returncode == 0, f"{name}: invalid JS — {proc.stderr[:300]}"
+
+
+def test_runtime_delta_compares_against_previous_runtime_scan(tmp_path: Path):
+    """The runtime lane's delta runs against the previous RUNTIME scan,
+    never against the static index (bug found independently by two
+    bake-off models on 2026-12-21)."""
+    from polycheck.history import load_runtime_index, snapshot_history
+
+    # static scan: finding A
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff", "ok", 1)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    # runtime scan 1: finding B (lighthouse)
+    snapshot_history(tmp_path, [_finding("lighthouse", "select-name")],
+                     [_runtime_result("lighthouse", 1)], None,
+                     "deep", repo="py")
+    # runtime scan 2: finding B again — identical fingerprint
+    snapshot_history(tmp_path, [_finding("lighthouse", "select-name")],
+                     [_runtime_result("lighthouse", 1)], None,
+                     "deep", repo="py")
+
+    runtime = load_runtime_index(tmp_path)
+    second = runtime[-1]
+    assert second["new"] == 0, (
+        f"runtime delta must compare against the previous runtime scan, "
+        f"got new={second['new']} (compared against the static index)")
+    assert second["fixed"] == 0

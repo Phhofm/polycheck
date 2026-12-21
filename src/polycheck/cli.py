@@ -848,7 +848,7 @@ def review(
                           "or --flags.[/red]")
             raise typer.Exit(code=2)
         base_url_val, stop_server, server_pid = ensure_local_server(
-            rcfg.get("local") or {})
+            rcfg.get("local") or {}, base_url_override=base_url_val)
         # keep-warm policy: the model stays loaded after the review —
         # unloading is an explicit dashboard action. review.local
         # .stop_after=true restores the auto-unload.
@@ -891,8 +891,17 @@ def review(
     temperature = float(rcfg.get("temperature", 0.2))
     with console.status(f"[bold]reviewing via {model_val}…", spinner="dots"):
         try:
+            # thinking models on local llama.cpp burn the completion
+            # budget inside reasoning tokens — the content comes back
+            # empty (Mellum2.1, live 2026-12-21). Disable thinking on
+            # local endpoints; remote providers keep their defaults.
+            local_llm = str(base_url_val).startswith(
+                ("http://127.0.0.1", "http://localhost"))
             raw = chat(str(base_url_val), str(model_val), api_key, system, user,
-                       temperature=temperature)
+                       temperature=temperature,
+                       extra_body=({"chat_template_kwargs":
+                                    {"enable_thinking": False}}
+                                   if local_llm else None))
         except RuntimeError as exc:
             console.print(f"[red]review failed: {exc}[/red]")
             raise typer.Exit(code=2) from exc

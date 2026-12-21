@@ -16,6 +16,7 @@ the model is then asked to emit its best answer from what it has seen.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.error
@@ -55,20 +56,41 @@ _LOCAL_SERVER_BIN = Path.home() / ".unsloth" / "llama.cpp" / "llama-server"
 _LOCAL_MODEL = Path("/media/phhofm/SSD/models/Qwen4-35B-A3B-UD-Q4_K_XL/"
                     "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
 
+_CUDA_LIB_DIRS = ("/usr/local/lib/ollama/cuda_v13", "/usr/local/cuda/lib64")
 
-def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None,
-                                            int | None]:
+
+def _cuda_lib_path(local: dict) -> str | None:
+    """A directory that makes llama.cpp's CUDA backend loadable.
+
+    Without libcudart.so.13 on the loader path libggml-cuda fails to
+    init, --list-devices reports none, and the whole review lane
+    silently runs CPU-only (found live 2026-12-21: decode 6.2 tok/s
+    CPU-only vs 25.7 tok/s once the path was set). Configurable via
+    review.local.ld_library_path; the known locations are probed
+    otherwise."""
+    configured = str((local or {}).get("ld_library_path", "") or "").strip()
+    candidates = ([configured] if configured else []) + list(_CUDA_LIB_DIRS)
+    for d in candidates:
+        if d and Path(d, "libcudart.so.13").exists():
+            return d
+    return None
+
+
+def ensure_local_server(cfg: dict, base_url_override: str | None = None
+                        ) -> tuple[str, Callable[[], None] | None, int | None]:
     """Return (base_url, stop_fn). If a server already answers on the
     configured port it is LEFT ALONE (stop_fn None — never kill what
     you didn't start); otherwise llama-server is spawned with the
     Phase-B recipe and polled until /health answers. The stop_fn
     terminates the spawned process: after the review the VRAM/RAM is
-    free again."""
+    free again. base_url_override (the CLI's --base-url) wins over the
+    config: when it answers, that server is used as-is."""
     import subprocess
 
     local = cfg or {}
     port = int(local.get("port", 8138))
-    base_url = str(local.get("base_url", f"http://127.0.0.1:{port}/v1"))
+    base_url = base_url_override or str(
+        local.get("base_url", f"http://127.0.0.1:{port}/v1"))
     try:
         with urllib.request.urlopen(f"{base_url.rstrip('/')}/models",
                                     timeout=3):
@@ -89,7 +111,15 @@ def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None,
         "-ngl", "99", "--override-tensor", "exps=CPU",
         "--jinja", "--alias", "qwen4-local",
     ]
-    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
+    lib_path = _cuda_lib_path(local)
+    env = None
+    if lib_path:
+        env = {**os.environ,
+               "LD_LIBRARY_PATH": (lib_path + ":"
+                                   + os.environ["LD_LIBRARY_PATH"]
+                                   if os.environ.get("LD_LIBRARY_PATH")
+                                   else lib_path)}
+    proc = subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     deadline = time.time() + float(local.get("load_timeout_s", 420))
     while time.time() < deadline:
