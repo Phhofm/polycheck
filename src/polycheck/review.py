@@ -20,6 +20,7 @@ worst finding the dashboard could produce).
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -271,7 +272,9 @@ def _signatures(repo: Path, per_file_cap: int = 15,
 
     if not npm_bin_available("ast-grep"):
         return {}
-    rules = Path(tempfile.mkstemp(suffix=".yaml")[1])
+    fd, rules_name = tempfile.mkstemp(suffix=".yaml")
+    os.close(fd)
+    rules = Path(rules_name)
     rules.write_text(_SIG_RULES, encoding="utf-8")
     try:
         proc = subprocess.run(
