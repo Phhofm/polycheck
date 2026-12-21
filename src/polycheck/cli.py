@@ -789,6 +789,7 @@ def review(
         REVIEW_INDEX_FILENAME,
         build_bundle,
         build_messages,
+        finalize_review,
         load_reviews,
         parse_suggestions,
         save_review,
@@ -832,7 +833,7 @@ def review(
         return
 
     if dive:
-        from .review import load_reviews
+        from .review import finalize_review, load_reviews
         from .review_dive import DiveReview, ensure_local_server
 
         base_url_val = base_url_val or rcfg.get("base_url")
@@ -858,6 +859,9 @@ def review(
                 server_pid=server_pid)
             doc = dive_review.run(bundle)
             doc["base_url"] = str(base_url_val)
+            review_api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY", "")
+            doc = finalize_review(doc, repo, bundle, str(base_url_val),
+                                  str(model_val), review_api_key)
             save_review(report_path, doc)
             console.print(
                 f"[green]dive review saved:[/green] {len(doc['suggestions'])} "
@@ -899,6 +903,8 @@ def review(
         "bundle_chars": bundle["stats"]["chars"],
         "raw": raw if not parse_ok else None,
     }
+    doc = finalize_review(doc, repo, bundle, str(base_url_val), str(model_val),
+                          api_key)
     out = save_review(report_path, doc)
     console.print(f"[green]review saved:[/green] {len(suggestions)} suggestions "
                   f"({'parsed' if parse_ok else 'RAW — model ignored the JSON contract'})"

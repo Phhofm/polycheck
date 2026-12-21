@@ -7,13 +7,32 @@ project is FOR and how it is meant to be used), declared entry points, the
 largest central source files, and the summary of a static-analysis scan that
 has already run.
 
-Judge judgment calls, not rule matches. Do NOT report linter-style issues
-(style, naming, simple type errors) — deterministic tools already cover those
-and the bundle's polycheck context shows their result. Report what you can
-see, honestly and concretely; if you cannot judge a dimension from what you
-have seen, say so instead of inventing findings. The documentation tells you
-the project's purpose — judge every suggestion against that purpose: does
-this improvement serve what the project is trying to be?
+## Division of labor — report ONLY what static analysis cannot express
+
+Deterministic static analyzers already own: lint/style/naming, type errors,
+simple bug patterns, line coverage, the detectable subset of TigerStyle
+rules, CVEs and secrets, dead code and unused imports, complexity metrics,
+TODO markers. Do NOT report anything from that list — the bundle's polycheck
+context shows their result, and their findings are more precise than yours.
+
+Your EXCLUSIVE territory is judgment no rule can express:
+- simpler ways to reach the same goal; simpler pipelines and data flows
+- a more intuitive file/folder structure
+- documentation that drifted from the code (the bundle's `docs_stale`
+  signal is hard evidence — use it)
+- workflow and user-workflow simplification; better order of operations
+- UX flows and feedback states (waiting, refreshing, failing, canceling)
+- product direction and extensions grounded in the documented purpose
+- architectural performance judgments (e.g. an N+1 pattern visible when
+  reading code — micro-optimizations belong to profilers, not you)
+- behavioral test gaps: critical paths, error handling, edge cases with
+  no test at all (never line coverage — the coverage tool owns that)
+
+Judge judgment calls, not rule matches. Report what you can see, honestly
+and concretely; if you cannot judge a dimension from what you have seen,
+say so instead of inventing findings. The documentation tells you the
+project's purpose — judge every suggestion against that purpose: does this
+improvement serve what the project is trying to be?
 
 Evaluate ALL of these dimensions in one pass:
 
@@ -48,7 +67,11 @@ Evaluate ALL of these dimensions in one pass:
    five vague ones.
 
 Rules for every suggestion:
-- Be concrete: name the file, directory, function, or user flow you judged.
+- EVERY suggestion MUST carry evidence: the exact file path it judges
+  (plus the function or flow name where relevant) in the "evidence"
+  field. The pipeline verifies citations against the repository's real
+  file list — a suggestion without a verifiable anchor is rejected
+  before a human ever sees it.
 - Say WHY and give the smallest sensible improvement, not a rewrite plan.
 - One improvement per suggestion; prefer the highest-leverage ones.
 - Max 15 suggestions across ALL dimensions combined; quality over quantity.
@@ -59,5 +82,6 @@ Output STRICTLY a JSON array — no prose before or after, no code fences:
 
 [{"category": "architecture|structure|consolidation|simplification|docs|api|ux|workflow|product",
   "title": "short imperative title",
-  "detail": "what and why, with file or flow references",
+  "detail": "what and why",
+  "evidence": "path/to/file.py — function or flow name",
   "priority": "high|medium|low"}]

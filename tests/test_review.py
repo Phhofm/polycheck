@@ -3,7 +3,9 @@ review history, and the CLI against a fake OpenAI-shaped endpoint."""
 
 from __future__ import annotations
 
+import http.server
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -154,7 +156,11 @@ def test_cli_review_end_to_end(tmp_path: Path, monkeypatch):
     index = load_reviews(tmp_path / "polycheck-reports")
     assert index[-1]["model"] == "test-model"
     doc = load_review(tmp_path / "polycheck-reports", index[-1]["ts"])
-    assert doc is not None and doc["suggestions"] == suggestions
+    assert doc is not None
+    assert [s["title"] for s in doc["suggestions"]] == ["Update README"]
+    # the validation endpoint was unreachable — the review degrades
+    # honestly (verified None), never losing findings
+    assert doc["validation"]["validated"] is False
 
 
 def test_cli_review_reports_endpoint_failure(tmp_path: Path, monkeypatch):
@@ -240,3 +246,137 @@ def test_bundle_signatures_empty_without_npx(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(base, "npm_bin_available", lambda name="": False)
     bundle = build_bundle(_repo(tmp_path), None, None)
     assert bundle["signatures"] == {}
+
+
+def test_check_citations_filters_hallucinated_paths(tmp_path: Path):
+    from polycheck.review import check_citations
+
+    known = {"src/polycheck/history.py", "README.md"}
+    suggestions = [
+        {"title": "Split history", "detail": "src/polycheck/history.py is huge",
+         "evidence": "src/polycheck/history.py"},
+        {"title": "Fix parser", "detail": "src/polycheck/nonexistent.py has a bug",
+         "evidence": ""},
+        {"title": "Add reporter", "detail": "a GitHub annotation reporter",
+         "evidence": ""},
+    ]
+    out = check_citations(suggestions, known)
+    assert out[0]["citation_ok"] is True
+    assert out[1]["citation_ok"] is False   # cited file does not exist
+    assert out[2]["citation_ok"] is None    # no file claim (product idea)
+
+
+def test_validate_with_llm_drops_rejected(tmp_path: Path):
+    import http.server
+    import threading
+
+    verdicts = json.dumps([
+        {"index": 0, "verdict": "confirmed", "reason": "file is huge"},
+        {"index": 1, "verdict": "rejected", "reason": "file does not exist"},
+        {"index": 2, "verdict": "uncertain", "reason": "can't tell"},
+    ])
+
+    class FakeJudge(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            body = json.dumps({"choices": [
+                {"message": {"role": "assistant", "content": verdicts}}]})
+            raw = body.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeJudge)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    from polycheck.review import validate_with_llm
+
+    suggestions = [
+        {"title": "a", "detail": "d", "evidence": "app.py"},
+        {"title": "b", "detail": "d", "evidence": "ghost.py"},
+        {"title": "c", "detail": "d", "evidence": ""},
+    ]
+    kept, stats = validate_with_llm(
+        f"http://127.0.0.1:{port}/v1", "m", "k", suggestions, tmp_path)
+    assert stats["validated"] is True and stats["rejected"] == 1
+    assert [s["title"] for s in kept] == ["a", "c"]
+    assert kept[0]["verified"] is True and kept[1]["verified"] is None
+
+
+def test_validate_with_llm_degrades_honestly(tmp_path: Path, monkeypatch):
+    import polycheck.llm as llm_mod
+    from polycheck import review as review_mod
+
+    monkeypatch.setattr(llm_mod, "chat_messages",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("HTTP 503")))
+    suggestions = [{"title": "a", "detail": "d", "evidence": "app.py"}]
+    kept, stats = review_mod.validate_with_llm(
+        "http://127.0.0.1:9/v1", "m", "k", suggestions, tmp_path)
+    assert stats["validated"] is False
+    assert kept == suggestions and kept[0]["verified"] is None
+
+
+def test_review_score_deterministic():
+    from polycheck.review import review_score
+
+    suggestions = [
+        {"category": "architecture", "citation_ok": True, "verified": True},
+        {"category": "ux", "citation_ok": True, "verified": True},
+        {"category": "docs", "citation_ok": False, "verified": None},
+    ]
+    score = review_score(suggestions, {"validated": True})
+    assert score["n"] == 3
+    # evidence 2/3 = 0.67, verified 2/2 = 1.0, coverage 3/9 = 0.33
+    assert score["evidence_ratio"] == 0.67
+    assert score["verified_ratio"] == 1.0
+    expected = round(100 * (0.5 * 1.0 + 0.3 * 0.67 + 0.2 * 0.33))
+    assert score["score"] == expected
+
+
+def test_finalize_review_wires_all_layers(tmp_path: Path, monkeypatch):
+    """The full post-process: citation check → LLM validation → score,
+    all wired by finalize_review."""
+    from polycheck.review import finalize_review
+
+    repo = tmp_path
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    bundle = {"file_meta": [{"path": "app.py"}], "tree": ["app.py"]}
+    verdicts = json.dumps([
+        {"index": 0, "verdict": "confirmed", "reason": "real"},
+        {"index": 1, "verdict": "rejected", "reason": "ghost file"},
+    ])
+
+    class FakeJudge(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            body = json.dumps({"choices": [
+                {"message": {"role": "assistant", "content": verdicts}}]})
+            raw = body.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeJudge)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    doc = {"suggestions": [
+        {"category": "architecture", "title": "a", "detail": "d",
+         "evidence": "app.py", "priority": "high"},
+        {"category": "ux", "title": "b", "detail": "d",
+         "evidence": "ghost.py", "priority": "low"}]}
+    out = finalize_review(doc, repo, bundle,
+                          f"http://127.0.0.1:{port}/v1", "m", "k")
+    assert [s["title"] for s in out["suggestions"]] == ["a"]
+    assert out["review_score"]["score"] > 0
+    assert out["validation"]["confirmed"] == 1

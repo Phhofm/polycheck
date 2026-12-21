@@ -354,6 +354,154 @@ def _scan_context(snapshot: dict | None) -> dict | None:
     }
 
 
+_CITATION_RE = re.compile(
+    r"[\w./-]+\.(?:py|ts|tsx|js|mjs|cjs|jsx|rs|go|java|md|toml|ya?ml|json)")
+
+
+def check_citations(suggestions: list[dict],
+                    known_paths: set[str]) -> list[dict]:
+    """Deterministic hallucination filter, stage 1: every suggestion's
+    evidence/detail must cite at least one file that exists in the
+    scanned repo. Adds ``citation_ok`` (True/False/None — None when no
+    citation was expected, e.g. a product idea)."""
+    for s in suggestions:
+        hay = " ".join([str(s.get("evidence") or ""),
+                        str(s.get("detail") or ""),
+                        str(s.get("title") or "")])
+        cited = {m.group(0).lstrip("./") for m in _CITATION_RE.finditer(hay)}
+        if not cited:
+            s["citation_ok"] = None  # no file claim — e.g. a product idea
+            continue
+        hit = any(c in known_paths or any(p.endswith("/" + c) for p in known_paths)
+                  for c in cited)
+        s["citation_ok"] = hit
+    return suggestions
+
+
+def validate_with_llm(base_url: str, model: str, api_key: str,
+                      suggestions: list[dict], repo: Path,
+                      timeout: float = 300.0) -> tuple[list[dict], dict]:
+    """Stage 2 (RepoAudit-style): a second, short LLM pass checks each
+    suggestion against the cited file's real content. Returns
+    (suggestions, stats); verified suggestions carry ``verified: True``
+    and a one-line reason, rejected ones are DROPPED, uncertain ones
+    stay with ``verified: None``. If the validation call itself fails,
+    every suggestion stays with verified None — the review degrades
+    honestly instead of losing its findings."""
+    from .llm import chat_messages
+
+    cited_paths: list[str] = []
+    for s in suggestions:
+        hay = " ".join([str(s.get("evidence") or ""),
+                        str(s.get("detail") or "")])
+        for m in _CITATION_RE.finditer(hay):
+            rel = m.group(0).lstrip("./")
+            if rel not in cited_paths:
+                cited_paths.append(rel)
+    context_parts: list[str] = []
+    for rel in cited_paths[:8]:
+        path = repo / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        context_parts.append(f"--- {rel} ---\n{text[:4000]}")
+    context = "\n\n".join(context_parts) or "(cited files not readable)"
+    system = (
+        "You are a verification judge. For each suggestion below, check "
+        "whether the cited file's actual content supports the claim. "
+        "Reply ONLY with JSON: "
+        '[{"index": 0, "verdict": "confirmed|rejected|uncertain", '
+        '"reason": "one line"}]. Reject suggestions whose cited file does '
+        "not exist, whose claim contradicts the code, or that report "
+        "something a linter already covers.")
+    user = ("SUGGESTIONS:\n"
+            + json.dumps(suggestions, ensure_ascii=False, indent=1)
+            + "\n\nCITED FILE CONTENT:\n" + context)
+    try:
+        result = chat_messages(base_url, model, api_key,
+                               [{"role": "system", "content": system},
+                                {"role": "user", "content": user}],
+                               timeout=timeout, temperature=0.0)
+        verdicts = json.loads(result["content"].strip()
+                              .removeprefix("```json").removesuffix("```")
+                              .strip())
+        by_index = {int(v.get("index", -1)): v for v in verdicts
+                    if isinstance(v, dict)}
+    except (RuntimeError, json.JSONDecodeError, ValueError, TypeError):
+        for s in suggestions:
+            s["verified"] = None
+        return suggestions, {"validated": False, "confirmed": 0,
+                             "rejected": 0, "uncertain": len(suggestions)}
+    kept: list[dict] = []
+    confirmed = rejected = uncertain = 0
+    for i, s in enumerate(suggestions):
+        v = by_index.get(i)
+        verdict = (v or {}).get("verdict", "uncertain")
+        s["verified"] = {"confirmed": True, "rejected": False}.get(
+            verdict)
+        if v and v.get("reason"):
+            s["verification_reason"] = str(v["reason"])[:300]
+        if verdict == "rejected":
+            rejected += 1
+            continue
+        if verdict == "confirmed":
+            confirmed += 1
+        else:
+            uncertain += 1
+        kept.append(s)
+    return kept, {"validated": True, "confirmed": confirmed,
+                  "rejected": rejected, "uncertain": uncertain}
+
+
+def review_score(suggestions: list[dict],
+                 validation: dict | None) -> dict:
+    """Scripted quality score for an LLM review (smart-review pattern):
+    deterministic, documented, no model involved.
+    score = 100 × (0.5 × verified_ratio + 0.3 × evidence_ratio
+                   + 0.2 × category_coverage)"""
+    if not suggestions:
+        return {"score": 0, "evidence_ratio": 0.0, "verified_ratio": 0.0,
+                "category_coverage": 0.0, "n": 0}
+    n = len(suggestions)
+    with_evidence = sum(
+        1 for s in suggestions
+        if s.get("citation_ok") is True
+        or (s.get("evidence") and str(s["evidence"]).strip()))
+    evidence_ratio = with_evidence / n
+    verified = [s.get("verified") for s in suggestions
+                if s.get("verified") is not None]
+    verified_ratio = (sum(1 for v in verified if v is True) / len(verified)
+                      if verified else 0.0)
+    cats = {s.get("category") for s in suggestions}
+    category_coverage = len(cats) / 9.0
+    score = round(100 * (0.5 * verified_ratio + 0.3 * evidence_ratio
+                         + 0.2 * min(category_coverage, 1.0)))
+    return {"score": score, "evidence_ratio": round(evidence_ratio, 2),
+            "verified_ratio": round(verified_ratio, 2),
+            "category_coverage": round(min(category_coverage, 1.0), 2),
+            "n": n}
+
+
+def finalize_review(doc: dict, repo: Path, bundle: dict,
+                    base_url: str, model: str, api_key: str,
+                    validate: bool = True) -> dict:
+    """Post-process a fresh review: citation check, optional LLM
+    validation pass, scripted score. Mutates and returns the doc."""
+    known = {m["path"] for m in bundle.get("file_meta", [])}
+    known |= {t.rstrip("/") for t in bundle.get("tree", []) if t.endswith("/")}
+    suggestions = doc.get("suggestions") or []
+    check_citations(suggestions, known)
+    validation = None
+    if validate and suggestions:
+        kept, validation = validate_with_llm(
+            base_url, model, api_key, suggestions, repo)
+        doc["suggestions"] = kept
+        suggestions = kept
+    doc["validation"] = validation or {"validated": False}
+    doc["review_score"] = review_score(suggestions, validation)
+    return doc
+
+
 def _bundle_user_text(bundle: dict) -> str:
     """The user message: the bundle as compact JSON (the prompt's
     structure tells the model what to do with each part)."""

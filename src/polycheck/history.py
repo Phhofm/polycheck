@@ -681,11 +681,20 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
             items = ('<div class="rvitem dim">model output could not be '
                      'parsed as JSON — raw text kept below</div>'
                      f'<pre class="rvraw">{_esc(str(doc["raw"])[:2000])}</pre>')
+        score = doc.get("review_score") or {}
+        score_html = (f' · score {_esc(str(score.get("score", "?")))}/100'
+                      f' ({_esc(str(score.get("n", 0)))} verified-checked)'
+                      if score else "")
+        validation = doc.get("validation") or {}
+        val_html = (f' · {validation.get("confirmed", 0)} confirmed · '
+                    f'{validation.get("rejected", 0)} rejected'
+                    if validation.get("validated") else "")
         head = (f'<b>{_esc(str(entry.get("ts_display", ts)))}</b> '
                 f'<span class="dim">{_esc(str(entry.get("model", "?")))}'
                 + (f' · {_esc(str(doc.get("mode")))}' if doc.get("mode") else "")
                 + (f' · {_esc(str(doc.get("files_read", 0)))} files read'
-                   if doc.get("mode") == "dive" else "") + '</span>')
+                   if doc.get("mode") == "dive" else "")
+                + score_html + val_html + '</span>')
         cards.append(f'<div class="rtcard">{head}{items or ""}</div>')
     return "".join(cards) or (
         '<div class="dim">no reviews yet — judgment calls the static '
