@@ -90,9 +90,24 @@ def snapshot_history(
     repo: str = "",
     repo_path: str = "",
 ) -> dict:
-    """Append a snapshot + index entry; returns the index entry."""
+    """Append a snapshot + index entry; returns the index entry.
+
+    Lane split: a run whose tools are ALL runtime analyzers
+    (RUNTIME_TOOLS — a dashboard runtime "Run" button does exactly
+    that) records into runtime-index.json + runtime-history/ so it can
+    never displace the static findings dashboard's latest state."""
     report_dir = Path(report_dir)
-    history_dir = report_dir / "history"
+    results = list(results)
+    lane = ("runtime"
+            if results and all(r.tool in RUNTIME_TOOLS
+                               for r in results)
+            else "static")
+    if lane == "runtime":
+        history_dir = report_dir / "runtime-history"
+        index_file = report_dir / "runtime-index.json"
+    else:
+        history_dir = report_dir / "history"
+        index_file = report_dir / SCAN_INDEX_FILENAME
     history_dir.mkdir(parents=True, exist_ok=True)
     ts = _snapshot_ts(history_dir)
 
@@ -120,12 +135,29 @@ def snapshot_history(
         json.dumps(snap, ensure_ascii=False), encoding="utf-8"
     )
     entry = _index_entry(report_dir, snap, by_sev, repo, repo_path)
-    index = load_index(report_dir)
+    entry["lane"] = lane
+    if lane == "runtime":
+        entry["file"] = f"runtime-history/{ts}.json"
+    index = load_runtime_index(report_dir) if lane == "runtime" \
+        else load_index(report_dir)
     index.append(entry)
-    (report_dir / SCAN_INDEX_FILENAME).write_text(
+    index_file.write_text(
         json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return entry
+
+
+def load_runtime_index(report_dir: Path) -> list[dict]:
+    """The runtime lane's index (oldest first), tolerant of a missing
+    file — the runtime-history sibling of load_index."""
+    path = Path(report_dir) / "runtime-index.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        return []
 
 
 def _index_entry(
@@ -749,6 +781,108 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
         'analyzers cannot make</div>')
 
 
+_RUNTIME_PAGE_CSS = """
+:root{--bg:#141416;--card:#1b1b1e;--text:#e8e6e1;--muted:#a5a1a0;--dim:#6f6c6a;
+--line:#2c2c2f;--line-soft:#232326;--amber:#f5a623;--ok:#6fbf73;--crit:#e05252;
+--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sans:system-ui,sans-serif;
+--radius:10px}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--text);
+font-family:var(--sans);padding:0 28px 60px;max-width:1180px}
+header{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;
+border-bottom:1px solid var(--line)}
+.wordmark{font-weight:800;font-size:20px}
+.lanes{display:flex;gap:4px;margin-left:auto}
+.lane{font-size:12px;padding:4px 12px;border:1px solid var(--line);
+color:var(--muted);text-decoration:none}
+.lane.active{background:var(--amber);border-color:var(--amber);color:#0c0c0e;
+font-weight:700}
+h2{font-size:16px;margin:26px 0 10px}
+.rtcard{background:var(--card);border:1px solid var(--line);
+border-radius:var(--radius);padding:14px 16px;margin-bottom:12px}
+.rtsum{font-family:var(--mono);font-size:12px;color:var(--amber);margin-top:6px}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+td,th{border-bottom:1px solid var(--line-soft);padding:6px 10px;font-size:12.5px;
+text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:400;font-size:11px}
+.sev{font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:5px;
+border:1px solid var(--line)}
+.sev.CRITICAL,.sev.HIGH{color:var(--crit)}.sev.MEDIUM{color:var(--amber)}
+.sev.LOW,.sev.INFO{color:var(--muted)}
+.dim{color:var(--muted);font-size:12px}
+.mono{font-family:var(--mono);font-size:11px}
+"""
+
+
+def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
+    """The Runtime lane view (runtime.html): one card per runtime scan
+    (Lighthouse, axe-core), newest first — findings, category scores,
+    violation counts. The runtime scans never touch the findings
+    dashboard's data; this page is where they live."""
+    from .review import load_review  # noqa: F401 — parity with review page
+
+    report_dir = Path(report_dir)
+    index = load_runtime_index(report_dir)
+    cards: list[str] = []
+    for entry in reversed(index):
+        snap_file = report_dir / entry.get("file", "")
+        try:
+            snap = json.loads(snap_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        rows = "".join(
+            f'<tr><td><span class="sev {_esc(str(f.get("severity")))}">'
+            f'{_esc(str(f.get("severity")))}</span></td>'
+            f'<td class="mono">{_esc(str(f.get("tool")))} · '
+            f'{_esc(str(f.get("rule")))}</td>'
+            f'<td class="mono">{_esc(str(f.get("file") or ""))}:'
+            f'{_esc(str(f.get("line") or ""))}</td>'
+            f'<td>{_esc(str(f.get("message", "")))}</td></tr>'
+            for f in (snap.get("findings") or [])[:40])
+        tool_cards = []
+        for t in snap.get("tools") or []:
+            summary = _runtime_card_summary(t.get("name", ""), t.get("metrics"))
+            tool_cards.append(
+                f'<div><b>{_esc(_RUNTIME_LABELS.get(t.get("name", ""), t.get("name", "")))}</b> '
+                f'<span class="dim">{_esc(str(t.get("status", "")))} · '
+                f'{t.get("findings", 0)} findings</span>'
+                + (f'<div class="rtsum">{_esc(summary)}</div>' if summary else "")
+                + "</div>")
+        cards.append(
+            f'<div class="rtcard"><b>{_esc(str(entry.get("ts_display", entry.get("ts", ""))))}</b>'
+            + "".join(f'<div style="margin-top:8px">{c}</div>' for c in tool_cards)
+            + (f'<table><tr><th>sev</th><th>tool · rule</th><th>location</th>'
+               f'<th>message</th></tr>{rows}</table>' if rows else "")
+            + "</div>")
+    empty = ('<div class="rtcard dim">no runtime results yet — run Lighthouse '
+             'or axe-core from the findings dashboard\'s Runtime section, or '
+             'scan with <span class="mono">--tool lighthouse</span></div>'
+             if not cards else "")
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Runtime — {_esc(project) if project else "project"}</title>
+<style>{_RUNTIME_PAGE_CSS}</style></head>
+<body>
+<header><a class="lane" href="dashboard.html">← Findings</a>
+<span class="wordmark">polycheck</span>
+<span class="lane active" href="#">Runtime</span>
+<nav class="lanes">
+<a class="lane" href="dashboard.html">Findings</a>
+<a class="lane" href="review.html">LLM Review</a>
+</nav></header>
+<h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
+<p class="dim">Runtime scans audit the BUILT app (Lighthouse: Core Web Vitals
+and accessibility scores; axe-core: accessibility violations). They record
+here and never displace the static findings dashboard's history.</p>
+{empty}{"".join(cards)}
+</body></html>
+"""
+    out = report_dir / "runtime.html"
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
 def _review_teaser(report_dir: Path, run_enabled: bool) -> str:
     """Compact LLM Review card on the findings dashboard: the latest
     review's state plus the link into the dedicated review view. The
@@ -837,6 +971,7 @@ label{font-size:12.5px}
   <span class="lanes">
     <a class="lane" href="dashboard.html">Findings</a>
     <a class="lane active" href="review.html">LLM Review</a>
+    <a class="lane" href="runtime.html">Runtime</a>
   </span>
 </header>
 <h1>LLM Review — __TITLE__</h1>
@@ -1111,12 +1246,27 @@ def _runtime_card_summary(tool: str, metrics: dict | None) -> str:
     return " · ".join(parts)
 
 
-def _runtime_html(tools: list[dict], run_enabled: bool) -> str:
+def _runtime_html(tools: list[dict], run_enabled: bool, report_dir=None) -> str:
     """The Runtime section: cards for the runtime analyzers the scan
     ran, each with the last result summary and (serve mode) a Run
-    button. A repo whose scans never included a runtime tool sees
-    nothing — no dead UI on static repos."""
+    button. Runtime-only runs record in the runtime lane — their last
+    state merges in here so the Run buttons and summaries survive a
+    static-only latest snapshot. A repo whose scans never included a
+    runtime tool sees nothing — no dead UI on static repos."""
     rows = [t for t in tools if t.get("name") in RUNTIME_TOOLS]
+    if report_dir is not None:
+        seen = {t.get("name") for t in rows}
+        runtime_index = load_runtime_index(report_dir)
+        if runtime_index:
+            snap_file = report_dir / runtime_index[-1].get("file", "")
+            try:
+                snap = json.loads(snap_file.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                snap = {}
+            for t in snap.get("tools") or []:
+                if t.get("name") in RUNTIME_TOOLS and t.get("name") not in seen:
+                    rows.append(t)
+                    seen.add(t.get("name"))
     if not rows:
         return ""
     cards = []
@@ -1180,8 +1330,10 @@ def _chrome_ctx(
     run_enabled = bool(snap.get("repo_path")) and not historical
     return {
         "nested": nested,
+        "lane_prefix": "../../" if nested else "",
         "rescan_html": rescan_html,
-        "runtime_section": _runtime_html(snap.get("tools", []), run_enabled),
+        "runtime_section": _runtime_html(snap.get("tools", []), run_enabled,
+                                         report_dir=report_dir),
         "review_section": _review_teaser(report_dir, run_enabled),
         "back_html": back_html,
         "hist_banner": hist_banner,
@@ -1234,6 +1386,8 @@ def _write_dashboard(
 def _dashboard_doc(ctx: dict) -> str:
     """The dashboard HTML template; every value comes pre-computed in ctx."""
     back_html = ctx["back_html"]
+    lane_prefix = ctx["lane_prefix"]
+    nested = ctx["nested"]
     snap = ctx["snap"]
     project = ctx["project"]
     stepper = ctx["stepper"]
@@ -1411,9 +1565,9 @@ def _dashboard_doc(ctx: dict) -> str:
   <span class="ver">v{_esc(snap.get("polycheck_version", "?"))} · {_esc(snap["profile"])} profile</span>
   <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
   <nav class="lanes">
-    <a class="lane active" href="dashboard.html">Findings</a>
-    <a class="lane" href="review.html">LLM Review</a>
-    <a class="lane dim" href="#" title="runtime lane — web-app repos see cards in the Tools column">Runtime</a>
+    <a class="lane{' active' if not nested else ''}" href="{lane_prefix}dashboard.html">Findings</a>
+    <a class="lane" href="{lane_prefix}review.html">LLM Review</a>
+    <a class="lane dim" href="{lane_prefix}runtime.html" title="runtime lane — audits the built app (Lighthouse, axe-core); runs land here, never in the findings history">Runtime</a>
   </nav>
 </header>
 <div class="state">{stepper}</div>
@@ -1769,11 +1923,14 @@ def _project_entry(sub: Path) -> dict | None:
 def _project_cards(projects: list[dict]) -> str:
     """The index page's project cards."""
     return "\n".join(
+        f'<div class="cardwrap">'
         f'<a class="card" href="{_esc(p["dashboard"])}">'
         f'<div class="pname">{_esc(p["name"])}</div>'
         f'<div class="pmeta">last scan {_esc(p["last"])}</div>'
         f'<div class="pnum"><span class="crit">{p["crit"]}</span> crit · <span class="high">{p["high"]}</span> high · {p["total"]:,} total</div>'
         f'<div class="pnext">open dashboard →</div></a>'
+        f'<button type="button" class="pdel" data-name="{_esc(p["name"])}" '
+        f'title="Remove this project from the dashboard">×</button></div>'
         for p in projects
     )
 
@@ -1812,6 +1969,11 @@ def generate_projects_index(root: Path) -> Path | None:
   .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}}
   .card{{display:block;border:1px solid var(--line);padding:18px 20px;text-decoration:none;color:var(--text);background:#131316}}
   .card:hover{{border-color:var(--amber)}}
+  .cardwrap{{position:relative}}
+  .pdel{{position:absolute;top:6px;right:6px;width:22px;height:22px;line-height:20px;
+    padding:0;background:none;border:1px solid transparent;color:#6b2226;
+    font-size:15px;font-weight:700;cursor:pointer;border-radius:6px}}
+  .pdel:hover{{color:#ff5d5d;border-color:#6b2226;background:#1c0d0f}}
   .pname{{font-weight:700;font-size:16px}}
   .pmeta{{font-family:var(--mono);font-size:11px;color:var(--muted);margin:4px 0 10px}}
   .pnum{{font-family:var(--mono);font-size:13px}}
@@ -1827,6 +1989,16 @@ def generate_projects_index(root: Path) -> Path | None:
   .prow.ok{{color:var(--ok)}}
   .prow.err{{color:var(--crit)}}
   .prow.pend{{color:var(--dim)}}
+  .prow.run{{color:var(--amber)}}
+  .spin{{display:inline-block;width:9px;height:9px;border:2px solid var(--amber);
+    border-top-color:transparent;border-radius:50%;margin-right:6px;vertical-align:-1px;
+    animation:pcspin 0.9s linear infinite}}
+  @keyframes pcspin{{to{{transform:rotate(360deg)}}}}
+  .dots::after{{content:"";animation:pcdots 1.2s steps(4,end) infinite}}
+  @keyframes pcdots{{0%{{content:""}}25%{{content:"."}}50%{{content:".."}}75%{{content:"..."}}}}
+  .nsrefresh{{background:none;border:1px solid var(--line);color:var(--muted);
+    font-family:var(--mono);font-size:10px;padding:2px 8px;cursor:pointer;margin-left:8px}}
+  .nsrefresh:hover{{color:var(--amber);border-color:var(--amber)}}
   #nsform{{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px}}
   #nsform input[type=text],#nsform select{{
     background:#0c0c0e;border:1px solid var(--line);color:var(--text);
@@ -1881,7 +2053,7 @@ def generate_projects_index(root: Path) -> Path | None:
   </form>
   <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
   <div id="nsprogress" class="hidden">
-    <div class="nstitle">Scan progress</div>
+    <div class="nstitle">Scan progress<button type="button" id="nsrefresh" class="nsrefresh">Refresh now</button></div>
     <div id="nsprolist"></div>
   </div>
   <div id="nsmodal" class="hidden">
@@ -1993,13 +2165,20 @@ def generate_projects_index(root: Path) -> Path | None:
   function renderProgress(p){{
     var box = document.getElementById('nsprogress');
     box.classList.remove('hidden');
+    var doneNames = {{}};
+    p.done.forEach(function(x){{ doneNames[x.tool] = x; }});
+    var running = null;
+    p.planned.forEach(function(name){{
+      if (!running && !doneNames[name]) running = name;
+    }});
     var rows = '';
     p.planned.forEach(function(name){{
-      var done = null;
-      p.done.forEach(function(x){{ if (x.tool === name) done = x; }});
+      var done = doneNames[name];
       if (done) {{
         var cls = done.status === 'error' ? 'err' : 'ok';
         rows += '<div class="prow ' + cls + '">✓ ' + name + ' — ' + done.findings + ' findings (' + done.duration_sec + 's)</div>';
+      }} else if (name === running) {{
+        rows += '<div class="prow run"><span class="spin"></span>' + name + ' — running<span class="dots"></span></div>';
       }} else {{
         rows += '<div class="prow pend">○ ' + name + ' — pending</div>';
       }}
@@ -2012,6 +2191,34 @@ def generate_projects_index(root: Path) -> Path | None:
     }});
     document.getElementById('nsprolist').innerHTML = rows;
   }}
+  document.getElementById('nsrefresh').addEventListener('click', function(){{
+    fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+      var j = d.jobs[d.jobs.length - 1];
+      if (!j) {{ status.textContent = 'No jobs yet — start a scan.'; return; }}
+      if (j.status === 'running') {{
+        fetch('/api/jobs/' + j.id + '/progress').then(function(r){{ return r.json(); }})
+          .then(function(p){{ renderProgress(p); }}).catch(function(){{}});
+      }} else {{
+        location.reload();
+      }}
+    }}).catch(function(){{}});
+  }});
+  document.querySelectorAll('.pdel').forEach(function(b){{
+    b.addEventListener('click', function(ev){{
+      ev.preventDefault();
+      var name = b.dataset.name;
+      if (!confirm('Are you sure you want to delete this project?\\n\\n"' + name +
+        '" — this removes its scan history (index, snapshots, generated pages) ' +
+        'from the dashboard. Baselines and the review history stay.')) return;
+      fetch('/api/project?name=' + encodeURIComponent(name), {{method:'DELETE'}})
+        .then(function(r){{ return r.json(); }}).then(function(d){{
+          if (d.ok) {{ location.reload(); }}
+          else {{ status.textContent = 'Delete failed: ' + (d.error || '?'); }}
+        }}).catch(function(){{
+          status.textContent = 'The GUI server is not running — a static page cannot delete.';
+        }});
+    }});
+  }});
 }})();
 </script>
 </body>

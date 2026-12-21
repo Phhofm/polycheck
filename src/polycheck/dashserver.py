@@ -28,6 +28,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import urllib.error
@@ -43,14 +44,55 @@ from .history import (
     generate_dashboard,
     generate_projects_index,
     generate_review_page,
+    generate_runtime_page,
 )
 
 _INDEX_HTML = "/index.html"
 _DASHBOARD_HTML = "dashboard.html"
 _REVIEW_HTML = "review.html"
+_RUNTIME_HTML = "runtime.html"
 _LOCAL_REVIEWER_PORT = 8138
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+_NOT_FOUND_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>404 — polycheck</title>
+<style>
+:root{--bg:#141416;--card:#1b1b1e;--text:#e8e6e1;--muted:#a5a1a0;--dim:#6f6c6a;
+--line:#2c2c2f;--amber:#f5a623;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+--sans:system-ui,sans-serif;--radius:10px}
+*{box-sizing:border-box}
+body{margin:0 auto;background:var(--bg);color:var(--text);font-family:var(--sans);
+padding:0 28px 60px;max-width:1180px}
+header{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;
+border-bottom:1px solid var(--line)}
+.wordmark{font-weight:800;font-size:20px}
+.back{margin-left:auto;font-size:12px;color:var(--amber);text-decoration:none}
+.box{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+padding:34px 30px;margin-top:40px}
+.code{font-family:var(--mono);font-size:44px;color:var(--amber);font-weight:800}
+h1{font-size:19px;margin:10px 0 8px}
+.dim{color:var(--muted);font-size:13px;line-height:1.7;max-width:640px}
+.hint{font-family:var(--mono);font-size:11px;color:var(--dim);margin-top:18px}
+</style></head>
+<body>
+<header><span class="wordmark">polycheck</span>
+<a class="back" href="/">← projects overview</a></header>
+<div class="box">
+<div class="code">404</div>
+<h1>This page does not exist.</h1>
+<p class="dim">The link points at a scan page, lane or project that is not
+here — most often a lane link inside a <b>historical</b> snapshot: old scan
+pages keep their own dashboard, while the review and runtime lanes live one
+level up in the project's current view.</p>
+<p class="hint">polycheck-report.json · scan-index.json · dashboard.html ·
+review.html · runtime.html</p>
+</div>
+</body></html>
+"""
 PROFILES = ("default", "deep", "pr")
 
 
@@ -415,6 +457,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):  # quiet — a GUI server, not a log
         pass
 
+    def send_error(self, code, message=None, explain=None):
+        """404s get the dashboard's own design — a white default page in
+        the middle of the dark UI reads like the server is broken."""
+        if code != 404:
+            return super().send_error(code, message, explain)
+        body = _NOT_FOUND_PAGE.encode("utf-8")
+        self.send_response(404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def _json(self, body: dict, code: int = 200) -> None:
         raw = json.dumps(body).encode()
         self.send_response(code)
@@ -426,7 +481,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 — http.server dispatch requires this exact name
         if self.path in ("/", _INDEX_HTML):
             generate_projects_index(self.root)  # fresh cards on every view
-        if self.path.endswith((_DASHBOARD_HTML, _REVIEW_HTML, _INDEX_HTML)):
+        if self.path.endswith((_DASHBOARD_HTML, _REVIEW_HTML, _RUNTIME_HTML,
+                               _INDEX_HTML)):
             self._refresh_dashboard()
         if self.path == "/api/system":
             return self._api_system()
@@ -456,7 +512,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         same policy as the projects index: fresh on every view."""
         parts = self.path.split("?")[0].strip("/").split("/")
         if len(parts) == 2 and parts[1] in (_DASHBOARD_HTML, _REVIEW_HTML,
-                                            _INDEX_HTML):
+                                            _RUNTIME_HTML, _INDEX_HTML):
             # /<project>/index.html is the intuitive alias a user types
             # after seeing the projects index at / — serve the dashboard.
             name, ts = parts[0], None
@@ -471,6 +527,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         try:
             if self.path.endswith(_REVIEW_HTML):
                 generate_review_page(report_dir, project=name)
+            elif self.path.endswith(_RUNTIME_HTML):
+                generate_runtime_page(report_dir, project=name)
             else:
                 generate_dashboard(report_dir, project=name, ts=ts)
         except Exception:  # noqa: BLE001 — serving must never break on cosmetics
@@ -514,6 +572,39 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "jobs": jobs,
             "running": any(j["status"] == "running" for j in jobs),
         })
+
+    def do_DELETE(self):  # noqa: N802 — http.server dispatch
+        """Remove a project's scan artifacts from the dashboard. The
+        triage data the user built (baseline, .polycheck.yml, the review
+        history) is deliberately kept — this is card cleanup, not a
+        purge of the project's analysis."""
+        if not self.path.startswith("/api/project"):
+            self.send_error(404)
+            return
+        from urllib.parse import parse_qs, urlparse
+
+        qs = parse_qs(urlparse(self.path).query)
+        name = (qs.get("name") or [""])[0]
+        if not NAME_RE.match(name):
+            return self._json({"ok": False, "error": "invalid project name"},
+                              code=400)
+        d = self.root / name
+        if not d.is_dir():
+            return self._json({"ok": False, "error": "no such project"},
+                              code=404)
+        removed = []
+        for artifact in ("scan-index.json", "dashboard.html", "review.html",
+                         "index.html", "polycheck-report.json",
+                         "polycheck-report.md", "scan-metrics.json"):
+            p = d / artifact
+            if p.exists():
+                p.unlink()
+                removed.append(artifact)
+        hist = d / "history"
+        if hist.is_dir():
+            shutil.rmtree(hist)
+            removed.append("history/")
+        self._json({"ok": True, "removed": removed})
 
     def do_POST(self):  # noqa: N802 — http.server dispatch requires this exact name
         if self.path == "/api/stop":

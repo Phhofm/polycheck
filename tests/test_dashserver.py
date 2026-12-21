@@ -570,3 +570,46 @@ def test_review_models_endpoint_proxies_and_validates(tmp_path: Path):
     except urllib.error.HTTPError as exc:
         raised = json.loads(exc.read())["error"]
     assert raised and "plain http" in raised
+
+
+def test_delete_project_removes_scan_artifacts_keeps_triage_data(tmp_path: Path):
+    """DELETE /api/project removes the card's scan artifacts (index,
+    snapshots, generated pages, report files) but keeps the triage data
+    (baseline, review history) — card cleanup, never a data purge."""
+    import threading
+
+    from polycheck.dashserver import make_server
+
+    project = tmp_path / "myproj"
+    project.mkdir()
+    (project / "scan-index.json").write_text("[]", encoding="utf-8")
+    (project / "history").mkdir()
+    (project / "history" / "20260101-000000.json").write_text("{}", encoding="utf-8")
+    (project / "dashboard.html").write_text("<html></html>", encoding="utf-8")
+    (project / "polycheck-baseline.json").write_text("{}", encoding="utf-8")
+    (project / "review").mkdir()
+    (project / "review" / "x.json").write_text("{}", encoding="utf-8")
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/project?name=myproj", method="DELETE")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            body = json.loads(resp.read())
+        assert body["ok"] is True
+        assert not (project / "scan-index.json").exists()
+        assert not (project / "history").exists()
+        assert not (project / "dashboard.html").exists()
+        assert (project / "polycheck-baseline.json").exists()
+        assert (project / "review" / "x.json").exists()
+
+        bad = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/project?name=../escape", method="DELETE")
+        try:
+            urllib.request.urlopen(bad, timeout=5)
+            raise AssertionError("expected 400")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+    finally:
+        httpd.shutdown()

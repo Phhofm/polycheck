@@ -237,7 +237,7 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
     the scan over cosmetics (a dashboard failure prints a dim note)."""
     try:
         report_dir = repo / cfg.output.report_dir
-        snapshot_history(
+        entry = snapshot_history(
             report_dir,
             findings,
             results,
@@ -247,6 +247,10 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
             repo_path=str(repo),
         )
         generate_dashboard(report_dir, project=repo.name)
+        if entry.get("lane") == "runtime":
+            from .history import generate_runtime_page
+
+            generate_runtime_page(report_dir, project=repo.name)
         refresh_parent_index(report_dir)
     except Exception as exc:  # noqa: BLE001 — cosmetics must not kill the scan
         console.print(f"[dim]history/dashboard: {exc}[/dim]")

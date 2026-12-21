@@ -2,6 +2,29 @@
 
 ## 0.3.48 - 2026-12-21 (release candidate — NOT published, user tests first)
 
+Added — dashboard UX round 2 (from the user's live RC test):
+
+  * **Scan progress is alive**: the running tool shows a spinner +
+    "running" with animated dots (`. → .. → ...`), done rows stay
+    check-marked, pending rows stay dim — no more "is it frozen?"
+    A "Refresh now" button re-polls on demand.
+  * **Project cards get a delete button** (red ×, confirm dialog):
+    removes the project's scan artifacts (index, snapshots, generated
+    pages, report files). Baselines and the review history are kept —
+    card cleanup, never a data purge.
+  * **The Runtime lane is real** (`runtime.html`, the top-right tab
+    now navigates): runtime-only runs (Lighthouse, axe-core) record
+    into `runtime-index.json` + `runtime-history/` and can NEVER
+    displace the findings dashboard's latest static state — running
+    Lighthouse no longer makes the previous report "disappear". The
+    dashboard's Runtime section merges the runtime lane's last state
+    so Run buttons and summaries survive a static-only snapshot.
+  * **Historical lane links fixed**: the LLM Review / Runtime links on
+    a historical snapshot page point at the project's live lane pages
+    instead of a 404 inside `history/<ts>/`.
+  * **Styled 404 page** in the dashboard design (dark, wordmark, hint)
+    instead of a white default error page.
+
 Added — self-test round + LLM-context export:
 
   * **Export from the dashboard** (user request): every review-history

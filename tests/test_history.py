@@ -596,7 +596,9 @@ def test_tool_row_carries_metrics(tmp_path: Path):
         metrics={"score_accessibility": 0.48, "lcp_ms": 602.6})
     snapshot_history(tmp_path, [], [result], None, "deep", repo="web",
                      repo_path=str(tmp_path))
-    entry = load_index(tmp_path)[-1]
+    # a runtime-only run records in the runtime lane, not the static index
+    from polycheck.history import load_runtime_index
+    entry = load_runtime_index(tmp_path)[-1]
     row = entry["tools"][0]
     assert row["metrics"] == {"score_accessibility": 0.48, "lcp_ms": 602.6}
 
@@ -806,3 +808,55 @@ def test_dashboard_findings_export_button(tmp_path: Path):
     html = generate_dashboard(tmp_path, project="py").read_text(
         encoding="utf-8")
     assert 'id="cptfindings"' in html
+
+
+def _runtime_result(name: str, count: int, metrics: dict | None = None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(tool=name, status="ok", findings=count,
+                           duration_sec=2.0, metrics=metrics)
+
+
+def test_runtime_only_scan_lands_in_runtime_index(tmp_path: Path):
+    """A runtime-only run (lighthouse/axe-core) records its snapshot in
+    runtime-index.json + runtime-history/ — the static scan-index (the
+    findings dashboard's data source) must not be touched."""
+    from polycheck.history import load_index, snapshot_history
+
+    (tmp_path / "index.html").write_text("<html></html>", encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     profile="default", repo="py")
+    static_before = load_index(tmp_path)
+
+    snapshot_history(tmp_path, [], [_runtime_result("lighthouse", 4)], None,
+                     profile="deep", repo="py")
+
+    assert load_index(tmp_path) == static_before          # static untouched
+    runtime = json.loads((tmp_path / "runtime-index.json").read_text())
+    assert len(runtime) == 1 and runtime[0]["lane"] == "runtime"
+    assert runtime[0]["tools"][0]["name"] == "lighthouse"
+    snap = json.loads(
+        (tmp_path / runtime[0]["file"]).read_text(encoding="utf-8"))
+    assert snap["tools"][0]["name"] == "lighthouse"
+
+
+def test_runtime_page_lists_runtime_scans(tmp_path: Path):
+    from polycheck.history import generate_runtime_page, snapshot_history
+
+    snapshot_history(tmp_path, [], [_runtime_result(
+        "lighthouse", 4, {"score_performance": 1, "score_accessibility": 0.86,
+                          "score_best-practices": 1, "score_seo": 0.9})],
+        None, profile="deep", repo="py")
+    out = generate_runtime_page(tmp_path, project="py")
+    html = out.read_text(encoding="utf-8")
+    assert "Lighthouse" in html
+    assert "perf 1 · a11y 0.86 · bp 1 · seo 0.9" in html
+    assert "runtime-history" in html or "4 findings" in html
+
+
+def test_runtime_page_empty_state(tmp_path: Path):
+    from polycheck.history import generate_runtime_page
+
+    html = generate_runtime_page(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    assert "no runtime results yet" in html
