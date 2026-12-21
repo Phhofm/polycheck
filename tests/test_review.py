@@ -199,3 +199,44 @@ def test_parse_suggestions_survives_think_blocks():
     raw = "<think>the repo has [many] files; plan: scan</think>" + json.dumps(arr)
     suggestions, ok = parse_suggestions(raw)
     assert ok and suggestions == arr
+
+
+def test_bundle_file_meta_carries_size_lines_and_age(tmp_path: Path):
+
+    bundle = build_bundle(_repo(tmp_path), None, None)
+    meta = {m["path"]: m for m in bundle["file_meta"]}
+    assert "big.py" in meta and meta["big.py"]["lines"] == 400
+    assert "size" in meta["big.py"] and "mtime_days_ago" in meta["big.py"]
+    assert all(m["mtime_days_ago"] >= 0 for m in bundle["file_meta"])
+
+
+def test_bundle_docs_stale_flags_old_docs(tmp_path: Path):
+    import os
+    import time
+
+    repo = _repo(tmp_path)
+    # touch a source file to NOW, age the README artificially
+    os.utime(repo / "big.py", (time.time(), time.time()))
+    old = time.time() - 90 * 86400
+    os.utime(repo / "README.md", (old, old))
+    bundle = build_bundle(repo, None, None)
+    stale = {d["doc"]: d for d in bundle["docs_stale"]}
+    assert stale["README.md"]["days_older_than_newest_source"] > 89
+
+
+def test_bundle_signatures_map(tmp_path: Path):
+    repo = tmp_path
+    (repo / "sig.py").write_text(
+        "def process(items):\n    return items\n\n\nclass Handler:\n"
+        "    def handle(self):\n        pass\n", encoding="utf-8")
+    bundle = build_bundle(repo, None, None)
+    sigs = bundle["signatures"]
+    assert any("def process" in line for line in sigs.get("sig.py", [])), sigs
+
+
+def test_bundle_signatures_empty_without_npx(tmp_path: Path, monkeypatch):
+    from polycheck.tools import base
+
+    monkeypatch.setattr(base, "npm_bin_available", lambda name="": False)
+    bundle = build_bundle(_repo(tmp_path), None, None)
+    assert bundle["signatures"] == {}

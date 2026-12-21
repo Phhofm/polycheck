@@ -144,6 +144,166 @@ def _source_files(repo: Path, budget: int, max_files: int) -> list[dict]:
     return files
 
 
+def _file_meta(repo: Path, limit: int = 200) -> list[dict]:
+    """Per-file size, line count and modification age — the map's hard
+    evidence layer (a doc months older than the newest source is stale,
+    and the model can see that instead of guessing)."""
+    import time as _time
+
+    metas: list[dict] = []
+    newest_source = 0.0
+    for path in iter_source_candidates(repo):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        rel = path.relative_to(repo).as_posix()
+        try:
+            lines = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            lines = 0
+        metas.append({"path": rel, "size": st.st_size, "lines": lines,
+                      "mtime_days_ago": round(
+                          max(0.0, _time.time() - st.st_mtime) / 86400, 1)})
+        newest_source = max(newest_source, st.st_mtime)
+    metas.sort(key=lambda m: m["path"])
+    return metas[:limit]
+
+
+def _docs_stale(repo: Path) -> list[dict]:
+    """For each documentation file: how many days OLDER than the newest
+    source file — the direct staleness signal for the docs dimension."""
+    import time as _time
+
+    newest_source = 0.0
+    for path in iter_source_candidates(repo):
+        try:
+            newest_source = max(newest_source, path.stat().st_mtime)
+        except OSError:
+            continue
+    out: list[dict] = []
+    now = _time.time()
+    for name, _text in _doc_files(repo):
+        p = repo / name
+        try:
+            age_days = round((now - p.stat().st_mtime) / 86400, 1)
+        except OSError:
+            continue
+        stale_days = round((newest_source - p.stat().st_mtime) / 86400, 1) \
+            if newest_source else 0.0
+        out.append({"doc": name, "age_days": age_days,
+                    "days_older_than_newest_source": stale_days})
+    return out
+
+
+def iter_source_candidates(repo: Path) -> list[Path]:
+    """Source + doc files under the same pruning rules as the tree."""
+    out: list[Path] = []
+    for path in sorted(repo.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(repo)
+        parts = rel.parts
+        if any(part in _PRUNED_DIRS or part.startswith(".")
+               for part in parts):
+            continue
+        if path.suffix in _SOURCE_SUFFIXES or path.name in (
+                "README.md", "DOCS.md", "CONTRIBUTING.md", "AGENTS.md"):
+            out.append(path)
+    return out
+
+
+_SIG_RULES = """---
+id: sig-py-fn
+language: python
+rule:
+  any:
+    - {kind: function_definition}
+    - {kind: class_definition}
+---
+id: sig-ts
+language: ts
+rule:
+  any:
+    - {kind: function_declaration}
+    - {kind: class_declaration}
+    - {kind: method_definition}
+---
+id: sig-js
+language: js
+rule:
+  any:
+    - {kind: function_declaration}
+    - {kind: class_declaration}
+---
+id: sig-go
+language: go
+rule:
+  any:
+    - {kind: function_declaration}
+    - {kind: method_declaration}
+---
+id: sig-rust
+language: rust
+rule:
+  any:
+    - {kind: function_item}
+    - {kind: struct_item}
+---
+id: sig-java
+language: java
+rule:
+  any:
+    - {kind: method_declaration}
+    - {kind: class_declaration}
+"""
+
+
+def _signatures(repo: Path, per_file_cap: int = 15,
+                max_files: int = 40) -> dict[str, list[str]]:
+    """Top-level signatures per file via our own ast-grep harness —
+    the shape of every file, cheap: the model sees what a file
+    contains before deciding to read it."""
+    import subprocess
+    import tempfile
+
+    from .tools.base import npm_bin_available
+
+    if not npm_bin_available("ast-grep"):
+        return {}
+    rules = Path(tempfile.mkstemp(suffix=".yaml")[1])
+    rules.write_text(_SIG_RULES, encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["npx", "--yes", "-p", "@ast-grep/cli", "ast-grep", "scan",
+             "--rule", str(rules), "--json", "."],
+            cwd=repo, capture_output=True, text=True, timeout=300)
+        if proc.returncode not in (0, 1):
+            return {}
+        try:
+            hits = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            return {}
+    finally:
+        rules.unlink(missing_ok=True)
+    sigs: dict[str, list[str]] = {}
+    for hit in hits:
+        file = hit.get("file") or ""
+        text = (hit.get("text") or "").strip()
+        if not file or not text:
+            continue
+        first = text.splitlines()[0].strip()[:160]
+        bucket = sigs.setdefault(file, [])
+        if first not in bucket and len(bucket) < per_file_cap:
+            bucket.append(first)
+    out: dict[str, list[str]] = {}
+    for file in sorted(sigs, key=lambda f: -len(sigs[f])):
+        if len(out) >= max_files:
+            break
+        out[file] = sigs[file]
+    return out
+
+
 def build_bundle(repo: Path, config_review: dict | None,
                  snapshot: dict | None) -> dict[str, Any]:
     """Assemble the review bundle; raises RuntimeError on a secret hit."""
@@ -156,6 +316,9 @@ def build_bundle(repo: Path, config_review: dict | None,
         "docs": dict(_doc_files(repo)),
         "entry_points": _entry_points(repo),
         "files": files,
+        "file_meta": _file_meta(repo),
+        "docs_stale": _docs_stale(repo),
+        "signatures": _signatures(repo),
         "polycheck": _scan_context(snapshot),
     }
     rendered = json.dumps(bundle, ensure_ascii=False)
