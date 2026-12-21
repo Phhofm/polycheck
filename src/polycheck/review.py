@@ -268,7 +268,7 @@ def _signatures(repo: Path, per_file_cap: int = 15,
     import subprocess
     import tempfile
 
-    from .tools.base import npm_bin_available
+    from .tools.base import npm_bin_available, npx_command
 
     if not npm_bin_available("ast-grep"):
         return {}
@@ -278,8 +278,8 @@ def _signatures(repo: Path, per_file_cap: int = 15,
     rules.write_text(_SIG_RULES, encoding="utf-8")
     try:
         proc = subprocess.run(
-            ["npx", "--yes", "-p", "@ast-grep/cli", "ast-grep", "scan",
-             "--rule", str(rules), "--json", "."],
+            [*npx_command(), "--yes", "-p", "@ast-grep/cli", "ast-grep",
+             "scan", "--rule", str(rules), "--json", "."],
             cwd=repo, capture_output=True, text=True, timeout=300)
         if proc.returncode not in (0, 1):
             return {}
