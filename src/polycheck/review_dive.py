@@ -206,12 +206,14 @@ class DiveReview:
         self.max_prompt_chars = max_prompt_chars
         self.read_budget = max_total_chars
         self.files_read: list[str] = []
+        self.started_ts = time.time()
 
     def progress(self, phase: str, note: str = "",
                  files_estimate: int | None = None) -> None:
         state = {
             "phase": phase,
             "current": note,
+            "started": self.started_ts,
             "files_read": len(self.files_read),
             "files_read_list": self.files_read[-12:],
             "chars_read": self.max_total_chars - self.read_budget,

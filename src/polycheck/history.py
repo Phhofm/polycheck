@@ -1169,7 +1169,9 @@ function pollReview(jobId) {
           if (!pd.ok || !pd.active) return;
           live.hidden = false;
           var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
-          live.innerHTML = "<b>Live</b> <div class=dim>" + (pd.phase || "") + " · " + (pd.current || "") + "</div>"
+          var el = pd.started ? Math.max(0, Math.floor(Date.now() / 1000 - pd.started)) : 0;
+          var eltxt = Math.floor(el / 60) + ":" + ("0" + (el % 60)).slice(-2);
+          live.innerHTML = "<b>Live</b> <div class=dim>" + (pd.phase || "") + " · " + (pd.current || "") + " · " + eltxt + " elapsed</div>"
             + '<div class=rvbar><div class=rvbarfill style="width:' + pct + '%"></div></div>'
             + "<div class=dim>" + (pd.files_read || 0) + " files read · " + (pd.chars_read || 0).toLocaleString() + " chars · " + pct + "% est. coverage</div>"
             + '<div class="mono rvfiles">' + ((pd.files_read_list || []).slice(-6).join(" · ")) + "</div>";
@@ -1271,13 +1273,13 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
         local_facts = (
             '<div class="rvfact mono">endpoint '
             f'{_esc(local["base_url"])} · model {_esc(local["model"])}</div>'
-            '<div class="dim">Runs on this machine: the 36 GB model lives '
-            'on the SSD, attention sits in the 12 GB VRAM, MoE experts and '
-            'the quantized KV cache stream through RAM, weights + engram '
-            'stream from the SSD. The server starts on demand and STAYS '
-            'WARM after a review — the next one is fast. Unload it from '
-            'the Findings dashboard System card to free VRAM/RAM. '
-            'Nothing is uploaded anywhere.</div>')
+            '<div class="dim">Runs on this machine: the 36 GB model streams '
+            'from the SSD, the MoE experts compute on CPU (that is why VRAM '
+            'stays low during a review — attention + quantized KV cache fit '
+            'in a sliver of the 12 GB VRAM). The server starts on demand '
+            'and STAYS WARM after a review — the next one is fast. Unload '
+            'it from any System card to free RAM. Nothing is uploaded '
+            'anywhere.</div>')
         form = (
             '<div class="rtcard" id="rvform">'
             '<div class="rvseg">'
@@ -1552,8 +1554,11 @@ def _dashboard_doc(ctx: dict) -> str:
   .lanes{{display:flex;gap:4px;margin-left:auto}}
   .syscard{{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
     padding:10px 14px;margin:14px 0;font-size:12.5px}}
-  .sysrow{{display:flex;gap:10px;align-items:center;margin-bottom:8px}}
-  .sysrow button{{margin-left:6px}}
+  .sysrow{{display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap}}
+  .hidden{{display:none}}
+  .sysrow button{{background:var(--bg);border:1px solid var(--line);color:var(--muted);
+    font-family:var(--sans);font-size:11px;padding:4px 10px;cursor:pointer}}
+  .sysrow button:hover{{color:var(--amber);border-color:var(--amber)}}
   .sysbar{{display:flex;align-items:center;gap:8px;margin:4px 0;font-family:var(--mono);font-size:11px;color:var(--muted)}}
   .sysbar .pbar{{flex:0 0 220px;margin:0}}
   .lane{{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}}
@@ -1860,7 +1865,9 @@ if (rvrun) rvrun.addEventListener('click', function(){{
             if (!pd.ok || !pd.active) return;
             live.hidden = false;
             var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
-            live.innerHTML = '<b>Live</b> <div class=dim>' + (pd.phase || '') + ' · ' + (pd.current || '') + '</div>'
+            var el = pd.started ? Math.max(0, Math.floor(Date.now() / 1000 - pd.started)) : 0;
+            var eltxt = Math.floor(el / 60) + ":" + ("0" + (el % 60)).slice(-2);
+            live.innerHTML = '<b>Live</b> <div class=dim>' + (pd.phase || '') + ' · ' + (pd.current || '') + ' · ' + eltxt + ' elapsed</div>'
               + '<div class=rvbar><div class=rvbarfill style="width:' + pct + '%"></div></div>'
               + '<div class=dim>' + (pd.files_read || 0) + ' files read · ' + (pd.chars_read || 0).toLocaleString() + ' chars · ' + pct + '% est. coverage</div>'
               + '<div class="mono rvfiles">' + ((pd.files_read_list || []).slice(-6).join(' · ')) + '</div>';
