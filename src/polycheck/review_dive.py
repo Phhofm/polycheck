@@ -109,7 +109,10 @@ def ensure_local_server(cfg: dict) -> tuple[str, Callable[[], None] | None,
 MAX_TURNS = 40
 MAX_TOTAL_CHARS = 150_000
 FILE_CAP = 24_000
-TURN_TIMEOUT = 300.0
+# generous for local servers: a cold 30k-token prefill at ~50 tok/s
+# takes ~10 min, and unsloth pads responses to keep clients alive —
+# a short timeout just cancels mid-prefill (live 2026-12-21)
+TURN_TIMEOUT = 900.0
 
 
 def _progress_path(report_dir: Path) -> Path:

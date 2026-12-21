@@ -294,6 +294,46 @@ Verdict: ACCEPTED — v2 prompt is the default; the category list gains
 "simplification|product". UX verdict stands: code-visible UX gaps are
 findable with the right prompt; lived experience remains the human's.
 
+## Experiment: E3 bundle ablation v2 vs v3 via OpenRouter + repo research (2026-12-21)
+
+E3 (bundle ablation, OpenRouter qwen4-35b-a3b, same repo state, dive
+prompt v2): v2-arm explored 4 files (2 turns) → 13 suggestions;
+v3-arm read ZERO files — the signature+metadata map replaced
+exploration entirely → 14 suggestions. Both arms' findings are
+grounded (history split, triage prompt, README java row); zero title
+overlap again (LLM variance); ux + product findings present in both
+arms. Verdict: the signatures+metadata layer carries enough signal
+that file reads become OPTIONAL for a first-pass review; v3 bundle
+stays default. Speed note: OpenRouter arms ran in ~9-10 s per dive
+(provider prompt caching) — dev testing goes via OpenRouter (user
+approved: polycheck code is not secret), local runs for private repos
+(TURN_TIMEOUT raised to 900 s: a cold 30k prefill at ~50 tok/s beats
+the old 300 s, and unsloth padding defeats short timeouts).
+
+Repo research (user's scored list) — steal-list:
+- alibaba/open-code-review (ocr scan): language/directory-based
+  batching for whole-repo, 60-round tool budget, summarization between
+  phases, six-layer false-positive defense (precision over recall —
+  matches our philosophy). → E5: OCR-style chunked batches vs our dive.
+- xronocode/smart-review: mode-picking + specialized passes +
+  file:line evidence requirement + scripted score + lint gate.
+  → steal: evidence requirement (cite file:line) + scripted score for
+  LLM suggestions.
+- Airwhale/local-gemini-code-review: multi-model consensus panels +
+  eval harness. → E4: consensus panel via OpenRouter (qwen4 + inkling,
+  intersect findings) — cheap, tests precision gain.
+- jordanhubbard/ai-code-reviewer: hierarchical directory → file →
+  function passes; persona; auto-fix+commit (rejected: contradicts
+  our no-auto-commit philosophy).
+- PurCL/RepoAudit: LLMSCAN + validator to reduce hallucinations →
+  validation pass over dive suggestions (second short LLM pass
+  checking each suggestion against the cited file).
+- nilenso RAG indexing; LongCodeZip perplexity ranking (our local
+  qwen4 could be the scorer); Repofuse dependency graph → v4 notes.
+Open question resolved: E3 arms via OpenRouter ran in seconds —
+provider prompt caching; NOT a measurement error (4 tool calls =
+parallel tool_calls in one turn).
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
