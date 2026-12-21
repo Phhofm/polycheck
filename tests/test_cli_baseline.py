@@ -119,3 +119,76 @@ def test_suppress_removes_finding_from_run(tmp_path: Path, monkeypatch):
     rules = [f["rule"] for f in report["findings"]]
     assert rules == ["F821"]
 
+
+# --------------------------------------------------------------------------
+# baseline flag parity with `run` (2026-12-21): --profile and --install,
+# the recorded profile, and the run --diff mismatch warning.
+
+
+def _baseline_payload(tmp_path: Path) -> dict:
+    return json.loads(
+        (tmp_path / "polycheck-reports" / "polycheck-baseline.json")
+        .read_text(encoding="utf-8")
+    )
+
+
+def test_baseline_accepts_profile_and_records_it(tmp_path: Path, monkeypatch):
+    _register(monkeypatch)
+    result = CliRunner().invoke(
+        _app(), ["baseline", str(tmp_path), "--tool", "stub",
+                 "--profile", "deep"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _baseline_payload(tmp_path)["profile"] == "deep"
+
+
+def test_baseline_without_profile_records_none(tmp_path: Path, monkeypatch):
+    _register(monkeypatch)
+    result = CliRunner().invoke(
+        _app(), ["baseline", str(tmp_path), "--tool", "stub"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _baseline_payload(tmp_path)["profile"] is None
+
+
+def test_baseline_supports_install_flag(tmp_path: Path, monkeypatch):
+    _register(monkeypatch)
+    result = CliRunner().invoke(
+        _app(), ["baseline", str(tmp_path), "--tool", "stub", "--install"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(_baseline_payload(tmp_path)["fingerprints"]) == 2
+
+
+def test_run_diff_warns_on_profile_mismatch(tmp_path: Path, monkeypatch):
+    _register(monkeypatch)
+    assert CliRunner().invoke(
+        _app(), ["baseline", str(tmp_path), "--tool", "stub",
+                 "--profile", "deep"]
+    ).exit_code == 0
+
+    result = CliRunner().invoke(
+        _app(), ["run", str(tmp_path), "--diff", "--tool", "stub"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "0 new" in result.output  # the diff itself still works
+    assert "was created with profile" in result.output
+
+
+def test_run_diff_stays_quiet_on_matching_profile(tmp_path: Path, monkeypatch):
+    _register(monkeypatch)
+    assert CliRunner().invoke(
+        _app(), ["baseline", str(tmp_path), "--tool", "stub"]
+    ).exit_code == 0
+
+    result = CliRunner().invoke(
+        _app(), ["run", str(tmp_path), "--diff", "--tool", "stub"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "was created with profile" not in result.output
+

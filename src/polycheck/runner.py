@@ -473,23 +473,46 @@ def filter_by_baseline(
 BASELINE_FILENAME = "polycheck-baseline.json"
 
 
-def save_baseline(report_dir: Path, findings: list[Finding]) -> Path:
+def save_baseline(
+    report_dir: Path, findings: list[Finding],
+    profile: str | None = None,
+) -> Path:
     """Write the fingerprint baseline for diff mode to ``report_dir``.
 
     The baseline holds only fingerprints — no messages or paths — so it
-    stays small and stable across message wording changes.
-    """
+    stays small and stable across message wording changes. ``profile``
+    records which scan profile created it, so ``run --diff`` can warn
+    when the tool plans don't match (a deep baseline under a pr run
+    masks findings the pr plan would never even produce — and vice
+    versa a pr baseline under a full run lets old debt resurface as
+    'new')."""
     report_dir.mkdir(parents=True, exist_ok=True)
     path = report_dir / BASELINE_FILENAME
     payload = {
         "schema_version": 1,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "profile": profile,
         "fingerprints": sorted({f.fingerprint() for f in findings}),
     }
     path.write_text(
         json.dumps(payload, indent=2) + "\n", encoding="utf-8"
     )
     return path
+
+
+def load_baseline_profile(report_dir: Path) -> str | None:
+    """The profile name recorded in the baseline, or ``None`` when
+    absent or unrecorded (pre-parity baselines). Tolerant like
+    load_baseline — a malformed baseline must never crash a scan."""
+    path = Path(report_dir) / BASELINE_FILENAME
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        profile = data.get("profile")
+        return str(profile) if profile else None
+    except (json.JSONDecodeError, OSError, AttributeError):
+        return None
 
 
 def load_baseline(report_dir: Path) -> set[str] | None:

@@ -21,7 +21,10 @@ Subcommands
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import NoReturn
 
@@ -40,7 +43,10 @@ from .dashboard import (
 from .detect import detect
 from .finding import Finding
 from .history import (
+    _content_key,
+    delta_content_keys,
     ingest_report_json,
+    load_index,
     snapshot_history,
 )
 from .initializer import (
@@ -68,6 +74,7 @@ from .runner import (
     filter_by_baseline,
     filter_by_severity,
     load_baseline,
+    load_baseline_profile,
     save_baseline,
 )
 from .tools.base import Tool
@@ -214,7 +221,8 @@ def _finalize_findings(cfg, repo, findings, profile_spec, *, no_dedupe, diff):
         findings = _apply_change_scope(profile_spec, repo, findings)
 
     if diff:
-        findings = _apply_diff_baseline(cfg, repo, findings)
+        findings = _apply_diff_baseline(cfg, repo, findings,
+                                        profile_spec=profile_spec)
     return findings
 
 
@@ -277,7 +285,8 @@ def _apply_change_scope(profile_spec, repo: Path, findings: list) -> list:
     return filter_by_scope(findings, changed)
 
 
-def _apply_diff_baseline(cfg: Config, repo: Path, findings: list) -> list:
+def _apply_diff_baseline(cfg: Config, repo: Path, findings: list,
+                         profile_spec=None) -> list:
     """Filter findings to those newer than the baseline, with an
     honest console note when no baseline exists yet."""
     baseline = load_baseline(repo / cfg.output.report_dir)
@@ -287,6 +296,17 @@ def _apply_diff_baseline(cfg: Config, repo: Path, findings: list) -> list:
             "[bold]polycheck baseline[/bold] first; reporting all findings"
         )
         return findings
+    recorded = load_baseline_profile(repo / cfg.output.report_dir)
+    current = profile_spec.name if profile_spec else None
+    if recorded != current:
+        console.print(
+            f"[yellow]--diff:[/yellow] baseline was created with profile "
+            f"'{recorded or 'default'}'; this run uses "
+            f"'{current or 'default'}' — the tool plans differ, so the "
+            f"diff may mask or miss findings. Re-run "
+            f"[bold]polycheck baseline --profile {current or 'default'}[/bold] "
+            "if that is what you want."
+        )
     new = filter_by_baseline(findings, baseline)
     known = len(findings) - len(new)
     console.print(
@@ -316,28 +336,205 @@ def baseline(
     report_dir: Path = typer.Option(
         None, "--report-dir", help="Where to write the baseline (default: polycheck-reports)"
     ),
+    install: bool = typer.Option(
+        False,
+        "--install",
+        help="Auto-install any missing analyzers before running",
+    ),
+    profile: str = typer.Option(
+        None,
+        "--profile",
+        help="Scan preset whose tool plan the baseline should match "
+        "('pr', 'deep', or none for the default scan). The baseline "
+        "always spans the whole repo — no change scoping, no gate.",
+    ),
 ) -> None:
     """Snapshot today's findings as the baseline for `run --diff`.
 
     Run this once on a repo whose current findings are accepted; later
     `polycheck run --diff` then reports only NEW findings. Re-run it
-    after fixing or triaging to move the needle forward.
+    after fixing or triaging to move the needle forward. Pass the same
+    --profile your diff runs will use so the tool plans match.
     """
+    try:
+        profile_spec = resolve_profile(profile)
+    except ProfileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
     cfg = _load_config(config, path, severity, None, report_dir)
     repo = path.resolve()
     console.print(f"[bold]polycheck[/bold] {__version__} — {repo}")
 
+    if install:
+        _auto_install_missing(only=tool or None, repo=repo)
+
     runner = Runner(repo=repo, config=cfg, registry=default_registry)
-    findings, _results = runner.run(parallel=parallel, tools=tool or None)
+    findings, _results, _coverage = runner.run_with_coverage(
+        parallel=parallel,
+        tools=tool or None,
+        profile=profile_spec,
+    )
     findings = dedupe(findings)
     findings = filter_by_severity(findings, cfg.severity_threshold)
     findings = apply_suppressions(findings, cfg.suppress)
 
-    baseline_path = save_baseline(repo / cfg.output.report_dir, findings)
+    baseline_path = save_baseline(
+        repo / cfg.output.report_dir, findings,
+        profile=profile_spec.name if profile_spec else None,
+    )
     console.print(
         f"[green]Baseline saved:[/green] {len(findings)} findings "
         f"→ {baseline_path}"
     )
+
+
+def _git(repo: Path, argv: list[str]) -> tuple[bool, str]:
+    """Run a git command in ``repo``; (ok, stdout or error output)."""
+    try:
+        out = subprocess.run(
+            ["git", *argv], cwd=repo, capture_output=True, text=True,
+            timeout=120,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return False, str(exc)
+    if out.returncode != 0:
+        return False, (out.stderr or out.stdout).strip()
+    return True, out.stdout
+
+
+def _diff_rows(findings: list) -> list[dict]:
+    """Content-key rows for the location-tolerant delta identity."""
+    return [{"tool": f.tool, "rule": f.rule, "file": f.file or "",
+             "message": f.message} for f in findings]
+
+
+def _select_new(current_rows: list[dict], ref_rows: list[dict],
+                findings: list) -> list:
+    """The findings behind the 'new' side of the delta — rows and
+    findings are index-aligned; a content key's remaining multiplicity
+    after the multiset difference marks which copies are new."""
+    new_keys = (Counter(_content_key(r) for r in current_rows)
+                - Counter(_content_key(r) for r in ref_rows))
+    out = []
+    for f, row in zip(findings, current_rows, strict=True):
+        key = _content_key(row)
+        if new_keys.get(key, 0) > 0:
+            out.append(f)
+            new_keys[key] -= 1
+    return out
+
+
+@app.command(name="diff")
+def diff_against(
+    path: Path = typer.Argument(
+        Path("."), exists=True, file_okay=False, dir_okay=True, resolve_path=True
+    ),
+    since: str = typer.Option(
+        ..., "--since",
+        help="Git tag, branch, or commit to compare against — polycheck "
+        "scans that state from a temporary worktree and reports the delta.",
+    ),
+    parallel: bool = typer.Option(False, "--parallel", help="Run tools in parallel"),
+    tool: list[str] = typer.Option(
+        None, "--tool", "-t", help="Restrict to specific tool name(s) (repeatable)"
+    ),
+    severity: str = typer.Option(
+        None,
+        "--severity",
+        help="Minimum severity to keep (INFO, LOW, MEDIUM, HIGH, CRITICAL)",
+    ),
+    config: Path = typer.Option(
+        None, "--config", "-c", help="Path to a .polycheck.yml"
+    ),
+    report_dir: Path = typer.Option(
+        None, "--report-dir", help="Where to write reports (default: polycheck-reports)"
+    ),
+    fail_on: str = typer.Option(
+        None,
+        "--fail-on",
+        help="Exit non-zero if any NEW finding is at or above this severity "
+        "(INFO, LOW, MEDIUM, HIGH, CRITICAL). Default: the profile's gate.",
+    ),
+    profile: str = typer.Option(
+        None,
+        "--profile",
+        help="Scan preset for both scans: 'pr' or 'deep'. Default: full "
+        "scan with the MEDIUM gate.",
+    ),
+) -> None:
+    """Diff the current findings against a git ref — no baseline needed.
+
+    Both scans run with the same tool plan (same config, same profile),
+    the ref's code from a temporary worktree. The delta uses the
+    location-tolerant content identity, so a refactor between the tag
+    and now does not masquerade as new findings. Exit code follows the
+    gate over the NEW findings only — CI-ready.
+    """
+    try:
+        profile_spec = resolve_profile(profile)
+    except ProfileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    cfg = _load_config(config, path, severity, None, report_dir)
+    repo = path.resolve()
+    console.print(f"[bold]polycheck[/bold] {__version__} — {repo}")
+
+    ok, _ = _git(repo, ["rev-parse", "--git-dir"])
+    if not ok:
+        console.print(
+            "[red]polycheck diff needs a git repository "
+            "(it scans the --since ref from a worktree).[/red]"
+        )
+        raise typer.Exit(code=2)
+
+    runner = Runner(repo=repo, config=cfg, registry=default_registry)
+    findings, _results, _coverage = runner.run_with_coverage(
+        parallel=parallel, tools=tool or None, profile=profile_spec,
+    )
+    finalized = _finalize_findings(cfg, repo, findings, profile_spec,
+                                   no_dedupe=False, diff=False)
+    current_rows = _diff_rows(finalized)
+
+    with tempfile.TemporaryDirectory(prefix="polycheck-diff-") as tmp:
+        worktree = Path(tmp) / "ref"
+        ok, err = _git(repo, ["worktree", "add", "--detach",
+                              str(worktree), since])
+        if not ok:
+            console.print(
+                f"[red]cannot resolve --since '{escape(since)}': "
+                f"{err}[/red]"
+            )
+            raise typer.Exit(code=2)
+        try:
+            ref_runner = Runner(repo=worktree, config=cfg,
+                                registry=default_registry)
+            ref_findings, _, _ = ref_runner.run_with_coverage(
+                parallel=parallel, tools=tool or None, profile=profile_spec,
+            )
+            ref_final = _finalize_findings(cfg, worktree, ref_findings,
+                                           profile_spec,
+                                           no_dedupe=False, diff=False)
+        finally:
+            _git(repo, ["worktree", "remove", "--force", str(worktree)])
+            _git(repo, ["worktree", "prune"])
+
+    ref_rows = _diff_rows(ref_final)
+    new_n, fixed_n = delta_content_keys(current_rows, ref_rows)
+    console.print(
+        f"[cyan]--since {escape(since)}:[/cyan] "
+        f"[bold]{new_n} new[/bold], {fixed_n} fixed"
+    )
+    new_findings = _select_new(current_rows, ref_rows, finalized)
+    for f in new_findings[:20]:
+        console.print(
+            f"  [red]{f.severity.name}[/red] {f.tool} · {f.rule} — "
+            f"{f.file or ''}:{f.line or ''} {f.message}"
+        )
+    if len(new_findings) > 20:
+        console.print(f"  [dim]… and {len(new_findings) - 20} more[/dim]")
+
+    gate = effective_fail_on(profile_spec, fail_on)
+    raise typer.Exit(code=_exit_code(new_findings, gate))
 
 
 def _load_config(
@@ -585,6 +782,54 @@ def _print_verify_table(results) -> None:
             result.message,
         )
     console.print(table)
+
+
+@app.command()
+def trend(
+    path: Path = typer.Argument(
+        Path("."), exists=True, file_okay=False, dir_okay=True, resolve_path=True
+    ),
+    report_dir: Path = typer.Option(
+        None, "--report-dir", help="Where the scan history lives "
+        "(default: the configured report dir)"
+    ),
+) -> None:
+    """Print the score/findings trend across the scan history.
+
+    One row per scan, oldest first — the same scan-index.json the
+    dashboard's history table renders, on the CLI for scripts and
+    quick checks."""
+    cfg = Config.load(path)
+    rd = (report_dir if report_dir
+          else path.resolve() / cfg.output.report_dir)
+    index = load_index(rd)
+    if not index:
+        console.print(
+            f"[yellow]no scan history under {rd} — run "
+            "[bold]polycheck run[/bold] first[/yellow]"
+        )
+        raise typer.Exit(code=1)
+    table = Table(title=f"polycheck trend — {len(index)} scan(s)")
+    for col in ("#", "when", "profile", "score", "total", "new", "fixed"):
+        table.add_column(col)
+    for i, e in enumerate(index, 1):
+        table.add_row(
+            str(i),
+            e.get("ts_display", e.get("ts", "?")),
+            e.get("profile", "?"),
+            str(e["score"]) if e.get("score") is not None else "—",
+            f"{e.get('total', 0):,}",
+            str(e.get("new", 0)),
+            str(e.get("fixed", 0)),
+        )
+    console.print(table)
+    latest = index[-1]
+    console.print(
+        f"[bold]latest:[/bold] {latest.get('total', 0):,} findings, "
+        f"score {latest.get('score') if latest.get('score') is not None else '—'}"
+        f" ({latest.get('grade') or '—'} grade)"
+        f" — {latest.get('new', 0)} new / {latest.get('fixed', 0)} fixed"
+    )
 
 
 @app.command()
