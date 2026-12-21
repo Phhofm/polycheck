@@ -669,7 +669,38 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
             doc.get("suggestions") or [],
             key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(
                 str(s.get("priority", "low")), 3))
-        items = "".join(
+        validation = doc.get("validation") or {}
+        if validation.get("validated"):
+            confirmed = [s for s in suggestions
+                         if s.get("verified") is True]
+            uncertain = [s for s in suggestions
+                         if s.get("verified") is not True]
+            items = (
+                f'<div class="dim">validated: {validation.get("confirmed", 0)}'
+                f' confirmed · {validation.get("rejected", 0)} rejected'
+                f' · score {_esc(str((doc.get("review_score") or {}).get("score", "?")))}/100</div>'
+                + "".join(
+                    f'<div class="rvitem rvok">'
+                    f'<span class="chip ok">verified</span>'
+                    f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
+                    f'{_esc(str(s.get("priority", "low")))}</span> '
+                    f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
+                    f'<b>{_esc(str(s.get("title", "")))}</b>'
+                    f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
+                    for s in confirmed)
+                + (f'<div class="dim" style="margin-top:8px">unverified '
+                   f'({len(uncertain)}) — the validator could not confirm '
+                   f'these</div>' if uncertain else "")
+                + "".join(
+                    f'<div class="rvitem">'
+                    f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
+                    f'{_esc(str(s.get("priority", "low")))}</span> '
+                    f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
+                    f'<b>{_esc(str(s.get("title", "")))}</b>'
+                    f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
+                    for s in uncertain))
+        else:
+            items = "".join(
             f'<div class="rvitem">'
             f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
             f'{_esc(str(s.get("priority", "low")))}</span> '
@@ -772,6 +803,7 @@ button:disabled{opacity:.5;cursor:default}
 .chip.high{color:#ff6b6b;border-color:#ff6b6b}
 .chip.medium{color:var(--amber);border-color:var(--amber)}
 .chip.low{color:var(--muted)}
+.chip.ok{color:#7dd87d;border-color:#7dd87d}
 .rvitem{padding:8px 0;border-top:1px solid var(--line-soft)}
 .rvitem .rcat{font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--dim);margin:0 6px}
 .rvitem .msg{color:var(--muted);font-size:12.5px;margin-top:2px}

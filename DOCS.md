@@ -308,12 +308,51 @@ Gemini's compat API, Ollama) works with the same integration.
 
 What gets sent is a **curated bundle**, not the whole repo: the pruned file
 tree, the docs, declared entry points, the largest source files under budget,
-and the latest scan's own summary. A high-precision credential guard refuses
-the review when the bundle matches a known secret pattern. Review runs land
-in `<report-dir>/review/` + `review-index.json`; the dashboard renders them
-as categorized suggestions. They are deliberately NOT findings —
-non-deterministic output must never enter the baseline, the diff, or the
-score.
+a **file-metadata map** (size, lines, modification age per file), a **docs
+staleness signal** (days each doc is older than the newest source file —
+hard evidence for the outdated-docs dimension), a **per-file signature map**
+(functions/classes per file, extracted with the bundled ast-grep), and the
+latest scan's own summary. A high-precision credential guard refuses the
+review when the bundle matches a known secret pattern.
+
+**Quality pipeline** — every review output is mechanically gated:
+
+1. **Evidence requirement**: the prompt demands a `evidence` field per
+   suggestion (the exact file path it judges, plus the function or flow).
+2. **Citation check (deterministic)**: every citation is verified against
+   the repository's real file list — suggestions citing nonexistent files
+   are flagged before a human sees them.
+3. **Validation pass (LLM judge)**: a second, short LLM call checks each
+   suggestion against the cited file's actual content — confirmed /
+   rejected / uncertain. Rejected suggestions are dropped; a failed
+   validation call degrades honestly (all suggestions kept, marked
+   unverified) instead of losing the review.
+4. **Scripted score**: `100 × (0.5×verified + 0.3×evidence + 0.2×category
+   coverage)` — deterministic, no model involved, shown per review card.
+   The review view splits each run into **verified** and **unverified**
+   findings.
+
+**Division of labor** is explicit in the prompt: static analyzers own
+lint/style/naming, type errors, simple bug patterns, line coverage, the
+detectable TigerStyle subset, CVEs, secrets, dead code, complexity metrics —
+the LLM reports ONLY what no rule can express: simpler ways to reach the
+same goal, intuitive structure, docs drift, workflow/pipeline
+simplification, UX flows, product direction, architectural performance
+judgments, behavioral test gaps.
+
+Two review modes ship: **deep dive** (default — the model explores the repo
+itself via a `read_file` tool, live progress in the view) and **bundle
+mode** (single-shot, curated bundle). Experimentally verified (see
+DEVELOPMENT.md): the **specialized parallel lanes** pattern (three focused
+prompts — architecture / ux+workflows / tests+product — merged) produced
+the densest, most actionable output; the **consensus panel** (two models,
+title-intersect) yields breadth, not precision.
+
+Review runs land in `<report-dir>/review/` + `review-index.json`; the
+dedicated **LLM Review view** (`review.html`) shows local-first config,
+live progress, and the prioritized, verified/unverified-split history.
+They are deliberately NOT findings — non-deterministic output must never
+enter the baseline, the diff, or the score.
 
 ```bash
 polycheck review . --base-url https://openrouter.ai/api/v1 --model <id> --dry-run

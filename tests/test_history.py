@@ -711,3 +711,32 @@ def test_review_page_resumes_polling_and_has_stop(tmp_path: Path):
     assert "resumePolling" in html
     assert 'x.profile === "review"' in html
     assert "/api/stop" in html
+
+
+def test_review_card_splits_verified_and_unverified(tmp_path: Path):
+    """Validated runs render two groups: verified findings with a chip,
+    unverified ones after an explicit divider."""
+    from polycheck.history import snapshot_history
+    from polycheck.review import save_review
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    save_review(tmp_path, {"model": "m", "status": "ok", "parse_ok": True,
+                           "mode": "dive", "files_read": 4,
+                           "validation": {"validated": True, "confirmed": 1,
+                                          "rejected": 0, "uncertain": 1},
+                           "review_score": {"score": 90, "n": 2},
+                           "suggestions": [
+                               {"category": "docs", "title": "confirmed one",
+                                "detail": "d", "priority": "high",
+                                "verified": True},
+                               {"category": "ux", "title": "uncertain one",
+                                "detail": "d", "priority": "low",
+                                "verified": None}]})
+    from polycheck.history import generate_review_page
+    html = generate_review_page(tmp_path, project="py").read_text(encoding="utf-8")
+    assert "validated: 1 confirmed" in html
+    assert 'class="chip ok"' in html
+    assert "confirmed one" in html and "uncertain one" in html
+    assert "unverified (1)" in html
