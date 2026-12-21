@@ -278,6 +278,7 @@ def test_validate_with_llm_drops_rejected(tmp_path: Path):
 
     class FakeJudge(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
+            # BaseHTTPRequestHandler stub: no request log noise in tests.
             pass
 
         def do_POST(self):  # noqa: N802
@@ -330,11 +331,11 @@ def test_review_score_deterministic():
         {"category": "ux", "citation_ok": True, "verified": True},
         {"category": "docs", "citation_ok": False, "verified": None},
     ]
-    score = review_score(suggestions, {"validated": True})
+    score = review_score(suggestions)
     assert score["n"] == 3
     # evidence 2/3 = 0.67, verified 2/2 = 1.0, coverage 3/9 = 0.33
-    assert score["evidence_ratio"] == 0.67
-    assert score["verified_ratio"] == 1.0
+    assert score["evidence_ratio"] == pytest.approx(0.67)
+    assert score["verified_ratio"] == pytest.approx(1.0)
     expected = round(100 * (0.5 * 1.0 + 0.3 * 0.67 + 0.2 * 0.33))
     assert score["score"] == expected
 
@@ -354,6 +355,7 @@ def test_finalize_review_wires_all_layers(tmp_path: Path, monkeypatch):
 
     class FakeJudge(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
+            # BaseHTTPRequestHandler stub: no request log noise in tests.
             pass
 
         def do_POST(self):  # noqa: N802

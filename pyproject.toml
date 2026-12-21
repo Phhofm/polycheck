@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polycheck"
-version = "0.3.47"
+version = "0.3.48"
 description = "Polyglot static analysis pipeline that produces LLM-ready triage output"
 readme = "README.md"
 license = {text = "MIT"}
@@ -68,7 +68,7 @@ Changelog = "https://github.com/Phhofm/polycheck/blob/main/CHANGELOG.md"
 where = ["src"]
 
 [tool.setuptools.package-data]
-polycheck = ["py.typed", "tools/resources/*.yaml"]
+polycheck = ["py.typed", "tools/resources/*.yaml", "resources/*.md"]
 
 [tool.ruff]
 line-length = 100

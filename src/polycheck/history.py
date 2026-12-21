@@ -726,7 +726,24 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
                 + (f' · {_esc(str(doc.get("files_read", 0)))} files read'
                    if doc.get("mode") == "dive" else "")
                 + score_html + val_html + '</span>')
-        cards.append(f'<div class="rtcard">{head}{items or ""}</div>')
+        export = ""
+        if suggestions:
+            payload = json.dumps(
+                {"ts": ts, "ts_display": entry.get("ts_display", ts),
+                 "model": entry.get("model"), "mode": doc.get("mode"),
+                 "validation": doc.get("validation"),
+                 "review_score": doc.get("review_score"),
+                 "suggestions": suggestions},
+                ensure_ascii=False).replace("</", "<\\/")
+            export = (
+                '<div class="copybar">'
+                f'<button type="button" class="rvcopy" data-ts="{_esc(ts)}">'
+                'Copy as LLM context</button>'
+                f'<button type="button" class="rvdl" data-ts="{_esc(ts)}">'
+                'Download .md</button></div>'
+                f'<script type="application/json" data-review="{_esc(ts)}">'
+                f'{payload}</script>')
+        cards.append(f'<div class="rtcard">{head}{items or ""}{export}</div>')
     return "".join(cards) or (
         '<div class="dim">no reviews yet — judgment calls the static '
         'analyzers cannot make</div>')
@@ -927,15 +944,15 @@ if (rvrun) rvrun.addEventListener("click", function() {
   }).catch(function(){ rvrun.disabled = false;
     st.textContent = "GUI server not running — polycheck dashboard --serve"; });
 });
-function refreshSystem() {{
-  fetch('/api/system').then(function(r){{ return r.json(); }}).then(function(d){{
+function refreshSystem() {
+  fetch('/api/system').then(function(r){ return r.json(); }).then(function(d){
     if (!d.ok) return;
-    function bar(fillId, labelId, used, total) {{
+    function bar(fillId, labelId, used, total) {
       var pct = total > 0 ? Math.min(100, Math.round(100 * used / total)) : 0;
       document.getElementById(fillId).style.width = pct + '%';
       document.getElementById(labelId).textContent =
         (used / 1073741824).toFixed(1) + ' / ' + (total / 1073741824).toFixed(1) + ' GB (' + pct + '%)';
-    }}
+    }
     if (d.vram) bar('srvram', 'svram', d.vram.used_mib * 1048576, d.vram.total_mib * 1048576);
     bar('sram', 'sramv', d.ram.used, d.ram.total);
     bar('sdisk', 'sdiskv', d.disk.used, d.disk.total);
@@ -947,20 +964,57 @@ function refreshSystem() {{
       : 'Qwen4 not loaded — LLM review loads it on demand';
     loadBtn.classList.toggle('hidden', d.local_model_loaded);
     unloadBtn.classList.toggle('hidden', !d.local_model_loaded);
-    loadBtn.onclick = function(){{ modelAction('load', loadBtn); }};
-    unloadBtn.onclick = function(){{ modelAction('unload', unloadBtn); }};
-  }}).catch(function(){{}});
-}}
-function modelAction(action, btn) {{
+    loadBtn.onclick = function(){ modelAction('load', loadBtn); };
+    unloadBtn.onclick = function(){ modelAction('unload', unloadBtn); };
+  }).catch(function(){});
+}
+function modelAction(action, btn) {
   btn.disabled = true;
-  fetch('/api/review/model', {{method:'POST', headers:{{'Content-Type':'application/json'}},
-    body: JSON.stringify({{action: action}})}})
-  .then(function(r){{ return r.json(); }}).then(function(d){{
+  fetch('/api/review/model', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action: action})})
+  .then(function(r){ return r.json(); }).then(function(d){
     btn.disabled = false;
-    if (!d.ok) {{ document.getElementById('sysmodel').textContent = d.error; return; }}
-    refreshSystem();
-  }}).catch(function(){{ btn.disabled = false; }});
-}}
+    if (!d.ok) { document.getElementById('sysmodel').textContent = d.error; return; }
+function reviewMd(ts) {
+  var el = document.querySelector('script[data-review="' + ts + '"]');
+  if (!el) return "";
+  var d = JSON.parse(el.textContent);
+  var out = ["# polycheck LLM review — " + (d.ts_display || d.ts) +
+             " · model " + (d.model || "?")];
+  var v = d.validation || {};
+  if (v.validated) out.push("validated: " + (v.confirmed || 0) +
+    " confirmed · " + (v.rejected || 0) + " rejected" +
+    (d.review_score ? " · score " + d.review_score.score + "/100" : ""));
+  (d.suggestions || []).forEach(function(s) {
+    out.push("", "## [" + (s.priority || "low") + " · " +
+      (s.category || "") + "] " + (s.title || ""));
+    if (s.detail) out.push(s.detail);
+    if (s.evidence) out.push("evidence: " + s.evidence);
+    out.push("verified: " + (s.verified === true ? "confirmed" :
+      (s.verified === false ? "rejected" : "uncertain")));
+  });
+  return out.join("\\n");
+}
+document.querySelectorAll(".rvcopy").forEach(function(b) {
+  b.addEventListener("click", function() {
+    navigator.clipboard.writeText(reviewMd(b.dataset.ts)).then(function() {
+      b.textContent = "Copied ✓";
+    });
+  });
+});
+document.querySelectorAll(".rvdl").forEach(function(b) {
+  b.addEventListener("click", function() {
+    var blob = new Blob([reviewMd(b.dataset.ts)], {type: "text/markdown"});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "polycheck-review-" + b.dataset.ts + ".md";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+});
+refreshSystem();
+  }).catch(function(){ btn.disabled = false; });
+}
 refreshSystem();
 setInterval(refreshSystem, 5000);
 </script>
@@ -1044,7 +1098,10 @@ def _runtime_card_summary(tool: str, metrics: dict | None) -> str:
         return ""
     if tool == "axe-core":
         v = metrics.get("violations")
-        return f"{v} violation{'s' if v != 1 else ''}" if v is not None else ""
+        if v is None:
+            return ""
+        plural = "" if v == 1 else "s"
+        return f"{v} violation{plural}"
     parts = []
     labels = {"score_performance": "perf", "score_accessibility": "a11y",
               "score_best-practices": "bp", "score_seo": "seo"}
@@ -1435,6 +1492,7 @@ def _dashboard_doc(ctx: dict) -> str:
 <h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
 <div class="copybar">
   <button type="button" id="cptprompt">Copy triage prompt</button>
+  <button type="button" id="cptfindings">Copy findings as markdown</button>
   <button type="button" id="cptpath">Copy report path</button>
 </div>
 <div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
@@ -1473,6 +1531,26 @@ document.getElementById('cptpath').addEventListener('click', function(){{
   navigator.clipboard.writeText(REPORT_PATH).then(function(){{
     document.getElementById('cptpath').textContent = 'Copied ✓';
   }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
+}});
+function findingsMd() {{
+  var rows = [];
+  document.querySelectorAll('#ftable tr[data-sev]').forEach(function(tr) {{
+    var tds = tr.querySelectorAll('td');
+    if (tds.length >= 4) rows.push('- [' + tr.dataset.sev + '] ' +
+      tds[1].textContent.trim() + ' · ' + tds[2].textContent.trim() +
+      ' — ' + tds[3].textContent.trim());
+  }});
+  return ['# polycheck findings — ' + PC.project + ' · ' +
+    (PC.ts_display || PC.ts) + ' · ' + PC.profile + ' profile',
+    PC.total + ' findings (' + PC.findings_embedded + ' embedded)', '']
+    .concat(rows).join('\\n');
+}}
+document.getElementById('cptfindings').addEventListener('click', function(){{
+  var btn = document.getElementById('cptfindings');
+  navigator.clipboard.writeText(findingsMd()).then(function(){{
+    btn.textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden');
+    document.querySelector('#promptbox textarea').value = findingsMd(); }});
 }});
 var rescanbtn = document.getElementById('rescanbtn');
 var activeJobId = null;

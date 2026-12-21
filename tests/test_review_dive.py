@@ -26,6 +26,7 @@ class _FakeAgent(http.server.BaseHTTPRequestHandler):
     hits = 0
 
     def log_message(self, *a):
+        # BaseHTTPRequestHandler stub: no request log noise in tests.
         pass
 
     def _reply(self, body: dict):

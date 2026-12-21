@@ -6,32 +6,47 @@ Single log for progress, decisions, and experiments. Task checklists live in
 
 ## Next session start here
 
-State: code 0.3.47 on branch `dev/runtime-lane` (unpushed); main ==
-v0.3.47 on PyPI. ON TOP of 0.3.47, unreleased: LLM review lane
-(bundle + deep-dive agent loop), specialized review view (review.html),
-lanes navigation, review quality pipeline (evidence citations →
-deterministic citation check → LLM validation pass → scripted score),
-warm-model policy, system monitor (VRAM/RAM/disk + model load/unload),
-prompt v2 unified dimensions + v3 division-of-labor/evidence, bundle
-v3 (metadata map + docs-staleness signal + signature map via
-ast-grep). 552 tests green, ruff/mypy clean. All experiments E1–E5
-logged below with verdicts.
+State: **0.3.48 release candidate on `dev/runtime-lane`, committed, pushed,
+NOT tagged/published** — the user wants to test the RC first; tag v0.3.48
+only on explicit go. This session (2026-12-21) ran polycheck on ITSELF:
+deep static scan (all 18 tools, full deep) + live LLM dive (12
+suggestions, validation 5 confirmed/7 uncertain/0 rejected, score 100,
+1910 s UNDER GRPO TRAINING CONTENTION — graceful, see experiment log).
+Fixed from the test run: review_prompt.md missing from package-data
+(review lane was broken in every pip-installed copy!), doubled f-string
+braces in the review template killed the entire review.html script block
+in the browser, unused params (review_score/load_reviews), self-import
+in dashserver (also collapsed the dup block), nested ternary, float-eq
+test, 5 empty-stub comments, urllib FPs suppressed with reasons,
+README/DOCS drift (runtime note said adapters were "on the roadmap" —
+they ship), review-lane docs anchor in Contents. NEW: export buttons —
+per review card "Copy as LLM context" + "Download .md" (embedded JSON
+payload, no server code), findings dashboard "Copy findings as markdown"
+from the rendered table. 557 tests green, ruff/mypy clean, verify-tools
+green. pipx install refreshed from local source (established convention;
+watch the gitignored build/ dir). GUI 8137 now serves
+~/Documents/GitHub as root (folder-browse picks any repo; old
+fieldtest root retired).
 
 **Next session queue (in order):**
-1. Run polycheck on ITSELF: static scan (deep) + LLM review test
-   (deep dive) — user wants to see and test the whole lane before
-   release. Act on the findings that are real and cheap.
-2. Polish review-lane / lanes-ui / quality-pipeline / docs from that
-   test run.
-3. THEN bump to 0.3.48 + CHANGELOG + commit + push + CI green.
-   **DO NOT tag/publish** — the user explicitly wants to test before
-   release. Tagging v0.3.48 happens only on explicit user go.
-4. Later backlog: chunked whole-repo dive (OCR-style batching),
-   evidence+score from smart-review (DONE — shipped in the pipeline),
-   consensus via semantic matching (title-match failed, E4),
-   LongCodeZip perplexity ranking + Repofuse dependency graph (v4
-   ideas), baseline --profile bug + the other lane-verified backlog
-   items below.
+1. User tests the 0.3.48 RC (dashboard on another codebase). On
+   explicit go: tag v0.3.48 + publish.
+2. **Stretch goal (user): perfect 100 on polycheck itself** — zero
+   findings via REAL fixes + legitimate config only (cspell project
+   dictionary, markdownlint style), suppression stays FP-only. The
+   dashboard score formula already defines 100 = zero findings
+   (test_score_100_requires_zero_findings_of_any_severity). Biggest
+   honest block: 78 test-coverage LOWs = real tests, not config.
+   Includes the 5 S3776 complexity refactors (review_dive.run 41,
+   cli.review 29, history cards 28, validate_with_llm 25,
+   chat_messages 19) and the remaining duplicate blocks.
+3. Backlog from the dive: ScanPipeline extraction, --json-summary CI
+   flag (cheap + useful), scan alias (verify+run+dashboard), tool-level
+   dashboard progress, _tool_row result-shape standardization,
+   install-missing logic shared between run/verify-tools, --no-dedupe
+   removal (needs user call), typed Tool metrics contract,
+   history.py module split (2000 lines), chunked whole-repo dive,
+   LongCodeZip/Repofuse v4 ideas, baseline --profile bug.
 
 **Environment (this machine):**
 - GUI dev server: port 8137 (`python3 /tmp/kilo/serve_gui.py`,
@@ -48,8 +63,7 @@ logged below with verdicts.
   code going to OpenRouter for dev-speed tests; /tmp may not survive
   a reboot — ask the user to re-provide if missing).
 - bf-cache note: the HF cache leftover on the SSD was deleted
-  (2026-12-21); the server uses the plain model dir only.
-
+   (2026-12-21); the server uses the plain model dir only.
 
 ## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, REJECTED — spiked)
 
@@ -156,7 +170,7 @@ language → seeded verifier):
    collided with our if-bool-return — 1:1 porting double-flags);
    live-probe a per-rule fixture; re-derive the seeded expected count
    (sloppy.ts may trip new rules).
-6. Dashboard/browser tests: API-level tests exist; NO automated browser
+ 7. Dashboard/browser tests: API-level tests exist; NO automated browser
    tests today. Add pytest-playwright smoke suite (load, filter chips,
    row detail, rescan disable) — verified manually via Playwright MCP
    2026-12-18 (all green, evidence in session).
@@ -340,6 +354,38 @@ rejected 0, score 98/100. Findings match the known backlog themes
 with precise anchors. 551 tests green.
 Verdict: ACCEPTED — the review output is now mechanically quality-
 gated; hallucinated citations are dropped before a human sees them.
+
+## Self-test: polycheck on polycheck — deep scan + dive under GRPO contention (2026-12-21)
+
+The full session queue item 1+2: deep static self-scan (all 18
+applicable tools — complete deep, 9 HIGH / 74 MED new since the
+12-18 baseline; triage verdicts in .polycheck.yml + fixes in this
+session's commit) and a live LLM dive (qwen4-local) — while GRPO
+training held 10.4/12.3 GB VRAM at 73 % util, load average 13.8.
+
+Dive result: completed — 12 suggestions, 5 files / 62k chars, parse_ok,
+validation 5 confirmed / 7 uncertain / 0 rejected, score 100/100, in
+1910 s vs the ~960 s warm-idle baseline (2× slower, did not break).
+Cheap real suggestions fixed same-session: README java row duplicate
+(stray misaligned line; java-slop merged into the real Java row), DOCS
+runtime note claimed adapters were "on the roadmap" while the same
+document ships them, review-lane docs missing from the Contents list.
+Structural suggestions logged in the queue above (ScanPipeline,
+--json-summary, module split, ...).
+
+The self-test caught two REAL release blockers no static tool saw:
+1. `resources/review_prompt.md` missing from package-data — the review
+   lane crashed with FileNotFoundError in every pip-installed copy
+   (source tree masked it). Fixed + consistency guard test.
+2. Doubled f-string braces in REVIEW_PAGE_TEMPLATE shipped literally
+   (`function refreshSystem() {{`) — invalid JS killed the ENTIRE
+   review.html script block in the browser (form, live polling, system
+   card). Regression from the history-split commit; found by reading
+   the generated HTML, not by any analyzer. Fixed + template guard test.
+
+Verdict: ACCEPTED — dogfooding works and is worth the session; the
+contention run doubles as a stress-test data point (lane degrades
+gracefully under GPU/CPU contention).
 
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 

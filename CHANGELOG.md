@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.48 - 2026-12-21 (release candidate — NOT published, user tests first)
+
+Added — self-test round + LLM-context export:
+
+  * **Export from the dashboard** (user request): every review-history
+    card carries "Copy as LLM context" + "Download .md" — the review
+    doc (model, validation verdicts, score, suggestions with evidence)
+    serializes to LLM-ready markdown client-side from an embedded JSON
+    payload, no server code, static pages stay static. The findings
+    dashboard gains "Copy findings as markdown" (renders the embedded
+    findings table to markdown).
+  * **polycheck on itself, full pass**: deep static scan (18/18 tools)
+    + live qwen4 deep-dive (12 suggestions, validation 5/7/0, score
+    100) — see DEVELOPMENT.md for the contention-stress data point.
+
+Fixed — two release blockers the self-test caught:
+
+  * `resources/review_prompt.md` was missing from package-data: the
+    review lane raised FileNotFoundError in EVERY pip-installed copy
+    (the source tree masked it). Regression guard test added.
+  * Doubled f-string braces in the review page template shipped as
+    invalid JavaScript and killed the entire review.html script block
+    (run form, live dive progress, system card) in the browser.
+    Template guard test added.
+  * Unused parameters (review_score/validation, load_reviews/limit),
+    self-import in dashserver (PYTHONPATH pinning now resolves the
+    package via __file__), nested ternary in history, float-equality
+    assertions in the review-score test, empty-stub comments in the
+    fake HTTP handlers (sonarless S1186).
+  * Docs drift the dive caught: DOCS.md claimed the runtime adapters
+    were "on the roadmap" while the same document ships them; README
+    architecture box had a stray duplicated Java line; the LLM review
+    lane section is now linked from the Contents list.
+
 ## 0.3.47 - 2026-12-18
 
 Added — the runtime lane:

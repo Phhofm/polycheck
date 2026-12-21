@@ -528,6 +528,7 @@ def test_review_models_endpoint_proxies_and_validates(tmp_path: Path):
 
     class FakeModels(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
+            # BaseHTTPRequestHandler stub: no request log noise in tests.
             pass
 
         def do_GET(self):  # noqa: N802

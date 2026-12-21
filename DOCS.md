@@ -16,6 +16,7 @@ Complete reference for `polycheck` CLI, profiles, configuration, analyzers, MCP 
 6. [The Daily Loop (Baseline, Suppressions, Pre-Push, Reviewer)](#the-daily-loop)
 7. [Configuration (`.polycheck.yml`)](#configuration)
 8. [Tool Matrix (37 Analyzers)](#tool-matrix)
+   - [The runtime lane](#the-runtime-lane) · [The LLM review lane](#the-llm-review-lane)
 9. [Architecture & `sonarless` (Docker)](#architecture--sonarless-docker)
 10. [MCP Server Reference & Manual Setup](#mcp-server-reference)
 11. [Standalone LLM Skill](#use-polycheck-from-an-llm-skill)
@@ -211,10 +212,11 @@ disable:
 
 ## Tool Matrix
 
-> **Runtime note:** polycheck is static analysis. For web apps, complement it
-> with runtime analyzers on the built app — **Lighthouse** (Core Web Vitals,
-> payload size, render-blocking resources) and **axe-core** (accessibility).
-> Dedicated adapters are on the roadmap; today they run outside polycheck.
+> **Runtime note:** polycheck is static analysis. For web apps, the runtime
+> lane complements it on the **built app** — **Lighthouse** (Core Web Vitals,
+> payload size, render-blocking resources) and **axe-core** (accessibility)
+> run as dedicated adapters (`deep` profile, heavy: Chrome + npx /
+> chromedriver required; see the rows below and `### The runtime lane`).
 
 | Language / Surface | Tool | What it does |
 |--------------------|------|--------------|

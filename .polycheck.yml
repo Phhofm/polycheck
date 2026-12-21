@@ -60,6 +60,21 @@ suppress:
   # cli.py: the tracks list is iterated three times (tracked/untracked/
   # ignored counts) - a list is required, not a generator.
   - sonar:smell:python:S7500@src/polycheck/cli.py
+  # --- Triage round 4 (2026-12-21): LLM review lane false positives ---
+  # dashserver.py:679 probes the LOCAL llama-server health endpoint at a
+  # hardcoded loopback URL (http://127.0.0.1:<fixed port>/v1/models).
+  # Plain http on loopback is the designed keyless local reviewer lane;
+  # TLS would require certificates the local server does not have.
+  - insecure-urlopen@src/polycheck/dashserver.py
+  - dynamic-urllib-use-detected@src/polycheck/dashserver.py
+  # llm.py / review_dive.py: the urllib URL is the user-configured
+  # base_url (OpenRouter https, or the local llama-server's
+  # http://127.0.0.1:8138). Supporting plain-http localhost IS the
+  # designed keyless local lane; the file:// scheme concern does not
+  # apply - this is a CLI the user runs on their own machine against
+  # their own configured endpoint, no elevation involved.
+  - dynamic-urllib-use-detected@src/polycheck/llm.py
+  - dynamic-urllib-use-detected@src/polycheck/review_dive.py
 
 # LLM review lane (Stage 1 smoke test): local Ollama, keyless.
 # max_chars keeps the bundle inside small local context windows.

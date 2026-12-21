@@ -16,3 +16,4 @@ polycheck-reports/
 sonar-metrics.json
 uv.lock
 sonar-project.properties
+/index.html

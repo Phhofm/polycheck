@@ -34,12 +34,11 @@ Static analyzers catch what prompts miss, and handing an LLM a structured findin
         │             depcheck · dependency-cruiser · ts-slop          │
         │  Rust/Go    clippy · cargo-audit · golangci-lint             │
         │             govulncheck                                      │
-        │  Java       pmd · tiger-style                                │
+        │  Java       pmd · tiger-style · java-slop                    │
         │  Security   gitleaks · semgrep · zizmor · actionlint         │
         │  Universal  scb-check · sonarless (SonarQube, Docker)        │
         │             cspell · shellcheck · hadolint                   │
         │  Runtime    lighthouse · axe-core (the built app, Chrome)    │
-│  Java       pmd · tiger-style · java-slop                    │
         │  Docs       markdownlint-cli2 · lychee · docs-drift          │
         └──────────────┬───────────────────────────────────────────────┘
                        ▼

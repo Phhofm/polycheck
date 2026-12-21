@@ -238,9 +238,7 @@ class JobRunner:
         GUI's scans must use the same feature set the GUI itself has."""
         import sys
 
-        import polycheck
-
-        pkg_parent = str(Path(polycheck.__file__).parent.parent)
+        pkg_parent = str(Path(__file__).parent.parent)
         self.child_env["PYTHONPATH"] = (
             pkg_parent + os.pathsep + os.environ.get("PYTHONPATH", "")
         )
@@ -266,9 +264,7 @@ class JobRunner:
         llama-server itself)."""
         import sys
 
-        import polycheck
-
-        pkg_parent = str(Path(polycheck.__file__).parent.parent)
+        pkg_parent = str(Path(__file__).parent.parent)
         self.child_env["PYTHONPATH"] = (
             pkg_parent + os.pathsep + os.environ.get("PYTHONPATH", "")
         )

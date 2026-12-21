@@ -740,3 +740,69 @@ def test_review_card_splits_verified_and_unverified(tmp_path: Path):
     assert 'class="chip ok"' in html
     assert "confirmed one" in html and "uncertain one" in html
     assert "unverified (1)" in html
+
+
+def test_review_page_ships_valid_js_no_template_braces(tmp_path: Path):
+    """Regression guard: the review template is .replace()-based (plain
+    string) — doubled f-string braces ship literally and kill the whole
+    script block in the browser (broke the live view + system card in
+    the 0.3.47 review-lane code)."""
+    from polycheck.history import generate_review_page, snapshot_history
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    html = generate_review_page(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    from polycheck.history import REVIEW_PAGE_TEMPLATE
+    assert "{{" not in REVIEW_PAGE_TEMPLATE
+    assert "}}" not in REVIEW_PAGE_TEMPLATE
+    assert "function refreshSystem() {" in html
+
+
+def _review_card_fixture(tmp_path: Path):
+    from polycheck.history import snapshot_history
+    from polycheck.review import save_review
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    save_review(tmp_path, {"model": "m", "status": "ok", "parse_ok": True,
+                           "mode": "dive", "files_read": 4,
+                           "validation": {"validated": True, "confirmed": 1,
+                                          "rejected": 0, "uncertain": 1},
+                           "review_score": {"score": 90, "n": 2},
+                           "suggestions": [
+                               {"category": "docs", "title": "confirmed one",
+                                "detail": "the detail text", "priority": "high",
+                                "verified": True},
+                               {"category": "ux", "title": "uncertain one",
+                                "detail": "d", "priority": "low",
+                                "verified": None}]})
+
+
+def test_review_page_export_per_card(tmp_path: Path):
+    """Each review card carries an LLM-context export: embedded JSON
+    payload + Copy + Download buttons (user request 2026-12-21)."""
+    from polycheck.history import generate_review_page
+
+    _review_card_fixture(tmp_path)
+    html = generate_review_page(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    assert 'class="rvcopy"' in html
+    assert 'class="rvdl"' in html
+    assert 'data-review="' in html                 # embedded payload per card
+    assert '"confirmed one"' in html               # payload carries suggestions
+    assert "polycheck-review-" in html             # download filename prefix
+    assert "application/json" in html              # JSON script blocks
+
+
+def test_dashboard_findings_export_button(tmp_path: Path):
+    from polycheck.history import generate_dashboard, snapshot_history
+
+    (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
+    snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
+                     "default", repo="py", repo_path=str(tmp_path))
+    html = generate_dashboard(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    assert 'id="cptfindings"' in html

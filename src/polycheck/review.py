@@ -453,8 +453,7 @@ def validate_with_llm(base_url: str, model: str, api_key: str,
                   "rejected": rejected, "uncertain": uncertain}
 
 
-def review_score(suggestions: list[dict],
-                 validation: dict | None) -> dict:
+def review_score(suggestions: list[dict]) -> dict:
     """Scripted quality score for an LLM review (smart-review pattern):
     deterministic, documented, no model involved.
     score = 100 × (0.5 × verified_ratio + 0.3 × evidence_ratio
@@ -498,7 +497,7 @@ def finalize_review(doc: dict, repo: Path, bundle: dict,
         doc["suggestions"] = kept
         suggestions = kept
     doc["validation"] = validation or {"validated": False}
-    doc["review_score"] = review_score(suggestions, validation)
+    doc["review_score"] = review_score(suggestions)
     return doc
 
 
@@ -581,7 +580,7 @@ def save_review(report_dir: Path, doc: dict) -> Path:
     return out / f"{ts}.json"
 
 
-def load_reviews(report_dir: Path, limit: int = 20) -> list[dict]:
+def load_reviews(report_dir: Path) -> list[dict]:
     """The review index (oldest first), tolerant of a missing file."""
     path = Path(report_dir) / REVIEW_INDEX_FILENAME
     if not path.exists():
