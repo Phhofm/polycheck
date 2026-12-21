@@ -31,6 +31,17 @@ fieldtest root retired).
 **Next session queue (in order):**
 1. User tests the 0.3.48 RC (dashboard on another codebase). On
    explicit go: tag v0.3.48 + publish.
+   RC test round 1 feedback SHIPPED (commit 94afffa): live scan
+   progress (spinner + animated dots + refresh), project-card delete
+   (DELETE /api/project — scan artifacts only, baseline/review kept),
+   REAL runtime lane: runtime-only runs record in runtime-index.json +
+   runtime-history/ and never displace the static findings dashboard;
+   runtime.html is the top-right tab; historical lane links point at
+   the live lane pages; styled 404. ENVIRONMENT CHANGE: the GUI server
+   root is now /home/phhofm/polycheck-projects (a dedicated projects
+   dir) — pointing serve() at a repo parent made scans write
+   scan-index.json INTO the repos (polluted; cleaned up + migrated the
+   legacy runtime entry into the lane).
 2. **Stretch goal (user): perfect 100 on polycheck itself** — zero
    findings via REAL fixes + legitimate config only (cspell project
    dictionary, markdownlint style), suppression stays FP-only. The
