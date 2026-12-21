@@ -6,27 +6,43 @@ Single log for progress, decisions, and experiments. Task checklists live in
 
 ## Next session start here
 
-State: **0.3.48 release candidate on `dev/runtime-lane`, committed, pushed,
-NOT tagged/published** — the user wants to test the RC first; tag v0.3.48
-only on explicit go. This session (2026-12-21) ran polycheck on ITSELF:
-deep static scan (all 18 tools, full deep) + live LLM dive (12
-suggestions, validation 5 confirmed/7 uncertain/0 rejected, score 100,
-1910 s UNDER GRPO TRAINING CONTENTION — graceful, see experiment log).
-Fixed from the test run: review_prompt.md missing from package-data
-(review lane was broken in every pip-installed copy!), doubled f-string
-braces in the review template killed the entire review.html script block
-in the browser, unused params (review_score/load_reviews), self-import
-in dashserver (also collapsed the dup block), nested ternary, float-eq
-test, 5 empty-stub comments, urllib FPs suppressed with reasons,
-README/DOCS drift (runtime note said adapters were "on the roadmap" —
-they ship), review-lane docs anchor in Contents. NEW: export buttons —
-per review card "Copy as LLM context" + "Download .md" (embedded JSON
-payload, no server code), findings dashboard "Copy findings as markdown"
-from the rendered table. 557 tests green, ruff/mypy clean, verify-tools
-green. pipx install refreshed from local source (established convention;
-watch the gitignored build/ dir). GUI 8137 now serves
-~/Documents/GitHub as root (folder-browse picks any repo; old
-fieldtest root retired).
+State (2026-12-21, end of the CUDA/model session): **0.3.48 release
+candidate on dev/runtime-lane — pushed to dev (NOT main), NOT
+tagged/published.** Tag v0.3.48 only on Philip's explicit go. 567
+tests green, ruff/mypy clean. pipx installs from the LOCAL checkout
+(pipx install --force <repo>) — branch-independent.
+
+THE session finding: the whole local review lane ran CPU-only for
+weeks — the unsloth llama.cpp build (b13171, variant cuda13-newer)
+needs LD_LIBRARY_PATH=/usr/local/lib/ollama/cuda_v13 for
+libcudart.so.13; without it --list-devices reports none. With it:
+Qwen4-35B 25.7 tok/s (was 6.2, 4.1×; warm dive 158 s vs 13-32 min),
+Mellum2.1-12B 193 tok/s full-GPU. The auto-start detects and injects
+the lib path now (review.local.ld_library_path overrides) —
+guard-tested. Model files are PERMANENT real files on the SSD:
+/media/phhofm/SSD/models/Qwen4-35B-A3B-UD-Q4_K_XL/ (36.2 GB, shard 2
+re-downloaded after the dangling-symlink-to-deleted-HF-cache bug) and
+/media/phhofm/SSD/models/mellum21/ (8.07 GB).
+
+Model bake-off verdict (E7, bundle mode): Qwen4-35B-A3B stays the
+review model (most specific, found 2 real bugs we fixed: runtime-lane
+delta vs static index, MCP tool-count docs drift). Mellum: 193 tok/s
+but review quality not competitive yet (1 stale suggestion in bundle,
+dive read 1 file). Remote dive re-runs via OpenRouter limped in
+recovery loops (cause unconfirmed — rate limits or turn timeouts);
+the dive-mode model comparison was done LOCALLY instead: dive scored
+100/11 suggestions in 158 s. Caveat honored: bundle ≠ dive — the
+bundle-vs-dive difference was smaller than expected on the CUDA basis.
+
+ENVIRONMENT (working state, do not break): GUI server 8137
+(python3 /tmp/kilo/serve_gui.py, root /home/polycheck-projects —
+started via background_process, restart it after code changes);
+Qwen4 llama-server on 8138 with LD_LIBRARY_PATH set (persistent
+background process); OpenRouter dev key /tmp/kilo/orkey; the review
+lane's keyless-local env contract is POLYCHECK_REVIEW_API_KEY="" (empty
+string, not unset). NO PUSHES TO MAIN without Philip's go — dev-only
+pushes are safe (CI branches: [main, dev] does not match
+dev/runtime-lane, so dev pushes trigger nothing).
 
 **Next session queue (in order):**
 1. User tests the 0.3.48 RC (dashboard on another codebase). On
