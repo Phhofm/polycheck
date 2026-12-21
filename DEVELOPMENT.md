@@ -382,6 +382,11 @@ The self-test caught two REAL release blockers no static tool saw:
    review.html script block in the browser (form, live polling, system
    card). Regression from the history-split commit; found by reading
    the generated HTML, not by any analyzer. Fixed + template guard test.
+3. Windows portability (CI 9x3 caught both; Linux never sees them):
+   (a) the ast-grep rules tempfile's mkstemp fd was never closed, so
+   the unlink raised WinError 32 on an open handle; (b) `_signatures`
+   hardcoded `["npx", ...]` — CreateProcess cannot execute npm .cmd
+   shims, now routes through the existing portable npx_command().
 
 Verdict: ACCEPTED — dogfooding works and is worth the session; the
 contention run doubles as a stress-test data point (lane degrades
