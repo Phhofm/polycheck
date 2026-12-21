@@ -32,13 +32,15 @@ from rich.table import Table
 
 from . import __version__
 from .config import Config
+from .dashboard import (
+    generate_dashboard,
+    generate_projects_index,
+    refresh_parent_index,
+)
 from .detect import detect
 from .finding import Finding
 from .history import (
-    generate_dashboard,
-    generate_projects_index,
     ingest_report_json,
-    refresh_parent_index,
     snapshot_history,
 )
 from .initializer import (
@@ -248,7 +250,7 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
         )
         generate_dashboard(report_dir, project=repo.name)
         if entry.get("lane") == "runtime":
-            from .history import generate_runtime_page
+            from .dashboard import generate_runtime_page
 
             generate_runtime_page(report_dir, project=repo.name)
         refresh_parent_index(report_dir)

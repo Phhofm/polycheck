@@ -1,0 +1,1490 @@
+"""The static dashboard pages: findings dashboard, runtime lane, and
+the multi-project index.
+
+Every page is a static HTML file with the data embedded (the embedded
+``window.__PC_DATA__`` blob is what scripts and LLMs read directly; the
+visual page is for humans, the data is for machines). The shared System
+card (``_SYSCARD_HTML`` / ``_SYSTEM_JS``) is one source used by all
+three lanes — the findings dashboard, review.html, and runtime.html.
+
+The score itself lives in :mod:`polycheck.scoring`; the scan history
+and index it renders live in :mod:`polycheck.history`.
+"""
+from __future__ import annotations
+
+import html as html_mod
+import json
+from pathlib import Path
+from typing import Any
+
+from .history import (
+    RUNTIME_TOOLS,
+    STATE_RESCAN_CLEAN,
+    _rescan_possible,
+    compute_state,
+    ingest_report_json,
+    load_index,
+    load_runtime_index,
+)
+from .scoring import SEV_ORDER, SEV_SHORT, _score_for_page
+
+
+def _esc(s: Any) -> str:
+    return html_mod.escape(str(s), quote=True)
+
+
+def _js(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+
+
+def generate_dashboard(report_dir: Path, project: str = "",
+                       ts: str | None = None) -> Path:
+    """Generate a dashboard from the scan history: the project's current
+    dashboard.html (latest snapshot), or — with ts — the per-scan page
+    history/<ts>/dashboard.html for navigating old results."""
+    report_dir = Path(report_dir)
+    index = load_index(report_dir)
+    if not index:
+        raise FileNotFoundError(f"no scan history under {report_dir}")
+    entry: dict[str, Any] | None = (
+        index[-1] if ts is None
+        else next((e for e in index if e["ts"] == ts), None)
+    )
+    if entry is None:
+        raise KeyError(f"scan {ts} not in history under {report_dir}")
+    snap = json.loads((report_dir / entry["file"]).read_text(encoding="utf-8"))
+    return _write_dashboard(report_dir, snap, index,
+                            project or snap.get("repo", ""), ts=ts)
+
+
+def _next_action(total: int, has_history: bool) -> tuple[str, str]:
+    if total == 0 and has_history:
+        label = "ESCALATION WINDOW"
+        text = (
+            "Deterministic layer clean — logic and auth-flow issues are outside "
+            "static templates. Next rung: LLM-assisted code review, then dynamic "
+            "testing against a local instance."
+        )
+        return label, text
+    if total == 0:
+        return (
+            "NOTHING PENDING",
+            "Clean scan. Re-scan after changes — polycheck --diff reports only "
+            "new findings against the baseline.",
+        )
+    return (
+        "TRIAGE",
+        "Triage with your LLM — work the CRITICAL findings first, then HIGH by "
+        "cluster. The LOW tail is baseline material, not homework. Building a "
+        "web app? Runtime analyzers (Lighthouse, axe-core) catch what static "
+        "analysis cannot — performance and accessibility of the running app.",
+    )
+
+
+def _findings_rows(snapshot: dict, cap: int = 600) -> list[dict]:
+    """Embedded findings: CRITICAL/HIGH in full, then MEDIUM up to the cap."""
+    rows = [f for f in snapshot["findings"] if f["severity"] in ("CRITICAL", "HIGH")]
+    rest = [f for f in snapshot["findings"] if f["severity"] not in ("CRITICAL", "HIGH")]
+    rest.sort(key=lambda f: (SEV_ORDER.get(f["severity"], 9), f["tool"], f["file"] or ""))
+    return (rows + rest)[:cap]
+
+
+def _ring_svg(score: int) -> str:
+    """Lighthouse-style rating ring for the dashboard hero."""
+    import math
+    circ = 2 * math.pi * 36
+    offset = round(circ * (1 - score / 100), 1)
+    if score >= 90:
+        ring_color = "#58a66b"
+    elif score >= 50:
+        ring_color = "#f0b429"
+    else:
+        ring_color = "#ff5d5d"
+    return (f'<svg width="84" height="84" viewBox="0 0 84 84">'
+            f'<circle cx="42" cy="42" r="36" stroke="#26261f" stroke-width="8" fill="none"/>'
+            f'<circle cx="42" cy="42" r="36" stroke="{ring_color}" stroke-width="8" fill="none" '
+            f'stroke-dasharray="{circ}" stroke-dashoffset="{offset}" transform="rotate(-90 42 42)" stroke-linecap="round"/>'
+            f'<text x="42" y="48" text-anchor="middle" fill="{ring_color}" font-size="22" font-family="ui-monospace,monospace">{score}</text></svg>')
+
+
+def _finding_rows_html(rows: list[dict]) -> str:
+    """The expandable findings table rows (detail row hidden per finding)."""
+    parts: list[str] = []
+    for i, f in enumerate(rows):
+        short = SEV_SHORT.get(f["severity"], "?")
+        loc = _esc(f["file"] or "") + (f":{f['line']}" if f["line"] else "")
+        detail = f'<div>{_esc(f["message"])}</div>'
+        if f.get("doc_url"):
+            detail += (
+                f'<div>reference: <a href="{_esc(f["doc_url"])}">'
+                f'{_esc(f["doc_url"])}</a></div>'
+            )
+        detail += f'<div class="dim">fingerprint: {_esc(f["fingerprint"])}</div>'
+        parts.append(
+            f'<tr class="frow" data-sev="{f["severity"]}" data-idx="{i}">'
+            f'<td><span class="chip {f["severity"].lower()}">{short}</span></td>'
+            f'<td class="mono">{_esc(f["tool"])} · {_esc(f["rule"])}</td>'
+            f'<td class="mono">{loc}</td>'
+            f'<td class="msg">{_esc(f["message"][:160])}</td></tr>'
+            f'<tr class="fdetail" id="fd{i}" hidden><td colspan="4">{detail}</td></tr>'
+        )
+    return "\n".join(parts) or '<tr><td colspan="4" class="dim">no findings</td></tr>'
+
+
+def _stepper_html(state_info: dict) -> str:
+    """The workflow stepper; the escalation window is the clean state
+    past its escalation deadline."""
+    states = ["never scanned", "findings open", "triaged / baselined",
+              "fixed", STATE_RESCAN_CLEAN, "escalation window"]
+    current = state_info["state"]
+    if current == STATE_RESCAN_CLEAN and state_info["escalation"]:
+        current = "escalation window"
+    return "".join(
+        f'<span class="{"here" if s == current else ""}">{s}</span><span>▸</span>'
+        for s in states
+    )
+
+
+_TOOL_LABELS = {"ok": "OK", "no-findings": "CLEAN", "not-applicable": "N/A",
+                "not-installed": "NOT INSTALLED", "skipped": "SKIPPED",
+                "error": "ERROR", "timeout": "TIMEOUT"}
+
+
+def _tool_rows_html(tools: list[dict]) -> str:
+    """The per-tool result table; non-ok rows surface their reason."""
+    rows = "\n".join(
+        f'<tr><td class="mono">{_esc(t["name"])}</td>'
+        f'<td><span class="chip t-{_esc(t["status"])}">{_esc(_TOOL_LABELS.get(t["status"], t["status"].upper()))}</span>'
+        + (f'<div class="treason">{_esc(t["message"])}</div>'
+           if t.get("message") and t["status"] not in ("ok", "no-findings") else "")
+        + '</td>'
+        f'<td class="num">{t["findings"]}</td><td class="num">{t["duration_sec"]} s</td></tr>'
+        for t in tools
+    )
+    return rows or '<tr><td colspan="4" class="dim">no tool results in this snapshot</td></tr>'
+
+
+def _tool_status_counts(tools: list[dict]) -> tuple[int, int, int]:
+    """(ok, error/timeout, not-applicable) counts over the tool rows."""
+    return (
+        sum(1 for t in tools if t["status"] == "ok"),
+        sum(1 for t in tools if t["status"] in ("error", "timeout")),
+        sum(1 for t in tools if t["status"] == "not-applicable"),
+    )
+
+
+def _data_payload(
+    snap: dict, project: str, counts: dict, tools: list[dict],
+    index: list[dict], rows: list[dict], total: int, historical: bool,
+) -> dict:
+    """The window.__PC_DATA__ payload embedded for LLMs and scripts."""
+    return {
+        "project": project,
+        "ts": snap["ts"],
+        "ts_display": snap["ts_display"],
+        "profile": snap["profile"],
+        "total": total,
+        "by_severity": counts,
+        "tools": tools,
+        "history": list(reversed(index[-12:])),
+        "findings_embedded": len(rows),
+        "findings_total": total,
+        "repo_path": snap.get("repo_path", ""),
+        "scan_number": len(index),
+        "historical": historical,
+    }
+
+
+def _dashboard_ctx(
+    report_dir: Path, snap: dict, index: list[dict], project: str,
+    ts: str | None,
+) -> dict:
+    """All computed values the dashboard template references."""
+    historical = ts is not None and ts != index[-1]["ts"]
+    total = snap["total"]
+    sev = snap.get("by_severity", {})
+    counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
+    has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
+    label, action = _next_action(total, has_history)
+    rows = _findings_rows(snap)
+    score_info = _score_for_page(report_dir, snap, historical)
+    report_abs = str(report_dir.resolve())
+    tools = snap.get("tools", [])
+    ok_n, err_n, na_n = _tool_status_counts(tools)
+    data = _data_payload(snap, project, counts, tools, index, rows, total, historical)
+    ctx = _chrome_ctx(report_dir, snap, index, historical, ts)
+    ctx.update(_history_ctx(index, counts, total, ctx["nested"]))
+    ctx.update({
+        "snap": snap, "project": project, "index": index, "tools": tools,
+        "historical": historical, "total": total, "counts": counts,
+        "label": label, "action": action, "rows": rows,
+        "score_info": score_info,
+        "grade": score_info["grade"],
+        "ok_n": ok_n, "err_n": err_n, "na_n": na_n,
+        "report_abs": report_abs,
+        "triage_prompt": _triage_prompt(report_abs),
+        "finding_rows": _finding_rows_html(rows),
+        "tool_rows": _tool_rows_html(tools),
+        "data": data,
+    })
+    return ctx
+
+
+def _triage_prompt(report_abs: str) -> str:
+    """The copyable triage prompt for the dashboard's copy button.
+    Paths are pasted into shells and LLM chats on any platform — the
+    report path is normalized to forward slashes."""
+    report_abs = report_abs.replace("\\", "/")
+    return (
+        "Triage the polycheck report for this project.\n\n"
+        "Report files:\n"
+        f"- {report_abs}/polycheck-report.md (human-readable)\n"
+        f"- {report_abs}/polycheck-report.json (machine-readable, full findings)\n\n"
+        "1) Read the report and check whether these findings are legitimate "
+        "(static analyzers can false-positive).\n"
+        "2) Fix them one bug at a time — quality and security first.\n"
+        "3) Summarize what you fixed and what you rejected as false positives.\n"
+        "4) Rerun the polycheck scan on this project so the dashboard shows the delta."
+    )
+
+
+_RUNTIME_SUMMARY_KEYS = {
+    # metrics keys → card summary, in render order
+    "lighthouse": ("score_performance", "score_accessibility",
+                   "score_best-practices", "score_seo"),
+    "axe-core": ("violations",),
+}
+
+_RUNTIME_LABELS = {"lighthouse": "Lighthouse", "axe-core": "axe-core"}
+
+_SYSCARD_HTML = """<div class="syscard" id="syscard">
+  <div class="sysrow"><b>System</b>
+    <span id="sysmodel" class="dim">checking model…</span>
+    <button type="button" id="sysload" class="hidden">Load LLM model</button>
+    <button type="button" id="sysunload" class="hidden">Unload LLM model (free resources)</button>
+  </div>
+  <div class="sysbar">CPU <div class="pbar"><div class="pfill" id="scpufill"></div></div><span id="scpulabel" class="mono"></span></div>
+  <div class="sysbar">VRAM <div class="pbar"><div class="pfill" id="srvram"></div></div><span id="svram" class="mono"></span></div>
+  <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
+  <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
+</div>"""
+
+_SYSTEM_CSS = """
+.syscard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+padding:12px 14px;margin-bottom:10px;font-size:12.5px}
+.sysrow{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.sysrow button{background:var(--bg);border:1px solid var(--line);color:var(--muted);
+font-size:11px;padding:3px 10px;cursor:pointer}
+.sysrow button:hover{color:var(--amber);border-color:var(--amber)}
+.hidden{display:none}
+.sysbar{display:flex;align-items:center;gap:8px;margin:5px 0;font-family:var(--mono);
+font-size:11px;color:var(--muted)}
+.pbar{flex:1;height:6px;background:#101013;border-radius:4px;overflow:hidden;min-width:120px}
+.pfill{height:100%;background:var(--amber);width:0;transition:width .4s}
+"""
+
+# Plain JavaScript (single braces) — interpolated into f-string templates
+# via {SYSTEM_JS} and into .replace() templates via __SYSTEM_JS__.
+_SYSTEM_JS = """
+function refreshSystem() {
+  fetch('/api/system').then(function(r) { return r.json(); }).then(function(d) {
+    if (!d.ok) return;
+    function bar(fillId, labelId, used, total) {
+      var pct = total > 0 ? Math.min(100, Math.round(100 * used / total)) : 0;
+      document.getElementById(fillId).style.width = pct + '%';
+      document.getElementById(labelId).textContent =
+        (used / 1073741824).toFixed(1) + ' / ' + (total / 1073741824).toFixed(1) + ' GB (' + pct + '%)';
+    }
+    if (d.vram) bar('srvram', 'svram', d.vram.used_mib * 1048576, d.vram.total_mib * 1048576);
+    if (d.cpu) {
+      document.getElementById('scpufill').style.width = d.cpu.percent + '%';
+      document.getElementById('scpulabel').textContent = d.cpu.percent + '% busy';
+    } else {
+      document.getElementById('scpufill').style.width = '0';
+      document.getElementById('scpulabel').textContent = 'n/a';
+    }
+    bar('sram', 'sramv', d.ram.used, d.ram.total);
+    bar('sdisk', 'sdiskv', d.disk.used, d.disk.total);
+    var model = document.getElementById('sysmodel');
+    var loadBtn = document.getElementById('sysload');
+    var unloadBtn = document.getElementById('sysunload');
+    model.textContent = d.local_model_loaded
+      ? 'Qwen4 loaded (warm) — LLM review ready'
+      : 'Qwen4 not loaded — LLM review loads it on demand';
+    loadBtn.classList.toggle('hidden', d.local_model_loaded);
+    unloadBtn.classList.toggle('hidden', !d.local_model_loaded);
+    loadBtn.onclick = function() { modelAction('load', loadBtn); };
+    unloadBtn.onclick = function() { modelAction('unload', unloadBtn); };
+  }).catch(function() {});
+}
+function modelAction(action, btn) {
+  btn.disabled = true;
+  fetch('/api/review/model', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: action})})
+  .then(function(r) { return r.json(); }).then(function(d) {
+    btn.disabled = false;
+    if (!d.ok) { document.getElementById('sysmodel').textContent = d.error; return; }
+    refreshSystem();
+  }).catch(function() { btn.disabled = false; });
+}
+refreshSystem();
+setInterval(refreshSystem, 5000);
+"""
+
+_RUNTIME_PAGE_CSS = """
+:root{--bg:#141416;--card:#1b1b1e;--text:#e8e6e1;--muted:#a5a1a0;--dim:#6f6c6a;
+--line:#2c2c2f;--line-soft:#232326;--amber:#f5a623;--ok:#6fbf73;--crit:#e05252;
+--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sans:system-ui,sans-serif;
+--radius:10px}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--text);
+font-family:var(--sans);padding:0 28px 60px;max-width:1180px}
+header{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;
+border-bottom:1px solid var(--line)}
+.wordmark{font-weight:800;font-size:20px}
+.lanes{display:flex;gap:4px;margin-left:auto}
+.lane{font-size:12px;padding:4px 12px;border:1px solid var(--line);
+color:var(--muted);text-decoration:none}
+.lane.active{background:var(--amber);border-color:var(--amber);color:#0c0c0e;
+font-weight:700}
+h2{font-size:16px;margin:26px 0 10px}
+.rtcard{background:var(--card);border:1px solid var(--line);
+border-radius:var(--radius);padding:14px 16px;margin-bottom:12px}
+.rtsum{font-family:var(--mono);font-size:12px;color:var(--amber);margin-top:6px}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+td,th{border-bottom:1px solid var(--line-soft);padding:6px 10px;font-size:12.5px;
+text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:400;font-size:11px}
+.sev{font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:5px;
+border:1px solid var(--line)}
+.sev.CRITICAL,.sev.HIGH{color:var(--crit)}.sev.MEDIUM{color:var(--amber)}
+.sev.LOW,.sev.INFO{color:var(--muted)}
+.dim{color:var(--muted);font-size:12px}
+.mono{font-family:var(--mono);font-size:11px}
+"""
+
+
+def _runtime_scan_card(entry: dict, snap: dict) -> str:
+    """One runtime-results card: tool rows with summaries + the findings
+    table, shared by the runtime lane's history and full-scan results."""
+    rows = "".join(
+        f'<tr><td><span class="sev {_esc(str(f.get("severity")))}">'
+        f'{_esc(str(f.get("severity")))}</span></td>'
+        f'<td class="mono">{_esc(str(f.get("tool")))} · '
+        f'{_esc(str(f.get("rule")))}</td>'
+        f'<td class="mono">{_esc(str(f.get("file") or ""))}:'
+        f'{_esc(str(f.get("line") or ""))}</td>'
+        f'<td>{_esc(str(f.get("message", "")))}</td></tr>'
+        for f in (snap.get("findings") or [])[:40])
+    tool_cards = []
+    for t in snap.get("tools") or []:
+        if t.get("name") not in RUNTIME_TOOLS:
+            continue
+        summary = _runtime_card_summary(t.get("name", ""), t.get("metrics"))
+        tool_cards.append(
+            f'<div><b>{_esc(_RUNTIME_LABELS.get(t.get("name", ""), t.get("name", "")))}</b> '
+            f'<span class="dim">{_esc(str(t.get("status", "")))} · '
+            f'{t.get("findings", 0)} findings</span>'
+            + (f'<div class="rtsum">{_esc(summary)}</div>' if summary else "")
+            + "</div>")
+    return (
+        f'<div class="rtcard"><b>{_esc(str(entry.get("ts_display", entry.get("ts", ""))))}</b>'
+        + "".join(f'<div style="margin-top:8px">{c}</div>' for c in tool_cards)
+        + (f'<table><tr><th>sev</th><th>tool · rule</th><th>location</th>'
+           f'<th>message</th></tr>{rows}</table>' if rows else "")
+        + "</div>")
+
+
+def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
+    """The Runtime lane view (runtime.html): the runtime tools (Run
+    buttons in serve mode, System card) plus one card per runtime scan
+    (Lighthouse, axe-core), newest first — findings, category scores,
+    violation counts. The runtime scans never touch the findings
+    dashboard's data; this page is where they live."""
+    report_dir = Path(report_dir)
+    run_enabled = _rescan_possible(report_dir)
+    index = load_runtime_index(report_dir)
+    cards: list[str] = []
+    for entry in reversed(index):
+        snap_file = report_dir / entry.get("file", "")
+        try:
+            snap = json.loads(snap_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        cards.append(_runtime_scan_card(entry, snap))
+    # full scans that ran runtime tools as part of a static scan keep
+    # their runtime results visible here too (deep profile on web repos)
+    shown_ts = {e.get("ts") for e in index}
+    for entry in reversed(load_index(report_dir)):
+        if entry.get("ts") in shown_ts:
+            continue
+        if not any(t.get("name") in RUNTIME_TOOLS
+                   for t in (entry.get("tools") or [])):
+            continue
+        snap_file = report_dir / entry.get("file", "")
+        try:
+            snap = json.loads(snap_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        cards.append(_runtime_scan_card(entry, snap))
+    tools_section = _runtime_html(_latest_static_runtime_rows(report_dir),
+                                  run_enabled, report_dir=report_dir)
+    if not tools_section:
+        tools_section = ('<div class="rtcard dim">no runtime tool has run '
+                         'on this project yet — Lighthouse and axe-core '
+                         'appear here after their first run</div>')
+    static_note = "" if run_enabled else (
+        '<div class="dim">Static page — runtime scans run from the GUI '
+        '(polycheck dashboard --serve).</div>')
+    syscard = _SYSCARD_HTML if run_enabled else ""
+    empty = ('<div class="rtcard dim">no runtime results yet — hit Run on '
+             'a tool above</div>' if not cards and run_enabled else
+             ('' if cards else
+              '<div class="rtcard dim">no runtime results recorded</div>'))
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Runtime — {_esc(project) if project else "project"}</title>
+<style>{_RUNTIME_PAGE_CSS}{_SYSTEM_CSS}
+.runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
+font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-top:8px}}
+.runtime-run:disabled{{opacity:.5;cursor:default}}
+</style></head>
+<body>
+<header><a class="lane" href="dashboard.html">← Findings</a>
+<span class="wordmark">polycheck</span>
+<nav class="lanes">
+<a class="lane" href="dashboard.html">Findings</a>
+<a class="lane" href="review.html">LLM Review</a>
+<a class="lane active" href="runtime.html">Runtime</a>
+</nav></header>
+{syscard}
+<h2>Runtime tools</h2>
+{tools_section}
+<h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
+<p class="dim">Runtime scans audit the BUILT app (Lighthouse: Core Web Vitals
+and accessibility scores; axe-core: accessibility violations). They record
+here and never displace the static findings dashboard's history.</p>
+{empty}{"".join(cards)}
+{static_note}
+<script>var PC = {{project: {json.dumps(project, ensure_ascii=False)}}};</script>
+<script>{_SYSTEM_JS}
+document.querySelectorAll('.runtime-run').forEach(function(b) {{
+  b.addEventListener('click', function() {{
+    b.disabled = true;
+    fetch('/api/run-runtime', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{project: PC.project, tool: b.dataset.tool}})}})
+    .then(function(r) {{ return r.json(); }}).then(function(d) {{
+      if (!d.ok) {{ b.disabled = false; return; }}
+      pollRuntime(d.job.id);
+    }}).catch(function() {{ b.disabled = false; }});
+  }});
+}});
+function pollRuntime(jobId) {{
+  var poll = setInterval(function() {{
+    fetch('/api/jobs').then(function(r) {{ return r.json(); }}).then(function(jd) {{
+      var job = (jd.jobs || []).filter(function(x) {{ return x.id === jobId; }})[0];
+      if (job && job.status === 'running') return;
+      clearInterval(poll);
+      location.reload();
+    }}).catch(function() {{}});
+  }}, 2000);
+}}
+</script>
+</body></html>
+"""
+    out = report_dir / "runtime.html"
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
+def _runtime_card_summary(tool: str, metrics: dict | None) -> str:
+    """The card's last-result summary: Lighthouse category scores,
+    axe-core's violation count — 'the last result summary' from the
+    scan history's own tool rows."""
+    if not metrics:
+        return ""
+    if tool == "axe-core":
+        v = metrics.get("violations")
+        if v is None:
+            return ""
+        plural = "" if v == 1 else "s"
+        return f"{v} violation{plural}"
+    parts = []
+    labels = {"score_performance": "perf", "score_accessibility": "a11y",
+              "score_best-practices": "bp", "score_seo": "seo"}
+    for key in _RUNTIME_SUMMARY_KEYS.get(tool, ()):
+        if key in metrics:
+            parts.append(f"{labels[key]} {metrics[key]}")
+    return " · ".join(parts)
+
+
+def _latest_static_runtime_rows(report_dir: Path) -> list[dict]:
+    """The latest static snapshot's runtime tool rows (empty when the
+    latest scan ran no runtime tools) — the runtime page's Run buttons
+    also come from full scans that included lighthouse/axe-core."""
+    index = load_index(report_dir)
+    if not index:
+        return []
+    return [t for t in (index[-1].get("tools") or [])
+            if t.get("name") in RUNTIME_TOOLS]
+
+
+def _runtime_html(tools: list[dict], run_enabled: bool, report_dir=None) -> str:
+    """The Runtime section: cards for the runtime analyzers the scan
+    ran, each with the last result summary and (serve mode) a Run
+    button. Runtime-only runs record in the runtime lane — their last
+    state merges in here so the Run buttons and summaries survive a
+    static-only latest snapshot. A repo whose scans never included a
+    runtime tool sees nothing — no dead UI on static repos."""
+    rows = [t for t in tools if t.get("name") in RUNTIME_TOOLS]
+    if report_dir is not None:
+        seen = {t.get("name") for t in rows}
+        runtime_index = load_runtime_index(report_dir)
+        if runtime_index:
+            snap_file = report_dir / runtime_index[-1].get("file", "")
+            try:
+                snap = json.loads(snap_file.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                snap = {}
+            for t in snap.get("tools") or []:
+                if t.get("name") in RUNTIME_TOOLS and t.get("name") not in seen:
+                    rows.append(t)
+                    seen.add(t.get("name"))
+    if not rows:
+        return ""
+    cards = []
+    for t in rows:
+        summary = _runtime_card_summary(t["name"], t.get("metrics"))
+        summary_html = f'<div class="rtsum">{_esc(summary)}</div>' if summary else ""
+        btn = (f'<button type="button" class="runtime-run" '
+               f'data-tool="{_esc(t["name"])}" '
+               f'id="runruntime-{_esc(t["name"])}">Run</button>'
+               if run_enabled else "")
+        cards.append(
+            f'<div class="rtcard"><b>{_esc(_RUNTIME_LABELS.get(t["name"], t["name"]))}</b> '
+            f'<span class="dim">{_esc(t.get("status", ""))} · '
+            f'{t.get("findings", 0)} findings</span>'
+            f'{summary_html}{btn}</div>'
+        )
+    return (
+        '<div class="runtime"><h2>Runtime</h2>'
+        + "".join(cards)
+        + '<div class="dim">audits the built app — static analysis sees '
+          'the code, this sees what the browser does with it</div></div>'
+    )
+
+
+def _rescan_html(snap: dict, historical: bool) -> str:
+    """The Rescan button + status span; hidden for archive pages and
+    repos without a recorded path (the server cannot rescan those)."""
+    if snap.get("repo_path") and not historical:
+        return (
+            '<button type="button" id="rescanbtn">Rescan</button>'
+            '<span id="rescanstatus" class="dim"></span>'
+        )
+    return ""
+
+
+def _back_html(report_dir: Path, nested: bool) -> str:
+    """The projects back link, only when the parent really is a
+    projects index (a semantic check — stray index.html files must not
+    produce a dead link)."""
+    if not _is_projects_index(report_dir.parent):
+        return ""
+    parent = "../../" if nested else "../"
+    return f'<a class="back" href="{parent}index.html">← projects</a>'
+
+
+def _chrome_ctx(
+    report_dir: Path, snap: dict, index: list[dict],
+    historical: bool, ts: str | None,
+) -> dict:
+    """Page chrome: back link, rescan button, historical banner, stepper,
+    rating ring. Nested = per-scan pages sit one level deeper."""
+    nested = ts is not None
+    rescan_html = _rescan_html(snap, historical)
+    back_html = _back_html(report_dir, nested)
+    hist_banner = (
+        f'<div class="histbanner">HISTORICAL SCAN — {_esc(snap["ts_display"])} · '
+        f'this is not the current state — <a href="../../dashboard.html">open the current dashboard</a></div>'
+        if historical else ""
+    )
+    score = _score_for_page(report_dir, snap, historical)["score"]
+    return {
+        "nested": nested,
+        "lane_prefix": "../../" if nested else "",
+        "rescan_html": rescan_html,
+        "back_html": back_html,
+        "hist_banner": hist_banner,
+        "stepper": _stepper_html(compute_state(report_dir, snap, index)),
+        "ring": _ring_svg(score) if score is not None else "",
+    }
+
+
+def _history_ctx(
+    index: list[dict], counts: dict, total: int, nested: bool,
+) -> dict:
+    """History table rows and the severity filter chips."""
+    hist_rows = list(reversed(index[-12:]))
+    hist_html = "\n".join(
+        f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}</a></td>'
+        f'<td class="mono">{_esc(e["profile"])}</td>'
+        f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
+        f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
+        f'<td class="num">{e.get("by_severity", {}).get("HIGH", 0)}</td>'
+        f'<td class="num"><span class="f">{e.get("new", 0)}</span> new / <span class="g">{e.get("fixed", 0)}</span> fixed</td></tr>'
+        for e in hist_rows
+    )
+    sev_counts = ", ".join(f"{k} {v:,}" for k, v in counts.items())
+    filter_chips = f'<button class="fchip" data-sev="ALL">ALL {total:,}</button>' + "".join(
+        f'<button class="fchip" data-sev="{k}">{SEV_SHORT[k]} {counts[k]:,}</button>'
+        for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+        if counts.get(k)
+    )
+    return {
+        "hist_rows": hist_rows,
+        "hist_html": hist_html,
+        "sev_counts": sev_counts,
+        "filter_chips": filter_chips,
+    }
+
+
+def _write_dashboard(
+    report_dir: Path, snap: dict, index: list[dict], project: str,
+    ts: str | None = None,
+) -> Path:
+    ctx = _dashboard_ctx(report_dir, snap, index, project, ts)
+    doc = _dashboard_doc(ctx)
+    out = report_dir / ("dashboard.html" if ts is None
+                        else f"history/{ts}/dashboard.html")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
+def _dashboard_doc(ctx: dict) -> str:
+    """The dashboard HTML template; every value comes pre-computed in ctx."""
+    back_html = ctx["back_html"]
+    lane_prefix = ctx["lane_prefix"]
+    nested = ctx["nested"]
+    snap = ctx["snap"]
+    project = ctx["project"]
+    stepper = ctx["stepper"]
+    hist_banner = ctx["hist_banner"]
+    total = ctx["total"]
+    index = ctx["index"]
+    tools = ctx["tools"]
+    label = ctx["label"]
+    action = ctx["action"]
+    sev_counts = ctx["sev_counts"]
+    ok_n = ctx["ok_n"]
+    err_n = ctx["err_n"]
+    na_n = ctx["na_n"]
+    ring = ctx["ring"]
+    score_info = ctx["score_info"]
+    grade = ctx["grade"]
+    rescan_html = ctx["rescan_html"]
+    counts = ctx["counts"]
+    tool_rows = ctx["tool_rows"]
+    hist_rows = ctx["hist_rows"]
+    hist_html = ctx["hist_html"]
+    rows = ctx["rows"]
+    filter_chips = ctx["filter_chips"]
+    finding_rows = ctx["finding_rows"]
+    triage_prompt = ctx["triage_prompt"]
+    report_abs = ctx["report_abs"]
+    data = ctx["data"]
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>polycheck — {_esc(project or "scan")}</title>
+<style>
+  :root{{
+    --bg:#0c0c0e; --line:#232328; --line-soft:#1b1b1f;
+    --text:#e8e6e1; --muted:#8f8d86; --dim:#5c5a55;
+    --amber:#f0b429; --crit:#ff5d5d; --high:#ff9440; --low:#8f8d86;
+    --ok:#58a66b;
+    --mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;
+    --sans:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
+  }}
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  body{{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.5}}
+  .wrap{{max-width:1180px;margin:0 auto;padding:0 28px 60px}}
+  header{{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;border-bottom:1px solid var(--line)}}
+  .wordmark{{font-weight:800;font-size:20px;letter-spacing:-.02em}}
+  .wordmark::after{{content:"";display:inline-block;width:9px;height:9px;background:var(--amber);margin-left:3px}}
+  .ver{{font-family:var(--mono);font-size:12px;color:var(--muted)}}
+  .proj{{margin-left:auto;font-family:var(--mono);font-size:13px;color:var(--muted)}}
+  .lanes{{display:flex;gap:4px;margin-left:auto}}
+  .syscard{{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:10px 14px;margin:14px 0;font-size:12.5px}}
+  .sysrow{{display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap}}
+  .hidden{{display:none}}
+  .sysrow button{{background:var(--bg);border:1px solid var(--line);color:var(--muted);
+    font-family:var(--sans);font-size:11px;padding:4px 10px;cursor:pointer}}
+  .sysrow button:hover{{color:var(--amber);border-color:var(--amber)}}
+  .sysbar{{display:flex;align-items:center;gap:8px;margin:4px 0;font-family:var(--mono);font-size:11px;color:var(--muted)}}
+  .sysbar .pbar{{flex:0 0 220px;margin:0}}
+  .lane{{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}}
+  .lane.active{{background:var(--amber);border-color:var(--amber);color:#0c0c0e;font-weight:700}}
+  .lane:not(.active):not(.dim):hover{{border-color:var(--amber);color:var(--amber)}}
+  .proj b{{color:var(--text);font-weight:600}}
+  .state{{display:flex;border:1px solid var(--line);border-top:none;font-family:var(--mono);font-size:11px;overflow-x:auto}}
+  .state span{{padding:7px 14px;color:var(--dim);white-space:nowrap;border-right:1px solid var(--line-soft)}}
+  .state .here{{color:var(--amber);background:#17130a}}
+  .hero{{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);border-bottom:1px solid var(--line)}}
+  .hero-left{{padding:30px 34px 30px 0}}
+  .total{{font-family:var(--mono);font-weight:700;font-size:84px;line-height:1;color:var(--amber);letter-spacing:-.03em}}
+  .total small{{font-size:20px;color:var(--muted);font-weight:400;letter-spacing:0}}
+  .stateline{{margin-top:10px;color:var(--muted)}}
+  .stateline b{{color:var(--text)}}
+  .next{{margin-top:16px;border-left:3px solid var(--amber);padding:8px 0 8px 14px}}
+  .next .label{{font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:.08em}}
+  .next p{{margin-top:3px}}
+  .hero-right{{padding:30px 0 30px 34px;border-left:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--muted);line-height:1.9}}
+  #scanlive{{margin-top:14px;border:1px dashed #4a4122;padding:10px 14px}}
+  #scanlive.hidden{{display:none}}
+  .sltitle{{color:var(--amber);font-size:10px;letter-spacing:.12em}}
+  .pbar{{height:6px;background:#26261f;margin:8px 0 10px}}
+  .pfill{{height:6px;background:var(--amber);width:0}}
+  .slrow{{font-family:var(--mono);font-size:11.5px;padding:2px 0}}
+  .slrow.ok{{color:var(--ok)}}
+  .slrow.pend{{color:var(--dim)}}
+  .slrow.run{{color:var(--amber)}}
+  .slrow.err{{color:var(--crit)}}
+  #slstop{{margin-top:8px;background:none;border:1px solid var(--crit);color:var(--crit);
+    font-family:var(--mono);font-size:11px;padding:4px 10px;cursor:pointer}}
+  .hero-right b{{color:var(--text)}}
+  .kpis{{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}}
+  .kpi{{padding:18px 18px 16px;border-right:1px solid var(--line-soft)}}
+  .kpi:last-child{{border-right:none}}
+  .kpi .n{{font-family:var(--mono);font-size:30px;font-weight:700;letter-spacing:-.02em}}
+  .kpi .l{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--muted);margin-top:2px}}
+  .kpi.crit .n{{color:var(--crit)}} .kpi.high .n{{color:var(--high)}}
+  .kpi.med .n{{color:var(--amber)}} .kpi.low .n{{color:var(--low)}}
+  .treason{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:3px;font-weight:400}}
+  .copybar{{display:flex;gap:10px;margin:6px 0 10px;flex-wrap:wrap}}
+  .copybar button{{background:#131316;border:1px solid var(--line);color:var(--amber);
+    font-family:var(--mono);font-size:11px;padding:5px 12px;cursor:pointer}}
+  .copybar button:hover{{border-color:var(--amber)}}
+  #promptbox{{margin:8px 0}}
+  #promptbox textarea{{width:100%;min-height:170px;background:#0c0c0e;color:var(--text);
+    border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;padding:10px}}
+  #rescanbtn{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
+  .runtime{{margin-top:6px}}
+  .rtcard{{border:1px solid var(--line);padding:10px 12px;margin-bottom:8px}}
+  .rtcard b{{font-size:13px}}
+  .rtcard .dim{{font-size:11.5px;margin-left:6px}}
+  .rtsum{{font-family:var(--mono);font-size:12px;color:var(--amber);margin-top:4px}}
+  .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
+    font-family:var(--sans);font-size:11.5px;padding:4px 12px;cursor:pointer;margin-top:6px}}
+  .runtime-run:disabled{{opacity:.5;cursor:default}}
+  .rvin{{background:var(--bg);border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:12px;padding:6px 8px;margin:0 6px 6px 0;width:260px}}
+  #rvload,#rvrun{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
+  #rvrun:disabled,.rvbusy{{opacity:.5;cursor:default}}
+  .rvitem{{padding:8px 0;border-top:1px solid var(--line-soft)}}
+  .rvitem .rcat{{font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+    color:var(--dim);margin:0 6px}}
+  .rvitem .msg{{color:var(--muted);font-size:12.5px;margin-top:2px}}
+  .rvraw{{font-family:var(--mono);font-size:11px;color:var(--muted);
+    white-space:pre-wrap;border:1px solid var(--line);padding:8px;overflow-x:auto}}
+  .rvbar{{height:6px;background:var(--line);margin:8px 0 4px}}
+  .rvbarfill{{height:6px;background:var(--amber);transition:width .6s}}
+  .rvfiles{{font-size:10.5px;color:var(--dim);word-break:break-all}}
+  h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
+  table{{width:100%;border-collapse:collapse;font-size:13.5px}}
+  th{{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:left;font-weight:400;padding:0 10px 8px 0}}
+  td{{padding:7px 10px 7px 0;border-top:1px solid var(--line-soft);vertical-align:top}}
+  td.mono,.mono{{font-family:var(--mono);font-size:12.5px}}
+  td.msg{{font-size:13px}}
+  .num{{text-align:right;font-family:var(--mono)}} th.num{{text-align:right}}
+  .chip{{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.08em;padding:2px 7px;border:1px solid}}
+  .chip.critical{{color:var(--crit);border-color:#4a2424}}
+  .chip.high{{color:var(--high);border-color:#4a3320}}
+  .chip.medium{{color:var(--amber);border-color:#4a3d1a}}
+  .chip.low{{color:var(--low);border-color:#33333a}}
+  .chip.info{{color:#6e7681;border-color:#26303a}}
+  .chip.t-ok{{color:var(--ok);border-color:#2c4a36}}
+  .chip.t-error,.chip.t-timeout{{color:var(--crit);border-color:#4a2424}}
+  .chip.t-no-findings,.chip.t-not-installed{{color:#6e7681;border-color:#26303a}}
+  .chip.t-not-applicable,.chip.t-skipped{{color:var(--dim);border-color:#232328}}
+  .f{{color:var(--crit)}} .g{{color:var(--ok)}}
+  .cols{{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:36px}}
+  .start .head{{display:flex;gap:8px;align-items:baseline}}
+  .start .loc{{font-family:var(--mono);font-size:11px;color:var(--dim)}}
+  .start .msg{{font-size:13px;color:var(--text);margin-top:2px}}
+  .start>div{{padding:9px 0;border-top:1px solid var(--line-soft)}}
+  .start>div:first-of-type{{border-top:none}}
+  .filters{{display:flex;gap:8px;margin:10px 0 12px;flex-wrap:wrap}}
+  .back{{color:var(--amber);text-decoration:none;font-family:var(--mono);font-size:12px;margin-right:10px}}
+  .histbanner{{background:#3a2b12;border:1px solid var(--amber);color:var(--amber);padding:10px 14px;margin:10px 0;font-family:var(--mono);font-size:12.5px}}
+  .histbanner a{{color:var(--amber)}}
+  td .hlink{{color:inherit;text-decoration:none}} td .hlink:hover{{color:var(--amber)}}
+  .frow{{cursor:pointer}}
+  .frow:hover td{{background:#17130a}}
+  .fdetail td{{background:#101013;font-size:12.5px}}
+  .fdetail a{{color:var(--amber)}}
+  .fchip{{font-family:var(--mono);font-size:11px;padding:3px 10px;border:1px solid var(--line);color:var(--muted);cursor:pointer;background:none}}
+  .fchip.on{{color:var(--amber);border-color:#8a6d1f;background:#17130a}}
+  .dim{{color:var(--dim)}}
+  footer{{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11px;color:var(--dim);line-height:1.8}}
+  @media (max-width:900px){{.hero,.cols{{grid-template-columns:1fr}}.hero-right{{border-left:none;padding-left:0}}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  {back_html}
+  <span class="wordmark">polycheck</span>
+  <span class="ver">v{_esc(snap.get("polycheck_version", "?"))} · {_esc(snap["profile"])} profile</span>
+  <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
+  <nav class="lanes">
+    <a class="lane{' active' if not nested else ''}" href="{lane_prefix}dashboard.html">Findings</a>
+    <a class="lane" href="{lane_prefix}review.html">LLM Review</a>
+    <a class="lane" href="{lane_prefix}runtime.html" title="runtime lane — audits the built app (Lighthouse, axe-core); runs land here, never in the findings history">Runtime</a>
+  </nav>
+</header>
+<div class="state">{stepper}</div>
+<div class="hero">
+  <div class="hero-left">
+    {hist_banner}
+    <div class="total">{total:,} <small>findings</small></div>
+    <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
+{_SYSCARD_HTML}
+<script>
+{_SYSTEM_JS}
+</script>
+<div class="next">
+      <div class="label">{_esc(label)}</div>
+      <p>{_esc(action)}</p>
+    </div>
+    <div id="scanlive" class="hidden">
+      <div class="sltitle">SCAN IN PROGRESS · <span id="slpct">0%</span> · <span id="slelapsed">0s</span></div>
+      <div class="pbar"><div class="pfill" id="slfill"></div></div>
+      <div id="sllist"></div>
+      <button type="button" id="slstop">Stop scan</button>
+    </div>
+  </div>
+  <div class="hero-right">
+    <div><b>Severity</b> {sev_counts}</div>
+    <div><b>Tools</b> {ok_n} ok · {err_n} error · {na_n} not applicable</div>
+    <div><b>Data</b> polycheck-report.json · scan-index.json · history/</div>
+    <div><b>For LLMs</b> window.__PC_DATA__ (embedded) or the JSON report</div>
+    <div style="display:flex;gap:14px;align-items:center;margin-top:10px">
+      {ring}
+      <div><b>Codebase rating</b><br>{_esc(grade or "")} — weighted {_esc(score_info.get("weighted", 0))} findings<br>density {_esc(score_info.get("density"))}/kLOC · <span style="color:var(--dim)">formula in DOCS</span></div>
+    </div>
+    {rescan_html}
+  </div>
+</div>
+<div class="kpis">
+  <div class="kpi crit"><div class="n">{counts["CRITICAL"]:,}</div><div class="l">CRITICAL</div></div>
+  <div class="kpi high"><div class="n">{counts["HIGH"]:,}</div><div class="l">HIGH</div></div>
+  <div class="kpi med"><div class="n">{counts["MEDIUM"]:,}</div><div class="l">MEDIUM</div></div>
+  <div class="kpi low"><div class="n">{counts["LOW"]:,}</div><div class="l">LOW</div></div>
+  <div class="kpi"><div class="n">{counts["INFO"]:,}</div><div class="l">INFO</div></div>
+</div>
+<div class="cols">
+  <div>
+    <h2>Tools</h2>
+    <table>
+      <tr><th>tool</th><th>status</th><th class="num">findings</th><th class="num">time</th></tr>
+      {tool_rows}
+    </table>
+  </div>
+  <div>
+    <h2>Start here</h2>
+    <div class="start">
+      {"".join(
+        f'<div><div class="head"><span class="chip {f["severity"].lower()}">{SEV_SHORT[f["severity"]]}</span>'
+        f'<span class="loc">{_esc(f["tool"])} · {_esc(f["rule"])}</span></div>'
+        f'<div class="msg">{_esc(f["file"] or "")}{(":" + str(f["line"])) if f["line"] else ""} — {_esc(f["message"][:140])}</div></div>'
+        for f in _findings_rows(snap)[:6]
+      ) or '<div class="dim">no findings — nothing to start with</div>'}
+    </div>
+  </div>
+</div>
+    <h2>Scan history (latest {len(hist_rows)})</h2>
+    <table>
+      <tr><th>when</th><th>profile</th><th class="num">score</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
+      {hist_html or '<tr><td colspan="7" class="dim">first scan — history starts here</td></tr>'}
+    </table>
+<h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
+<div class="copybar">
+  <button type="button" id="cptprompt">Copy triage prompt</button>
+  <button type="button" id="cptfindings">Copy findings as markdown</button>
+  <button type="button" id="cptpath">Copy report path</button>
+</div>
+<div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
+<div class="filters">{filter_chips}</div>
+<table id="ftable">
+  <tr><th>sev</th><th>tool · rule</th><th>location</th><th>message</th></tr>
+  {finding_rows}
+</table>
+<footer>
+  generated from scan history · static page, no server · open findings = not baselined ·
+  for LLMs and scripts: window.__PC_DATA__ or polycheck-report.json
+</footer>
+</div>
+<script>window.__PC_DATA__ = {_js(data)};</script>
+<script>
+var PC = window.__PC_DATA__;
+document.querySelectorAll('.fchip').forEach(function(b){{
+  b.addEventListener('click', function(){{
+    document.querySelectorAll('.fchip').forEach(function(x){{x.classList.remove('on')}});
+    b.classList.add('on');
+    var sev = b.dataset.sev;
+    document.querySelectorAll('#ftable tr[data-sev]').forEach(function(tr){{
+      tr.style.display = (sev === 'ALL' || tr.dataset.sev === sev) ? '' : 'none';
+    }});
+  }});
+}});
+document.querySelector('.fchip').classList.add('on');
+var TRIAGE_PROMPT = {_js(triage_prompt)};
+var REPORT_PATH = {_js(report_abs)};
+document.getElementById('cptprompt').addEventListener('click', function(){{
+  navigator.clipboard.writeText(TRIAGE_PROMPT).then(function(){{
+    document.getElementById('cptprompt').textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
+}});
+document.getElementById('cptpath').addEventListener('click', function(){{
+  navigator.clipboard.writeText(REPORT_PATH).then(function(){{
+    document.getElementById('cptpath').textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
+}});
+function findingsMd() {{
+  var rows = [];
+  document.querySelectorAll('#ftable tr[data-sev]').forEach(function(tr) {{
+    var tds = tr.querySelectorAll('td');
+    if (tds.length >= 4) rows.push('- [' + tr.dataset.sev + '] ' +
+      tds[1].textContent.trim() + ' · ' + tds[2].textContent.trim() +
+      ' — ' + tds[3].textContent.trim());
+  }});
+  return ['# polycheck findings — ' + PC.project + ' · ' +
+    (PC.ts_display || PC.ts) + ' · ' + PC.profile + ' profile',
+    PC.total + ' findings (' + PC.findings_embedded + ' embedded)', '']
+    .concat(rows).join('\\n');
+}}
+document.getElementById('cptfindings').addEventListener('click', function(){{
+  var btn = document.getElementById('cptfindings');
+  navigator.clipboard.writeText(findingsMd()).then(function(){{
+    btn.textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden');
+    document.querySelector('#promptbox textarea').value = findingsMd(); }});
+}});
+var rescanbtn = document.getElementById('rescanbtn');
+var activeJobId = null;
+var rvload = document.getElementById('rvload');
+if (rvload) rvload.addEventListener('click', function(){{
+  rvload.disabled = true;
+  fetch('/api/review/models', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{base_url: document.getElementById('rvbase').value.trim(),
+                           api_key: document.getElementById('rvkey').value}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    rvload.disabled = false;
+    var list = document.getElementById('rvmodels');
+    list.innerHTML = '';
+    if (!d.ok) {{ document.getElementById('rvstatus').textContent = 'Models: ' + (d.error || 'failed'); return; }}
+    (d.models || []).forEach(function(m){{
+      var opt = document.createElement('option');
+      opt.value = m;
+      list.appendChild(opt);
+    }});
+    document.getElementById('rvstatus').textContent = (d.models || []).length + ' models loaded';
+  }}).catch(function(){{ rvload.disabled = false;
+    document.getElementById('rvstatus').textContent = 'GUI server not running'; }});
+}});
+var rvrun = document.getElementById('rvrun');
+if (rvrun) rvrun.addEventListener('click', function(){{
+  var st = document.getElementById('rvstatus');
+  rvrun.disabled = true;
+  st.textContent = 'Reviewing — judgment takes a minute…';
+  fetch('/api/review', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{project: PC.project,
+      base_url: document.getElementById('rvbase').value.trim(),
+      model: document.getElementById('rvmodel').value.trim(),
+      api_key: document.getElementById('rvkey').value,
+      mode: document.getElementById('rvdive') && document.getElementById('rvdive').checked ? 'dive' : 'bundle'}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); rvrun.disabled = false; return; }}
+    var live = document.getElementById('rvlive');
+    var poll = setInterval(function(){{
+      fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(jd){{
+        var job = (jd.jobs || []).filter(function(x){{ return x.id === d.job.id; }})[0];
+        if (d.job.profile === 'review' && live) {{
+          fetch('/api/review/progress?project=' + encodeURIComponent(PC.project))
+            .then(function(r){{ return r.json(); }}).then(function(pd){{
+            if (!pd.ok || !pd.active) return;
+            live.hidden = false;
+            var pct = Math.min(100, Math.round(100 * (pd.files_read || 0) / Math.max(pd.files_estimate || 30, 1)));
+            var el = pd.started ? Math.max(0, Math.floor(Date.now() / 1000 - pd.started)) : 0;
+            var eltxt = Math.floor(el / 60) + ":" + ("0" + (el % 60)).slice(-2);
+            live.innerHTML = '<b>Live</b> <div class=dim>' + (pd.phase || '') + ' · ' + (pd.current || '') + ' · ' + eltxt + ' elapsed</div>'
+              + '<div class=rvbar><div class=rvbarfill style="width:' + pct + '%"></div></div>'
+              + '<div class=dim>' + (pd.files_read || 0) + ' files read · ' + (pd.chars_read || 0).toLocaleString() + ' chars · ' + pct + '% est. coverage</div>'
+              + '<div class="mono rvfiles">' + ((pd.files_read_list || []).slice(-6).join(' · ')) + '</div>';
+          }});
+        }}
+        if (job && job.status === 'running') return;
+        clearInterval(poll);
+        location.reload();
+      }});
+    }}, 2000);
+  }}).catch(function(){{ rvrun.disabled = false;
+    st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+}});
+if (rescanbtn) rescanbtn.addEventListener('click', function(){{
+  var st = document.getElementById('rescanstatus');
+  st.textContent = 'Starting rescan…';
+  rescanbtn.disabled = true;
+  fetch('/api/new-scan', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{repo_path: PC.repo_path, profile: PC.profile, name: PC.project}})}})
+  .then(function(r){{ return r.json(); }}).then(function(d){{
+    if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); rescanbtn.disabled = false; return; }}
+    activeJobId = d.job.id;
+    document.getElementById('scanlive').classList.remove('hidden');
+    st.textContent = '';
+    pollScan(activeJobId);
+  }}).catch(function(){{ st.textContent = 'GUI server not running — polycheck dashboard --serve'; rescanbtn.disabled = false; }});
+}});
+(function(){{  // resume any running job on page load — the user must always
+  // see WHY nothing is clickable
+  if (PC.historical) return;  // archive pages never show live state
+  fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+    var mine = null;
+    d.jobs.forEach(function(x){{ if (x.status === 'running' && x.project === PC.project) mine = x; }});
+    if (!mine) return;
+    activeJobId = mine.id;
+    var btn = document.getElementById('rescanbtn');
+    btn.disabled = true;
+    if (mine.profile === 'review') {{
+      btn.textContent = 'A review is currently running';
+      document.getElementById('rescanstatus').textContent =
+        'See the LLM Review view for live progress.';
+      return;  // no scan progress UI for a review job
+    }}
+    btn.textContent = 'A scan is currently running';
+    document.getElementById('scanlive').classList.remove('hidden');
+    document.getElementById('rescanstatus').textContent = '';
+    pollScan(activeJobId);
+  }}).catch(function(){{}});
+}})();
+document.getElementById('slstop').addEventListener('click', function(){{
+  if (!activeJobId) return;
+  fetch('/api/stop', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+    body: JSON.stringify({{job_id: activeJobId}})}});
+}});
+function pollScan(jobId){{
+  fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+    var j = null;
+    d.jobs.forEach(function(x){{ if (x.id === jobId) j = x; }});
+    if (!j) return;
+    if (j.status === 'running') {{
+      fetch('/api/jobs/' + jobId + '/progress').then(function(r){{ return r.json(); }}).then(function(p){{
+        var pct = p.planned.length ? Math.round(p.done.length / p.planned.length * 100) : 0;
+        document.getElementById('slpct').textContent = pct + '%';
+        document.getElementById('slfill').style.width = pct + '%';
+        document.getElementById('slelapsed').textContent = (p.elapsed_sec || 0) + 's';
+        var rows = '';
+        var currentShown = false;
+        p.planned.forEach(function(name){{
+          var done = null;
+          p.done.forEach(function(x){{ if (x.tool === name) done = x; }});
+          if (done) {{
+            var cls = done.status === 'error' ? 'err' : 'ok';
+            rows += '<div class="slrow ' + cls + '">✓ ' + name + ' — ' + done.findings + ' findings (' + done.duration_sec + 's)</div>';
+          }} else if (!currentShown) {{
+            currentShown = true;
+            rows += '<div class="slrow run">▶ ' + name + ' — running (' + (p.elapsed_sec || 0) + 's total)</div>';
+          }} else {{
+            rows += '<div class="slrow pend">○ ' + name + ' — pending</div>';
+          }}
+        }});
+        p.done.forEach(function(done){{
+          if (p.planned.indexOf(done.tool) === -1) {{
+            var cls = done.status === 'error' ? 'err' : 'ok';
+            rows += '<div class="slrow ' + cls + '">✓ ' + done.tool + ' — ' + done.findings + ' findings</div>';
+          }}
+        }});
+        document.getElementById('sllist').innerHTML = rows;
+      }}).catch(function(){{}});
+      setTimeout(function(){{ pollScan(jobId); }}, 2000);
+    }} else {{
+      setTimeout(function(){{ location.reload(); }}, 1000);
+    }}
+  }}).catch(function(){{}});
+}}
+document.querySelectorAll('.frow').forEach(function(row){{
+  row.addEventListener('click', function(){{
+    var det = document.getElementById('fd' + row.dataset.idx);
+    if (det) det.hidden = !det.hidden;
+  }});
+}});
+</script>
+</body>
+</html>
+"""
+    return doc
+
+
+def refresh_parent_index(report_dir: Path) -> Path | None:
+    """Regenerate the multi-project index one level up, when the parent
+    directory is a projects root (siblings with their own scan history).
+    Safe no-op otherwise (e.g. the parent is the scanned repo itself)."""
+    return generate_projects_index(Path(report_dir).parent)
+
+
+def _is_projects_index(directory: Path) -> bool:
+    """True when directory/index.html is a real polycheck projects index —
+    a semantic check, so stray index.html files (pytest tmp pollution,
+    other tools) never produce a dead back link."""
+    idx = directory / "index.html"
+    if not idx.exists():
+        return False
+    try:
+        return "polycheck — projects" in idx.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _project_entry(sub: Path) -> dict | None:
+    """One project card's data — ingest a pre-0.3.37 report dir when
+    needed, keep the card's dashboard current, read the latest entry."""
+    index = load_index(sub)
+    if not index and (sub / "polycheck-report.json").exists():
+        try:
+            ingest_report_json(sub, repo=sub.name)
+            index = load_index(sub)
+        except Exception:  # noqa: BLE001 — a broken report must not kill the index
+            pass
+    if not index:
+        return None
+    try:
+        generate_dashboard(sub, project=sub.name)  # keep each card's dashboard current
+    except Exception:  # noqa: BLE001 — a broken snapshot must not kill the index
+        pass
+    latest = index[-1]
+    return {
+        "name": sub.name,
+        "last": latest.get("ts_display", ""),
+        "total": latest.get("total", 0),
+        "crit": latest.get("by_severity", {}).get("CRITICAL", 0),
+        "high": latest.get("by_severity", {}).get("HIGH", 0),
+        "dashboard": f"{sub.name}/dashboard.html",
+    }
+
+
+def _project_cards(projects: list[dict]) -> str:
+    """The index page's project cards."""
+    return "\n".join(
+        f'<div class="cardwrap">'
+        f'<a class="card" href="{_esc(p["dashboard"])}">'
+        f'<div class="pname">{_esc(p["name"])}</div>'
+        f'<div class="pmeta">last scan {_esc(p["last"])}</div>'
+        f'<div class="pnum"><span class="crit">{p["crit"]}</span> crit · <span class="high">{p["high"]}</span> high · {p["total"]:,} total</div>'
+        f'<div class="pnext">open dashboard →</div></a>'
+        f'<button type="button" class="pdel" data-name="{_esc(p["name"])}" '
+        f'title="Remove this project from the dashboard">×</button></div>'
+        for p in projects
+    )
+
+
+def generate_projects_index(root: Path) -> Path | None:
+    """Write index.html listing every subdirectory that has scan history."""
+    root = Path(root)
+    projects = [
+        entry
+        for sub in sorted(p for p in root.iterdir() if p.is_dir())
+        if (entry := _project_entry(sub)) is not None
+    ]
+    if not projects:
+        return None
+    cards = _project_cards(projects)
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>polycheck — projects</title>
+<style>
+  :root{{
+    --bg:#0c0c0e; --line:#232328; --text:#e8e6e1; --muted:#8f8d86;
+    --amber:#f0b429; --crit:#ff5d5d; --high:#ff9440;
+    --mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;
+    --sans:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
+  }}
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  body{{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.5;padding:34px 30px 60px}}
+  .wrap{{max-width:1080px;margin:0 auto}}
+  .wordmark{{font-weight:800;font-size:20px}}
+  .wordmark::after{{content:"";display:inline-block;width:9px;height:9px;background:var(--amber);margin-left:3px}}
+  .sub{{color:var(--muted);font-family:var(--mono);font-size:12px;margin:6px 0 26px}}
+  .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}}
+  .card{{display:block;border:1px solid var(--line);padding:18px 20px;text-decoration:none;color:var(--text);background:#131316}}
+  .card:hover{{border-color:var(--amber)}}
+  .cardwrap{{position:relative}}
+  .pdel{{position:absolute;top:6px;right:6px;width:22px;height:22px;line-height:20px;
+    padding:0;background:none;border:1px solid transparent;color:#6b2226;
+    font-size:15px;font-weight:700;cursor:pointer;border-radius:6px}}
+  .pdel:hover{{color:#ff5d5d;border-color:#6b2226;background:#1c0d0f}}
+  .pname{{font-weight:700;font-size:16px}}
+  .pmeta{{font-family:var(--mono);font-size:11px;color:var(--muted);margin:4px 0 10px}}
+  .pnum{{font-family:var(--mono);font-size:13px}}
+  .pnum .crit{{color:var(--crit)}} .pnum .high{{color:var(--high)}}
+  .pnext{{font-family:var(--mono);font-size:11px;color:var(--amber);margin-top:12px}}
+  .newscan{{border:1px dashed #4a4122;padding:14px 18px;margin-bottom:26px}}
+  .nstitle{{color:var(--amber);font-size:11px;letter-spacing:.14em;margin-bottom:8px}}
+  .nscmd{{font-family:var(--mono);font-size:12px;color:var(--text);padding:2px 0}}
+  .nsnote{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:8px}}
+  #nsprogress{{margin-top:12px}}
+  #nsprogress.hidden{{display:none}}
+  .prow{{font-family:var(--mono);font-size:12px;padding:4px 0;border-bottom:1px solid var(--line-soft)}}
+  .prow.ok{{color:var(--ok)}}
+  .prow.err{{color:var(--crit)}}
+  .prow.pend{{color:var(--dim)}}
+  .prow.run{{color:var(--amber)}}
+  .spin{{display:inline-block;width:9px;height:9px;border:2px solid var(--amber);
+    border-top-color:transparent;border-radius:50%;margin-right:6px;vertical-align:-1px;
+    animation:pcspin 0.9s linear infinite}}
+  @keyframes pcspin{{to{{transform:rotate(360deg)}}}}
+  .dots::after{{content:"";animation:pcdots 1.2s steps(4,end) infinite}}
+  @keyframes pcdots{{0%{{content:""}}25%{{content:"."}}50%{{content:".."}}75%{{content:"..."}}}}
+  .nsrefresh{{background:none;border:1px solid var(--line);color:var(--muted);
+    font-family:var(--mono);font-size:10px;padding:2px 8px;cursor:pointer;margin-left:8px}}
+  .nsrefresh:hover{{color:var(--amber);border-color:var(--amber)}}
+  #nsform{{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px}}
+  #nsform input[type=text],#nsform select{{
+    background:#0c0c0e;border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:12px;padding:7px 10px;min-width:280px}}
+  #nsform select{{min-width:0}}
+  #nsform button{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:13px;padding:8px 16px;cursor:pointer}}
+  #nsform button:hover{{filter:brightness(1.1)}}
+  #nsbrowse{{background:#131316;border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:12px;padding:7px 12px;cursor:pointer}}
+  #nsbrowse:hover{{border-color:var(--amber)}}
+  #nsmodal{{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;
+    align-items:center;justify-content:center;z-index:50}}
+  #nsmodal.hidden{{display:none}}
+  .nsmpanel{{background:#131316;border:1px solid var(--line);width:min(560px,90vw);
+    max-height:70vh;display:flex;flex-direction:column;padding:16px}}
+  .nsmhead{{display:flex;gap:10px;align-items:center;margin-bottom:10px}}
+  .nsmhead button{{background:#0c0c0e;border:1px solid var(--line);color:var(--amber);
+    font-family:var(--mono);font-size:11px;padding:4px 10px;cursor:pointer}}
+  #nsmpath{{font-family:var(--mono);font-size:11px;color:var(--muted);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+  #nsmfilter{{width:100%;background:#0c0c0e;border:1px solid var(--line);
+    color:var(--text);font-family:var(--mono);font-size:12px;padding:7px 10px;margin-bottom:8px}}
+  #nsmlist{{overflow-y:auto;flex:1;border:1px solid var(--line-soft);min-height:200px}}
+  .nsmdir{{font-family:var(--mono);font-size:12.5px;padding:8px 12px;cursor:pointer;
+    color:var(--text);border-bottom:1px solid var(--line-soft)}}
+  .nsmdir::before{{content:"▸ ";color:var(--amber)}}
+  .nsmdir:hover{{background:#17130a;color:var(--amber)}}
+  .nsmempty{{padding:14px;color:var(--dim);font-family:var(--mono);font-size:12px}}
+  .nsmactions{{display:flex;gap:10px;margin-top:12px;justify-content:flex-end}}
+  .nsmactions button{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
+    font-family:var(--sans);font-size:12px;padding:7px 14px;cursor:pointer}}
+  #nsmcancel{{background:none;border:1px solid var(--line);color:var(--muted)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="wordmark">polycheck</div>
+<div class="sub">projects with scan history — open a project dashboard</div>
+<div class="newscan">
+  <div class="nstitle">New scan</div>
+  <form id="nsform">
+    <input id="nsrepo" type="text" placeholder="pick a folder with the Browse button, or paste a path" autocomplete="off">
+    <button type="button" id="nsbrowse">Browse…</button>
+    <select id="nsprofile">
+      <option value="deep" selected>deep — first pass, everything incl. link checks</option>
+      <option value="default">default — whole repo, MEDIUM gate</option>
+      <option value="pr">pr — fast changed-file gate</option>
+    </select>
+    <input id="nsname" type="text" placeholder="project name (optional — defaults to the folder name)" autocomplete="off">
+    <button type="submit">Start scan</button>
+  </form>
+  <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
+  <div id="nsprogress" class="hidden">
+    <div class="nstitle">Scan progress<button type="button" id="nsrefresh" class="nsrefresh">Refresh now</button></div>
+    <div id="nsprolist"></div>
+  </div>
+  <div id="nsmodal" class="hidden">
+    <div class="nsmpanel">
+      <div class="nsmhead">
+        <button type="button" id="nsmup">↑ up</button>
+        <span id="nsmpath" class="mono"></span>
+      </div>
+      <input id="nsmfilter" type="text" placeholder="filter folders…" autocomplete="off">
+      <div id="nsmlist"></div>
+      <div class="nsmactions">
+        <button type="button" id="nsmselect">Scan this folder</button>
+        <button type="button" id="nsmcancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="grid">
+{cards}
+</div>
+</div>
+<script>
+(function(){{
+  var form = document.getElementById('nsform');
+  var status = document.getElementById('nsstatus');
+  var modal = document.getElementById('nsmodal');
+  var browsePath = null;
+  var filterInput = document.getElementById('nsmfilter');
+  filterInput.addEventListener('input', function(){{
+    var q = filterInput.value.toLowerCase();
+    document.querySelectorAll('#nsmlist .nsmdir').forEach(function(row){{
+      row.style.display = row.textContent.toLowerCase().indexOf(q) === -1 ? 'none' : '';
+    }});
+  }});
+  document.getElementById('nsbrowse').addEventListener('click', function(){{
+    fetch('/api/browse').then(function(r){{ return r.json(); }}).then(function(d){{
+      browsePath = d.path; renderBrowse(d); modal.classList.remove('hidden');
+    }}).catch(function(){{
+      status.textContent = 'The GUI server is not running — start it with: polycheck dashboard --serve';
+    }});
+  }});
+  function renderBrowse(d){{
+    document.getElementById('nsmpath').textContent = d.path;
+    document.getElementById('nsmfilter').value = '';
+    var list = document.getElementById('nsmlist');
+    list.innerHTML = '';
+    if (!d.dirs.length) {{
+      list.innerHTML = '<div class="nsmempty">no subfolders here</div>';
+    }}
+    d.dirs.forEach(function(name){{
+      var row = document.createElement('div');
+      row.className = 'nsmdir';
+      row.textContent = name;
+      row.addEventListener('click', function(){{
+        fetch('/api/browse?path=' + encodeURIComponent(d.path + d.sep + name))
+          .then(function(r){{ return r.json(); }})
+          .then(function(nd){{ if (nd.error) {{ status.textContent = nd.error; }} else {{ browsePath = nd.path; renderBrowse(nd); }} }});
+      }});
+      list.appendChild(row);
+    }});
+  }}
+  document.getElementById('nsmup').addEventListener('click', function(){{
+    fetch('/api/browse?path=' + encodeURIComponent(browsePath))
+      .then(function(r){{ return r.json(); }})
+      .then(function(d){{ if (d.parent) {{ fetch('/api/browse?path=' + encodeURIComponent(d.parent))
+        .then(function(r){{ return r.json(); }}).then(function(nd){{ browsePath = nd.path; renderBrowse(nd); }}); }} }});
+  }});
+  document.getElementById('nsmselect').addEventListener('click', function(){{
+    document.getElementById('nsrepo').value = browsePath;
+    modal.classList.add('hidden');
+  }});
+  document.getElementById('nsmcancel').addEventListener('click', function(){{
+    modal.classList.add('hidden');
+  }});
+  form.addEventListener('submit', function(ev){{
+    ev.preventDefault();
+    var payload = {{repo_path: document.getElementById('nsrepo').value,
+                   profile: document.getElementById('nsprofile').value}};
+    var name = document.getElementById('nsname').value.trim();
+    if (name) payload.name = name;
+    status.textContent = 'Starting scan…';
+    fetch('/api/new-scan', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+                           body: JSON.stringify(payload)}})
+      .then(function(r){{ return r.json().then(function(j){{ return {{ok:r.ok, j:j}}; }}); }})
+      .then(function(r){{
+        if (!r.ok) {{ status.textContent = 'Error: ' + (r.j.error || 'request failed'); return; }}
+        poll();
+      }})
+      .catch(function(){{
+        status.textContent = 'The GUI server is not running — start it with: polycheck dashboard --serve';
+      }});
+  }});
+  function poll(){{
+    setTimeout(poll, 2500);   // always keep polling — a failed fetch never kills the loop
+    fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+      var j = d.jobs[d.jobs.length - 1];
+      if (!j) return;
+      if (j.status === 'running') {{
+        status.textContent = 'Scanning ' + j.project + '… (' + j.profile + ')';
+        fetch('/api/jobs/' + j.id + '/progress').then(function(r){{ return r.json(); }}).then(function(p){{
+          renderProgress(p);
+        }}).catch(function(){{}});
+      }} else {{
+        status.textContent = 'Scan ' + j.status + ' — reloading…';
+        setTimeout(function(){{ location.reload(); }}, 1200);
+      }}
+    }}).catch(function(){{}});
+  }}
+  function renderProgress(p){{
+    var box = document.getElementById('nsprogress');
+    box.classList.remove('hidden');
+    var doneNames = {{}};
+    p.done.forEach(function(x){{ doneNames[x.tool] = x; }});
+    var running = null;
+    p.planned.forEach(function(name){{
+      if (!running && !doneNames[name]) running = name;
+    }});
+    var rows = '';
+    p.planned.forEach(function(name){{
+      var done = doneNames[name];
+      if (done) {{
+        var cls = done.status === 'error' ? 'err' : 'ok';
+        rows += '<div class="prow ' + cls + '">✓ ' + name + ' — ' + done.findings + ' findings (' + done.duration_sec + 's)</div>';
+      }} else if (name === running) {{
+        rows += '<div class="prow run"><span class="spin"></span>' + name + ' — running<span class="dots"></span></div>';
+      }} else {{
+        rows += '<div class="prow pend">○ ' + name + ' — pending</div>';
+      }}
+    }});
+    p.done.forEach(function(done){{
+      if (p.planned.indexOf(done.tool) === -1) {{
+        var cls = done.status === 'error' ? 'err' : 'ok';
+        rows += '<div class="prow ' + cls + '">✓ ' + done.tool + ' — ' + done.findings + ' findings</div>';
+      }}
+    }});
+    document.getElementById('nsprolist').innerHTML = rows;
+  }}
+  document.getElementById('nsrefresh').addEventListener('click', function(){{
+    fetch('/api/jobs').then(function(r){{ return r.json(); }}).then(function(d){{
+      var j = d.jobs[d.jobs.length - 1];
+      if (!j) {{ status.textContent = 'No jobs yet — start a scan.'; return; }}
+      if (j.status === 'running') {{
+        fetch('/api/jobs/' + j.id + '/progress').then(function(r){{ return r.json(); }})
+          .then(function(p){{ renderProgress(p); }}).catch(function(){{}});
+      }} else {{
+        location.reload();
+      }}
+    }}).catch(function(){{}});
+  }});
+  document.querySelectorAll('.pdel').forEach(function(b){{
+    b.addEventListener('click', function(ev){{
+      ev.preventDefault();
+      var name = b.dataset.name;
+      if (!confirm('Are you sure you want to delete this project?\\n\\n"' + name +
+        '" — this removes its scan history (index, snapshots, generated pages) ' +
+        'from the dashboard. Baselines and the review history stay.')) return;
+      fetch('/api/project?name=' + encodeURIComponent(name), {{method:'DELETE'}})
+        .then(function(r){{ return r.json(); }}).then(function(d){{
+          if (d.ok) {{ location.reload(); }}
+          else {{ status.textContent = 'Delete failed: ' + (d.error || '?'); }}
+        }}).catch(function(){{
+          status.textContent = 'The GUI server is not running — a static page cannot delete.';
+        }});
+    }});
+  }});
+}})();
+</script>
+</body>
+</html>
+"""
+    out = root / "index.html"
+    out.write_text(doc, encoding="utf-8")
+    return out

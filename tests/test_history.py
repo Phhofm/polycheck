@@ -7,17 +7,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from polycheck.finding import Category, Finding, Severity
-from polycheck.history import (
+from polycheck.dashboard import (
     _triage_prompt,
-    delta_content_keys,
     generate_dashboard,
     generate_projects_index,
-    load_index,
     refresh_parent_index,
-    score_from_snapshot,
+)
+from polycheck.finding import Category, Finding, Severity
+from polycheck.history import (
+    delta_content_keys,
+    load_index,
     snapshot_history,
 )
+from polycheck.scoring import score_from_snapshot
 
 
 def _finding(tool: str, rule: str, file: str = "app.py", line: int = 1,
@@ -389,7 +391,8 @@ def test_compute_state_transitions(tmp_path: Path):
 
 def test_compute_state_triaged_when_baseline_covers(tmp_path: Path):
     from polycheck.finding import fingerprint as fp
-    from polycheck.history import BASELINE_FILENAME, compute_state, snapshot_history
+    from polycheck.history import compute_state, snapshot_history
+    from polycheck.runner import BASELINE_FILENAME
 
     findings = [_finding("ruff", "F401")]
     snapshot_history(tmp_path, findings, [_fake_result("ruff", "ok", 1)], None, "default")
@@ -416,7 +419,7 @@ def test_source_line_count_with_guards(tmp_path: Path):
 
 
 def test_score_density_based(tmp_path: Path):
-    from polycheck.history import score_from_snapshot
+    from polycheck.scoring import score_from_snapshot
 
     snap = {"by_severity": {"CRITICAL": 12, "HIGH": 1409, "MEDIUM": 10982,
                             "LOW": 20624, "INFO": 50},
@@ -611,7 +614,8 @@ def test_dashboard_renders_runtime_section_for_runtime_tools(tmp_path: Path):
     included runtime tools) live on the runtime page."""
     from types import SimpleNamespace
 
-    from polycheck.history import generate_dashboard, generate_runtime_page, snapshot_history
+    from polycheck.dashboard import generate_dashboard, generate_runtime_page
+    from polycheck.history import snapshot_history
 
     (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
     results = [
@@ -651,8 +655,10 @@ def test_dashboard_has_no_review_teaser_lanes_pattern(tmp_path: Path):
     """The lanes pattern, complete: the findings dashboard shows only
     findings — review history lives on review.html, reachable via the
     lane tab."""
-    from polycheck.history import generate_dashboard, generate_review_page, snapshot_history
+    from polycheck.dashboard import generate_dashboard
+    from polycheck.history import snapshot_history
     from polycheck.review import save_review
+    from polycheck.review_page import generate_review_page
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
@@ -676,7 +682,8 @@ def test_review_page_local_first_with_dive_default(tmp_path: Path):
     """The dedicated review view: Local (Qwen4, keyless) is the default,
     remote fields hidden, deep dive checked, resource + privacy text
     rendered."""
-    from polycheck.history import generate_review_page, snapshot_history
+    from polycheck.history import snapshot_history
+    from polycheck.review_page import generate_review_page
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
@@ -692,7 +699,8 @@ def test_review_page_local_first_with_dive_default(tmp_path: Path):
 
 
 def test_review_page_static_mode_has_no_form(tmp_path: Path):
-    from polycheck.history import generate_review_page, snapshot_history
+    from polycheck.history import snapshot_history
+    from polycheck.review_page import generate_review_page
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
@@ -716,7 +724,8 @@ def test_dashboard_review_section_static_mode_has_no_form(tmp_path: Path):
 def test_review_page_resumes_polling_and_has_stop(tmp_path: Path):
     """After a refresh the page must resume the live view on its own
     (poll on load, no click needed) and offer a Stop button."""
-    from polycheck.history import generate_review_page, snapshot_history
+    from polycheck.history import snapshot_history
+    from polycheck.review_page import generate_review_page
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
@@ -749,7 +758,7 @@ def test_review_card_splits_verified_and_unverified(tmp_path: Path):
                                {"category": "ux", "title": "uncertain one",
                                 "detail": "d", "priority": "low",
                                 "verified": None}]})
-    from polycheck.history import generate_review_page
+    from polycheck.review_page import generate_review_page
     html = generate_review_page(tmp_path, project="py").read_text(encoding="utf-8")
     assert "validated: 1 confirmed" in html
     assert 'class="chip ok"' in html
@@ -762,14 +771,15 @@ def test_review_page_ships_valid_js_no_template_braces(tmp_path: Path):
     string) — doubled f-string braces ship literally and kill the whole
     script block in the browser (broke the live view + system card in
     the 0.3.47 review-lane code)."""
-    from polycheck.history import generate_review_page, snapshot_history
+    from polycheck.history import snapshot_history
+    from polycheck.review_page import generate_review_page
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
                      "default", repo="py", repo_path=str(tmp_path))
     html = generate_review_page(tmp_path, project="py").read_text(
         encoding="utf-8")
-    from polycheck.history import REVIEW_PAGE_TEMPLATE
+    from polycheck.review_page import REVIEW_PAGE_TEMPLATE
     assert "{{" not in REVIEW_PAGE_TEMPLATE
     assert "}}" not in REVIEW_PAGE_TEMPLATE
     assert "function refreshSystem() {" in html
@@ -799,7 +809,7 @@ def _review_card_fixture(tmp_path: Path):
 def test_review_page_export_per_card(tmp_path: Path):
     """Each review card carries an LLM-context export: embedded JSON
     payload + Copy + Download buttons (user request 2026-12-21)."""
-    from polycheck.history import generate_review_page
+    from polycheck.review_page import generate_review_page
 
     _review_card_fixture(tmp_path)
     html = generate_review_page(tmp_path, project="py").read_text(
@@ -813,7 +823,8 @@ def test_review_page_export_per_card(tmp_path: Path):
 
 
 def test_dashboard_findings_export_button(tmp_path: Path):
-    from polycheck.history import generate_dashboard, snapshot_history
+    from polycheck.dashboard import generate_dashboard
+    from polycheck.history import snapshot_history
 
     (tmp_path / "app.py").write_text("x = 1\n" * 120, encoding="utf-8")
     snapshot_history(tmp_path, [], [_fake_result("ruff", "ok", 0)], None,
@@ -854,7 +865,8 @@ def test_runtime_only_scan_lands_in_runtime_index(tmp_path: Path):
 
 
 def test_runtime_page_lists_runtime_scans(tmp_path: Path):
-    from polycheck.history import generate_runtime_page, snapshot_history
+    from polycheck.dashboard import generate_runtime_page
+    from polycheck.history import snapshot_history
 
     snapshot_history(tmp_path, [], [_runtime_result(
         "lighthouse", 4, {"score_performance": 1, "score_accessibility": 0.86,
@@ -868,7 +880,7 @@ def test_runtime_page_lists_runtime_scans(tmp_path: Path):
 
 
 def test_runtime_page_empty_state(tmp_path: Path):
-    from polycheck.history import generate_runtime_page
+    from polycheck.dashboard import generate_runtime_page
 
     html = generate_runtime_page(tmp_path, project="py").read_text(
         encoding="utf-8")
@@ -915,14 +927,14 @@ def test_generated_lane_pages_ship_valid_javascript(tmp_path: Path):
     import shutil
     import subprocess
 
-    from polycheck.history import (
+    from polycheck.dashboard import (
         generate_dashboard,
         generate_projects_index,
-        generate_review_page,
         generate_runtime_page,
-        snapshot_history,
     )
+    from polycheck.history import snapshot_history
     from polycheck.review import save_review
+    from polycheck.review_page import generate_review_page
 
     if not shutil.which("node"):
         pytest.skip("node not on PATH")

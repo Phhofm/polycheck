@@ -9,6 +9,10 @@ The package is structured as:
     ├── finding.py         # unified Finding schema
     ├── registry.py        # tool/plugin registry
     ├── runner.py          # runs tools, collects findings
+    ├── history.py         # scan history, snapshots, scan index
+    ├── scoring.py         # the codebase rating formula
+    ├── dashboard.py       # static dashboard / runtime / projects pages
+    ├── review_page.py     # the LLM review lane page
     ├── reporters/         # JSON, markdown, SARIF output
     ├── tools/             # one module per analyzer
     └── languages/         # per-language tool defaults

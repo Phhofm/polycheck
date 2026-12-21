@@ -39,13 +39,13 @@ from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
-from .history import (
-    RUNTIME_TOOLS,
+from .dashboard import (
     generate_dashboard,
     generate_projects_index,
-    generate_review_page,
     generate_runtime_page,
 )
+from .history import RUNTIME_TOOLS
+from .review_page import generate_review_page
 
 _INDEX_HTML = "/index.html"
 _DASHBOARD_HTML = "dashboard.html"
