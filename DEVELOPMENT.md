@@ -6,97 +6,50 @@ Single log for progress, decisions, and experiments. Task checklists live in
 
 ## Next session start here
 
-State: 0.3.46 code, released block (score v1.2 + docs overhaul committed
-and pushed 2026-12-18; see CHANGELOG 0.3.46). Gates green at commit time:
-ruff/mypy clean, 469 passed + 1 pre-existing LUCID_PATH skip,
-verify-tools all seed expectations ok. Dev server runs on port 8137
-against the current tree (persistent background process).
+State: code 0.3.47 on branch `dev/runtime-lane` (unpushed); main ==
+v0.3.47 on PyPI. ON TOP of 0.3.47, unreleased: LLM review lane
+(bundle + deep-dive agent loop), specialized review view (review.html),
+lanes navigation, review quality pipeline (evidence citations →
+deterministic citation check → LLM validation pass → scripted score),
+warm-model policy, system monitor (VRAM/RAM/disk + model load/unload),
+prompt v2 unified dimensions + v3 division-of-labor/evidence, bundle
+v3 (metadata map + docs-staleness signal + signature map via
+ast-grep). 552 tests green, ruff/mypy clean. All experiments E1–E5
+logged below with verdicts.
 
-**Remaining queue (in order):**
-1. ~~Score v1.2~~ — SHIPPED 2026-12-18: LOW×0.1 + INFO×0.05 in the
-   density weight; 99-cap, severity caps, triviality cap kept; new
-   tests pin 1M-LOW → 0/D, single-LOW-on-large-repo → 99/A, LOW/INFO
-   weight visible; DOCS formula section updated; two v1.1-calibrated
-   expectations updated (impeccable 49→45, LOW-heavy fixture 89→83).
-2. ~~README + DOCS overhaul + 0.3.46 release~~ — SHIPPED 2026-12-18:
-   architecture diagram, feature table, quickstart with dashboard
-   steps, 34-tool matrix (tiger-style + pmd rows), CLI verbs
-   (detected/dashboard/explain), version bumped, CHANGELOG written,
-   committed, pushed, CI watched.
-3. ~~`pipx upgrade polycheck`, rescan, baseline the LOW tail~~ —
-   DONE 2026-12-18. First found + fixed a spec gap: the score read the
-   RAW snapshot, so baselining could never move it (the spec's "the
-   feature that makes you baseline" was dead). Now baseline-aware:
-   per-scan scores exclude the baseline present at scan time, the
-   current dashboard grades against the current baseline, historical
-   pages keep their recorded score. Then: v0.3.46 tagged + published
-   (Trusted Publishing, PyPI serves 0.3.46), `pipx upgrade polycheck`
-   → 0.3.46, deep rescan via the GUI server (3258 findings: 3237 LOW
-   + 21 MEDIUM; cspell 2552, markdownlint 526 dominate), score
-   93/A (v1.1) → **83/B, weighted 334** (v1.2 untriaged — honest),
-   `polycheck baseline . --severity LOW` → 3188 fingerprints baselined
-   (mirrored into the GUI fieldtest report dir), dashboard now
-   **99/A, weighted 7, density 0.18** — the open tail is 71 LOW
-   (coverage 70 + deptry 1: real signal, deliberately not baselined).
-   LESSON: the GUI server process caches its polycheck modules at
-   start — after a code change it must be RESTARTED, else dashboard
-   regeneration silently uses the old formula (caught: weighted 10/
-   density 0.27 = v1.1 MEDIUM-only math after the v1.2 release).
-4. ~~dev branch `dev/runtime-lane`~~ — SHIPPED 2026-12-18 (committed on
-   `dev/runtime-lane`, NOT pushed — push on request; CI triggers only
-   fire on main/dev pushes anyway):
-   * **Runtime lane**: `lighthouse` + `axe-core` adapters (deep-only,
-     HEAVY, languages ["web"]); parsers pinned against REAL output
-     (Lighthouse 12, @axe-core/cli 4.14.1; fixtures in
-     tests/resources/). New `web` language (index.html at root OR
-     package.json serve/build/start/dev script — one shared
-     `tools/runtime.is_web_app`). `.polycheck.yml` `runtime:` section
-     (url/serve_dir/port/page); otherwise the adapter serves the repo
-     root on a free loopback port for the scan. Live-probed: lighthouse
-     10 findings/8 s, axe-core 6 findings/3 s on the seeded page;
-     verify-tools --include-heavy: both ok (axe 6, lighthouse 9).
-     Dashboard: Runtime section with per-tool cards (last result
-     summary from tool-row metrics — _tool_row now carries `metrics`)
-     + Run button (serve mode) → POST /api/run-runtime (allowlisted
-     tool, repo path from the project's own scan history). Real-output
-     lessons: Lighthouse auditRefs are OBJECTS ({id: ...}); audits are
-     referenced by several categories — fixed priority (accessibility
-     > best-practices > performance > seo), not last-wins; the npx
-     chromedriver shim can be broken — empty `--chromedriver-path` =
-     selenium-manager fallback (verified).
-   * **Batches B–D** (all live-probed per rule): B defensive ×ts+js
-     (null-check-chain, null-continue-in-loop, parse-fallback,
-     wrap-raise-template, sentinel-fallback-function), C
-     conditionals/loops/dicts ×ts+js (manual-min-max,
-     duplicate-wrapper-assign-branches, for-in-Object.keys,
-     membership-list-literal), D = new `java-slop` adapter
-     (debug-print, else-after-return with boolean-ladder `not`
-     exclusion, boolean-return-ladder; seeded expectation 3, verified
-     ok). 47 ts-slop rules total; ts-slop seeded expectation UNCHANGED
-     at 3 (no double-flagging). SKIPPED as inexpressible in ast-grep's
-     pattern language (documented): manual-sum (needs init-statement
-     correlation), consecutive-if-same-variable and
-     repeated-if-continue (sibling-statement correlation).
-   * **LLM review lane** (2026-12-18, same branch): `polycheck review`
-     CLI + dashboard Review card — curated bundle (pruned tree, docs,
-     entry points, largest source files under budget, latest scan
-     summary), high-precision credential guard refuses the review on a
-     secret hit, OpenAI-compatible client (stdlib, retries with
-     backoff, /models for the card's live dropdown), review history in
-     `<report-dir>/review/` + review-index.json. Suggestions are
-     deliberately NOT findings: non-deterministic output must never
-     enter baseline/diff/score. Key hygiene: env var or card input
-     only (child env), https enforced except loopback, never in
-     argv/config/logs. Prompt template in
-     resources/review_prompt.md (user's judgment catalog:
-     structure/docs/consolidation/architecture/api/ux/workflow).
-     Live: bundle on polycheck itself = 104k chars/7 files/secret
-     scan clean; card rendered on the running GUI server.
-   * Registry now 37 analyzers; README/DOCS updated (runtime-lane
-     section in DOCS with the runtime: config example). Suite 505
-     passed, ruff/mypy clean, verify-tools ok. NEXT: release the
-     runtime-lane block as 0.3.47 (bump + CHANGELOG + tag), then the
-     MEDIUM-residue waves if wanted.
+**Next session queue (in order):**
+1. Run polycheck on ITSELF: static scan (deep) + LLM review test
+   (deep dive) — user wants to see and test the whole lane before
+   release. Act on the findings that are real and cheap.
+2. Polish review-lane / lanes-ui / quality-pipeline / docs from that
+   test run.
+3. THEN bump to 0.3.48 + CHANGELOG + commit + push + CI green.
+   **DO NOT tag/publish** — the user explicitly wants to test before
+   release. Tagging v0.3.48 happens only on explicit user go.
+4. Later backlog: chunked whole-repo dive (OCR-style batching),
+   evidence+score from smart-review (DONE — shipped in the pipeline),
+   consensus via semantic matching (title-match failed, E4),
+   LongCodeZip perplexity ranking + Repofuse dependency graph (v4
+   ideas), baseline --profile bug + the other lane-verified backlog
+   items below.
+
+**Environment (this machine):**
+- GUI dev server: port 8137 (`python3 /tmp/kilo/serve_gui.py`,
+  persistent background process; RESTART IT after any polycheck code
+  change — it caches modules; this bit us three times).
+- Local reviewer: llama-server port 8138 (unsloth build b13171,
+  `/home/phhofm/.unsloth/llama.cpp/llama-server`, model at
+  `/media/phhofm/SSD/models/Qwen4-35B-A3B-UD-Q4_K_XL/` — 34 GB
+  UD-Q4_K_XL, ctx 131072, KV q8_0, -ngl 99 + exps=CPU: attention on
+  the 12 GB GPU, experts in RAM, weights mmap from SSD). Measured:
+  prefill ~50-65 tok/s, decode ~6.2 tok/s, warm dive ~13 min. The
+  review child auto-starts it if down (keyless) and leaves it warm.
+- OpenRouter dev key: was at /tmp/kilo/orkey (user approved polycheck
+  code going to OpenRouter for dev-speed tests; /tmp may not survive
+  a reboot — ask the user to re-provide if missing).
+- bf-cache note: the HF cache leftover on the SSD was deleted
+  (2026-12-21); the server uses the plain model dir only.
+
 
 ## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, REJECTED — spiked)
 
