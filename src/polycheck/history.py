@@ -151,12 +151,9 @@ def snapshot_history(
 
 def load_runtime_index(report_dir: Path) -> list[dict]:
     """The runtime lane's index (oldest first), tolerant of a missing
-    file — the runtime-history sibling of load_index."""
-    path = Path(report_dir) / "runtime-index.json"
-    if not path.exists():
-        return []
+    or corrupt file — the runtime-history sibling of load_index."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = _load_index_file(report_dir, Path("runtime-index.json"))
         return data if isinstance(data, list) else []
     except (json.JSONDecodeError, OSError):
         return []
@@ -195,10 +192,7 @@ def _index_entry(
 
 
 def load_index(report_dir: Path) -> list[dict]:
-    idx = Path(report_dir) / SCAN_INDEX_FILENAME
-    if not idx.exists():
-        return []
-    return json.loads(idx.read_text(encoding="utf-8"))
+    return _load_index_file(report_dir, Path(SCAN_INDEX_FILENAME))
 
 
 def _load_index_file(report_dir: Path, index_file: Path) -> list[dict]:
