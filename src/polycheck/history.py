@@ -787,6 +787,7 @@ _SYSCARD_HTML = """<div class="syscard" id="syscard">
     <button type="button" id="sysload" class="hidden">Load LLM model</button>
     <button type="button" id="sysunload" class="hidden">Unload LLM model (free resources)</button>
   </div>
+  <div class="sysbar">CPU <div class="pbar"><div class="pfill" id="scpufill"></div></div><span id="scpulabel" class="mono"></span></div>
   <div class="sysbar">VRAM <div class="pbar"><div class="pfill" id="srvram"></div></div><span id="svram" class="mono"></span></div>
   <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
   <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
@@ -819,6 +820,13 @@ function refreshSystem() {
         (used / 1073741824).toFixed(1) + ' / ' + (total / 1073741824).toFixed(1) + ' GB (' + pct + '%)';
     }
     if (d.vram) bar('srvram', 'svram', d.vram.used_mib * 1048576, d.vram.total_mib * 1048576);
+    if (d.cpu) {
+      document.getElementById('scpufill').style.width = d.cpu.percent + '%';
+      document.getElementById('scpulabel').textContent = d.cpu.percent + '% busy';
+    } else {
+      document.getElementById('scpufill').style.width = '0';
+      document.getElementById('scpulabel').textContent = 'n/a';
+    }
     bar('sram', 'sramv', d.ram.used, d.ram.total);
     bar('sdisk', 'sdiskv', d.disk.used, d.disk.total);
     var model = document.getElementById('sysmodel');
@@ -1689,16 +1697,7 @@ def _dashboard_doc(ctx: dict) -> str:
     {hist_banner}
     <div class="total">{total:,} <small>findings</small></div>
     <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
-    <div class="syscard" id="syscard">
-  <div class="sysrow"><b>System</b>
-    <span id="sysmodel" class="dim">checking model…</span>
-    <button type="button" id="sysload" class="hidden">Load LLM model</button>
-    <button type="button" id="sysunload" class="hidden">Unload LLM model (free resources)</button>
-  </div>
-  <div class="sysbar">VRAM <div class="pbar"><div class="pfill" id="srvram"></div></div><span id="svram" class="mono"></span></div>
-  <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
-  <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
-</div>
+{_SYSCARD_HTML}
 <script>
 {_SYSTEM_JS}
 </script>

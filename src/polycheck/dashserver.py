@@ -444,6 +444,29 @@ def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
     )
 
 
+def _cpu_percent() -> dict | None:
+    """CPU busy percent from /proc/stat sampled over 0.2 s — stdlib
+    only, None on platforms without /proc (the card hides the bar)."""
+    import time
+
+    def sample() -> tuple:
+        parts = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+        vals = [int(x) for x in parts]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)  # idle + iowait
+        return sum(vals), idle
+
+    try:
+        t1, i1 = sample()
+        time.sleep(0.2)
+        t2, i2 = sample()
+    except (OSError, ValueError, IndexError):
+        return None
+    delta, idle_delta = t2 - t1, i2 - i1
+    if delta <= 0:
+        return None
+    return {"percent": round(100.0 * (1.0 - idle_delta / delta), 1)}
+
+
 class DashboardHandler(SimpleHTTPRequestHandler):
     """HTTP layer of the GUI server. Bound per server to its projects
     root and job runner (partial injection — no shared class state, so
@@ -771,11 +794,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             loaded = False
         self._json({
             "ok": True,
+            "cpu": _cpu_percent(),
             "ram": {"used": mem_total - mem_avail, "total": mem_total},
             "disk": {"used": disk.used, "total": disk.total},
             "vram": vram,
             "local_model_loaded": loaded,
         })
+
+
 
     def _api_review(self):
         """Start an LLM review job for a known project. The API key

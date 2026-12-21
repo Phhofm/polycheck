@@ -613,3 +613,25 @@ def test_delete_project_removes_scan_artifacts_keeps_triage_data(tmp_path: Path)
             assert e.code == 400
     finally:
         httpd.shutdown()
+
+
+def test_api_system_reports_cpu(tmp_path: Path):
+    """The System card shows CPU load alongside RAM/disk — a percent on
+    Linux, None where it cannot be measured (no /proc), never a crash."""
+    import threading
+
+    from polycheck.dashserver import make_server
+
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/system", timeout=5) as resp:
+            body = json.loads(resp.read())
+        assert body["ok"] is True
+        assert "cpu" in body, "the System card needs a cpu reading"
+        cpu = body["cpu"]
+        assert cpu is None or (0.0 <= cpu["percent"] <= 100.0)
+    finally:
+        httpd.shutdown()
