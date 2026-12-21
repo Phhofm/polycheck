@@ -83,8 +83,12 @@ dev/runtime-lane, so dev pushes trigger nothing).
    dashboard progress, _tool_row result-shape standardization,
    install-missing logic shared between run/verify-tools, --no-dedupe
    removal (needs user call), typed Tool metrics contract,
-   history.py module split (2000 lines), chunked whole-repo dive,
-   LongCodeZip/Repofuse v4 ideas, baseline --profile bug.
+   chunked whole-repo dive, LongCodeZip/Repofuse v4 ideas.
+   DONE 2026-12-21 (this session, local commits on dev/runtime-lane):
+   history.py module split (→ history/scoring/dashboard/review_page,
+   scoring formula in a documented module) and baseline flag parity
+   (--profile/--install, recorded profile, run --diff mismatch
+   warning) — see the session section below.
 
 **Environment (this machine):**
 - GUI dev server: port 8137 (`python3 /tmp/kilo/serve_gui.py`,
@@ -102,6 +106,64 @@ dev/runtime-lane, so dev pushes trigger nothing).
   a reboot — ask the user to re-provide if missing).
 - bf-cache note: the HF cache leftover on the SSD was deleted
    (2026-12-21); the server uses the plain model dir only.
+
+## Session: history.py module split + backlog features (2026-12-21, afternoon)
+
+State: dev/runtime-lane, local commits 9eedb6c (split) + 616be2c
+(features). 584 tests green, ruff/mypy clean. NOT pushed, NOT tagged —
+0.3.48 RC tag/publish still waits for Philip's explicit go; these two
+commits ride on top of the RC and would ship with the next version.
+
+**Module split (commit 9eedb6c).** history.py was 2412 lines / 55
+top-level defs; three review rounds demanded the split. New shape:
+history.py 418 (snapshots, index, deltas, workflow state, ingest),
+scoring.py 128 (the documented formula — weights, severity cap,
+any-finding cap 99, triviality cap, plus SEV_ORDER/SEV_SHORT),
+dashboard.py 1490 (findings dashboard, runtime lane, projects index,
+shared System card source, _esc/_js), review_page.py 430 (review.html
+template, cards, teaser). Import graph acyclic: scoring → history →
+dashboard → review_page; RUNTIME_TOOLS moved INTO history (snapshot
+lane detection needs it without a dashboard import). cli/dashserver/
+test imports updated to the real homes; no compat shim. Evidence: all
+four rendered pages byte-identical old vs new under frozen time
+(frozen-datetime + fixed repo_path, sha256 diff — the first comparison
+showed only env artifacts: tmpdir path and src/ LOC, which changed
+because the src tree itself changed mid-comparison). tests/
+test_module_split.py guards the homes, the thin history.py (<700
+lines), the documented scoring docstring, and pins the formula
+behaviorally (CRIT→49, LOW-only→99, clean→100, no-LOC→None). Pre-
+existing dead code found, NOT deleted: _review_teaser (no caller) and
+_REVIEW_CATEGORIES (unused) — both live in review_page.py now.
+
+**Baseline flag parity (commit 616be2c).** The backlog's "baseline
+--profile bug": baseline ignored profiles entirely, so a baseline from
+the default plan skewed every pr/deep diff run. Now baseline accepts
+--profile and --install like run, resolves through the same
+resolve_profile, runs the SAME tool plan (run_with_coverage) — but
+deliberately does NOT apply change scoping or the gate (a baseline is
+the accepted state, breadth over the plan; a pr-scoped baseline would
+let old unchanged-file debt resurface as "new"). save_baseline records
+the profile (backward-compatible field); run --diff prints a warning
+when the baseline's profile differs from the run's, with the exact
+re-baseline command. Old baselines (no field) behave as "default".
+
+**polycheck trend (commit 616be2c).** New CLI command reading
+scan-index.json: one rich table row per scan (oldest first: #, when,
+profile, score, total, new, fixed) + a latest-state line. Exit 1 with
+an honest message when there is no history.
+
+**polycheck diff --since <ref> (commit 616be2c).** New CLI command:
+scans the repo NOW and at the given git tag/branch/commit (temporary
+detached worktree, removed in finally), both with the same tool plan,
+and reports the delta with the location-tolerant content identity
+(history's _content_key — a refactor between tag and now doesn't
+masquerade as churn). Lists the new findings (cap 20), exit code
+follows the gate over the NEW findings only (CI-ready); unknown ref or
+non-git repo → exit 2 with the reason. Hermetic tests seed a real git
+repo with a stub tool keyed to file existence (new.py/gone.py).
+
+Verdict: ACCEPTED — all three shipped test-first; the frozen-time
+page diff is the evidence pattern to reuse for future pure refactors.
 
 ## Backlog: modern-web-guidance legacy-scan adapter (2026-12-01, REJECTED — spiked)
 
