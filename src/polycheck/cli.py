@@ -59,6 +59,7 @@ from .initializer import (
 )
 from .profiles import (
     ProfileError,
+    ProfileSpec,
     changed_files,
     effective_fail_on,
     filter_by_scope,
@@ -158,14 +159,8 @@ def run(
     ),
 ) -> None:
     """Run all applicable tools and write reports."""
-    try:
-        profile_spec = resolve_profile(profile)
-    except ProfileError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(code=2) from exc
-    cfg = _load_config(config, path, severity, output, report_dir)
-    repo = path.resolve()
-    console.print(f"[bold]polycheck[/bold] {__version__} — {repo}")
+    cfg, repo, profile_spec = _prepare_scan(
+        path, config, severity, report_dir, profile, output=output)
 
     _print_detected_languages(repo)
 
@@ -356,14 +351,8 @@ def baseline(
     after fixing or triaging to move the needle forward. Pass the same
     --profile your diff runs will use so the tool plans match.
     """
-    try:
-        profile_spec = resolve_profile(profile)
-    except ProfileError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(code=2) from exc
-    cfg = _load_config(config, path, severity, None, report_dir)
-    repo = path.resolve()
-    console.print(f"[bold]polycheck[/bold] {__version__} — {repo}")
+    cfg, repo, profile_spec = _prepare_scan(
+        path, config, severity, report_dir, profile)
 
     if install:
         _auto_install_missing(only=tool or None, repo=repo)
@@ -470,14 +459,8 @@ def diff_against(
     and now does not masquerade as new findings. Exit code follows the
     gate over the NEW findings only — CI-ready.
     """
-    try:
-        profile_spec = resolve_profile(profile)
-    except ProfileError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(code=2) from exc
-    cfg = _load_config(config, path, severity, None, report_dir)
-    repo = path.resolve()
-    console.print(f"[bold]polycheck[/bold] {__version__} — {repo}")
+    cfg, repo, profile_spec = _prepare_scan(
+        path, config, severity, report_dir, profile)
 
     ok, _ = _git(repo, ["rev-parse", "--git-dir"])
     if not ok:
@@ -535,6 +518,26 @@ def diff_against(
 
     gate = effective_fail_on(profile_spec, fail_on)
     raise typer.Exit(code=_exit_code(new_findings, gate))
+
+
+def _prepare_scan(
+    path: Path, config: Path | None, severity: str | None,
+    report_dir: Path | None, profile: str | None,
+    output: list[str] | None = None,
+) -> tuple[Config, Path, ProfileSpec | None]:
+    """The preamble every scan command shares: resolve the profile
+    (unknown name → exit 2), load the config with CLI overrides,
+    resolve the repo, print the version header. Keeps run/baseline/diff
+    from drifting apart in their initialization logic."""
+    try:
+        profile_spec = resolve_profile(profile)
+    except ProfileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    cfg = _load_config(config, path, severity, output, report_dir)
+    repo = path.resolve()
+    console.print(f"[bold]polycheck[/bold] {__version__} — {repo}")
+    return cfg, repo, profile_spec
 
 
 def _load_config(

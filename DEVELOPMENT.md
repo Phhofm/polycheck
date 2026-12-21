@@ -107,6 +107,36 @@ dev/runtime-lane, so dev pushes trigger nothing).
 - bf-cache note: the HF cache leftover on the SSD was deleted
    (2026-12-21); the server uses the plain model dir only.
 
+## Review triage: qwen4-local dive 17:00 (2026-12-21, score 100)
+
+11 suggestions, 2 confirmed / 9 uncertain. Fixed same-session: the ONE
+real one — CLI command boilerplate (run/baseline/diff_against repeated
+resolve-profile + load-config + header + repo resolve; diff was added
+hours earlier and made it a third copy) → `_prepare_scan()` helper,
+pure refactor, 584 green + ruff/mypy clean. Verdicts on the rest:
+
+- REJECTED (false positive, dive read too shallow): tool count 37 vs
+  34 — README body says 37, the ASCII diagram lists all 37 names
+  (counted from the registry: 8+8+4+3+4+5+2+3), the DOCS Tool Matrix
+  covers all 37. Cancel button for scans — exists: dashboard.html
+  `#slstop` "Stop scan" → `/api/stop`, dashserver serves it,
+  review.html has "Stop review".
+- Backlog (structural, Philip's call): review/ sub-package
+  (review.py + review_dive.py + review_page.py + llm.py), dashboard
+  templates-vs-data split (note: dashboard.py just moved today — a
+  second same-day reshuffle churns for little gain), mcp_server split,
+  review_quality.py split.
+- Backlog (already queued): Tool metrics TypedDict = the existing
+  "typed Tool metrics contract" item.
+- Philip's call (product): `polycheck ci` alias (overlaps the queued
+  "scan alias" item — one decision covers both), baseline tip after
+  first run, MASTERPLAN/implementation_plan location (DEVELOPMENT.md
+  references them deliberately; moving them is his call).
+
+Lesson (recurring): the dive's evidence discipline works — the two
+rejections both cite code paths that exist but sit outside what the
+dive read; the confirmed ones name real lines.
+
 ## Session: history.py module split + backlog features (2026-12-21, afternoon)
 
 State: dev/runtime-lane, local commits 9eedb6c (split) + 616be2c
