@@ -1289,11 +1289,12 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
             '<div class="rvfact mono">endpoint '
             f'{_esc(local["base_url"])} · model {_esc(local["model"])}</div>'
             '<div class="dim">Runs on this machine: the 36 GB model streams '
-            'from the SSD, the MoE experts compute on CPU (that is why VRAM '
-            'stays low during a review — attention + quantized KV cache fit '
-            'in a sliver of the 12 GB VRAM). The server starts on demand '
-            'and STAYS WARM after a review — the next one is fast. Unload '
-            'it from any System card to free RAM. Nothing is uploaded '
+            'from the SSD. The GPU holds attention + quantized KV cache '
+            '(~7.5 of 12 GB VRAM during a review), the MoE experts compute '
+            'on CPU — that split is what makes ~25 tokens/s possible on a '
+            '12 GB card at all. The server starts on demand and STAYS WARM '
+            'after a review — the next one is fast. Unload it from any '
+            'System card to free VRAM and RAM. Nothing is uploaded '
             'anywhere.</div>')
         form = (
             '<div class="rtcard" id="rvform">'
