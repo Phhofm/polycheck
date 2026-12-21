@@ -334,6 +334,39 @@ Open question resolved: E3 arms via OpenRouter ran in seconds —
 provider prompt caching; NOT a measurement error (4 tool calls =
 parallel tool_calls in one turn).
 
+## Experiment: E4 consensus panel + E5 specialized parallel lanes (2026-12-21)
+
+User's Kilo-Code observation validated: parallel SPECIALIZED review
+lanes (one lane per focus, merged report) — the polycheck adapter-fleet
+pattern applied to LLM review. Both via OpenRouter (bundle mode,
+single-shot; ~15-40 s per lane).
+
+E4 consensus panel (qwen4 + inkling, same bundle): consensus=0 —
+ZERO fuzzy title overlap; the models are complementary (13+15=28
+distinct findings), not convergent. Title-matching is too naive for a
+precision filter; semantic matching (embeddings or a judge LLM pass)
+would be needed. Panel verdict: breadth, not precision.
+
+E5 specialized lanes (3 focused prompts, qwen4): 58 suggestions —
+the densest, most actionable output of the whole review program.
+Spot-verified: "baseline ignores --profile" is a REAL bug (Runner
+without profile → default-scope baseline vs deep run --diff =
+mismatched fingerprints); "layering inversion history→runner" real
+(BASELINE_FILENAME/load_baseline import); "no way to cancel a running
+scan from the GUI" partially wrong (slstop exists in the scan live
+panel — discoverability issue, not absence). Also one hallucination:
+"dashserver HTTP surface never exercised end-to-end" (test_dashserver
+e2e exists) — lanes need the RepoAudit-style validation pass.
+New verified backlog items: unknown --severity/--tool fail open
+(plausible, needs check), doctor exits 0 with missing analyzers,
+findings have fixable/fix_command but no fixer, missing-analyzer
+warnings arrive only after the scan, history unbounded retention,
+GUI ports hardcoded, first-run fails by default.
+Verdict: ACCEPTED — specialized parallel lanes are the best review
+mode found (coverage per dimension, wall-time = single dive on
+OpenRouter; locally feasible via llama-server's 4 slots, each lane
+slower from shared compute). The Kilo/polycheck pattern transfers.
+
 ## Backlog spec: score v1.2 — LOW/INFO get density weight (decided 2026-12-18, SHIPPED 0.3.46)
 
 Question that surfaced the flaw: "a codebase with 1 million LOW findings
