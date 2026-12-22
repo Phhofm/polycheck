@@ -264,6 +264,25 @@ def test_web_app_packages_built_page_counts_without_scripts(tmp_path: Path):
     assert web_app_packages(tmp_path) == [Path(".")]
 
 
+def test_audit_server_answers_the_system_probe(tmp_path: Path):
+    """The generated pages' system card polls /api/system — against the
+    audit server that is a 404 and lighthouse logs 'Browser errors were
+    logged to the console' (MEDIUM). The temporary server answers the
+    probe with ok:false so the page degrades to its static state."""
+    (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    from urllib.parse import urlsplit
+
+    url, shutdown = resolve_runtime_target(tmp_path, None)
+    origin = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
+    try:
+        with urllib.request.urlopen(origin + "/api/system", timeout=5) as resp:
+            body = json.loads(resp.read())
+        assert body == {"ok": False}
+    finally:
+        if shutdown:
+            shutdown()
+
+
 # --- serving the built app (runtime URL workflow) -------------------------
 
 def test_resolve_runtime_target_serves_the_built_app(tmp_path: Path):

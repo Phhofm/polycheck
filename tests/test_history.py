@@ -128,6 +128,36 @@ def test_dashboard_no_truncation_note_when_everything_fits(tmp_path: Path):
     assert "showing " not in html
 
 
+def test_generated_pages_have_main_landmark_and_description(tmp_path: Path):
+    """Lighthouse flagged the generated pages (MEDIUM): no <main>
+    landmark, no meta description, and touch targets too small — the
+    product's own pages must pass its own runtime tool."""
+    from polycheck.dashboard import (
+        generate_dashboard,
+        generate_projects_index,
+        generate_runtime_page,
+    )
+    from polycheck.review_page import generate_review_page
+
+    project = tmp_path / "proj"
+    snapshot_history(project, [_finding("ruff", "F401")],
+                     [_fake_result("ruff")], None, "default", repo="web",
+                     repo_path=str(tmp_path))
+    pages = {
+        "dashboard": generate_dashboard(project, project="proj").read_text(
+            encoding="utf-8"),
+        "runtime": generate_runtime_page(
+            project, project="proj").read_text(encoding="utf-8"),
+        "review": generate_review_page(
+            project, project="proj").read_text(encoding="utf-8"),
+        "index": generate_projects_index(tmp_path).read_text(
+            encoding="utf-8"),
+    }
+    for name, html in pages.items():
+        assert "<main" in html, f"{name}: no main landmark"
+        assert 'name="description"' in html, f"{name}: no meta description"
+
+
 def test_dashboard_selects_have_accessible_names(tmp_path: Path):
     """axe-core flagged our own generated dashboard (HIGH select-name):
     a <select> without an accessible name is unusable for screen

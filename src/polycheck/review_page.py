@@ -185,6 +185,7 @@ REVIEW_PAGE_TEMPLATE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LLM Review — __TITLE__</title>
+<meta name="description" content="polycheck LLM review — judgment-based findings beyond static analysis">
 <style>
 :root{--bg:#141416;--card:#1b1b1e;--text:#e8e6e1;--muted:#a5a1a0;--dim:#6f6c6a;--line:#2c2c2f;--line-soft:#232326;--amber:#f5a623;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sans:system-ui,sans-serif;--radius:10px}
 *{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--text);font-family:var(--sans);padding:0 28px 60px;max-width:1180px}
@@ -229,6 +230,7 @@ __SYSTEM_CSS__
     <a class="lane" href="runtime.html">Runtime</a>
   </span>
 </header>
+<main>
 <h1>LLM Review — __TITLE__</h1>
 __SYSCARD__
 <div class="dim">Judgment-based improvements the static analyzers cannot express — structure, docs, architecture, workflows, UX. Prioritized high → low. Results never enter the baseline or the score.</div>
@@ -237,6 +239,7 @@ __FORM__
 <h2>Review history</h2>
 __CARDS__
 __STATIC_NOTE__
+</main>
 <script>
 var PC = {project: __PROJECT__, local: __LOCAL__};
 var rvrun = document.getElementById("rvrun");

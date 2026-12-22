@@ -78,6 +78,39 @@ PAGE_FILE = "index.html"
 _WEB_APP_MARKERS = (PACKAGE_JSON, PAGE_FILE)
 
 
+class _AuditHandler(SimpleHTTPRequestHandler):
+    """The temporary audit server understands one page contract: the
+    generated dashboards' system card polls /api/system — a 404 lands
+    in the browser console and lighthouse reports 'Browser errors were
+    logged to the console'. A 200 ok:false lets the page degrade to its
+    static state silently."""
+
+    def do_GET(self) -> None:  # noqa: N802 — http.server contract
+        if self.path.split("?")[0] == "/api/system":
+            body = json.dumps({"ok": False}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        """Silence the per-request stderr noise: the audit runs capture
+        the server's output into the tool's error reporting, and one
+        audit can fetch hundreds of asset URLs."""
+
+    def log_error(self, fmt: str, *args: object) -> None:
+        """Errors stay loud — they are the diagnosis for a failed audit
+        (field case: the dist 404s were the whole story)."""
+        import sys
+
+        sys.stderr.write(
+            f"{self.address_string()} - - "
+            f"[{self.log_date_time_string()}] {fmt % args}\n")
+
+
 def _has_page(pkg: Path) -> bool:
     """A package counts as auditable when it HAS a page: its own
     index.html or a built dist/build one. start/build scripts alone
@@ -127,7 +160,7 @@ def _free_port() -> int:
 
 
 def _serve(directory: Path, port: int, page: str) -> tuple[str, Callable[[], None]]:
-    handler = partial(SimpleHTTPRequestHandler, directory=str(directory))
+    handler = partial(_AuditHandler, directory=str(directory))
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     import threading
 

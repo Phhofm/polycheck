@@ -349,11 +349,12 @@ _SYSCARD_HTML = """<div class="syscard" id="syscard">
 </div>"""
 
 _SYSTEM_CSS = """
+button{min-height:24px;box-sizing:border-box}
 .syscard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
 padding:12px 14px;margin-bottom:10px;font-size:12.5px}
 .sysrow{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
 .sysrow button{background:var(--bg);border:1px solid var(--line);color:var(--muted);
-font-size:11px;padding:3px 10px;cursor:pointer}
+font-size:11px;padding:5px 10px;cursor:pointer}
 .sysrow button:hover{color:var(--amber);border-color:var(--amber)}
 .hidden{display:none}
 .sysbar{display:flex;align-items:center;gap:8px;margin:5px 0;font-family:var(--mono);
@@ -365,9 +366,15 @@ font-size:11px;color:var(--muted)}
 # Plain JavaScript (single braces) — interpolated into f-string templates
 # via {SYSTEM_JS} and into .replace() templates via __SYSTEM_JS__.
 _SYSTEM_JS = """
+function sysStatic() {
+  var model = document.getElementById('sysmodel');
+  if (model) model.textContent = 'no server — static page';
+  var sq = document.getElementById('ssq');
+  if (sq) sq.textContent = 'unknown (no server)';
+}
 function refreshSystem() {
   fetch('/api/system').then(function(r) { return r.json(); }).then(function(d) {
-    if (!d.ok) return;
+    if (!d.ok) { sysStatic(); return; }
     function bar(fillId, labelId, used, total) {
       var pct = total > 0 ? Math.min(100, Math.round(100 * used / total)) : 0;
       document.getElementById(fillId).style.width = pct + '%';
@@ -405,10 +412,7 @@ function refreshSystem() {
           : 'Docker not running — deep sonarless scans will skip');
     }
   }).catch(function() {
-    var model = document.getElementById('sysmodel');
-    if (model) model.textContent = 'no server — static page';
-    var sq = document.getElementById('ssq');
-    if (sq) sq.textContent = 'unknown (no server)';
+    sysStatic();
   });
 }
 function modelAction(action, btn) {
@@ -436,7 +440,7 @@ header{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;
 border-bottom:1px solid var(--line)}
 .wordmark{font-weight:800;font-size:20px}
 .lanes{display:flex;gap:4px;margin-left:auto}
-.lane{font-size:12px;padding:4px 12px;border:1px solid var(--line);
+.lane{font-size:12px;padding:6px 12px;border:1px solid var(--line);
 color:var(--muted);text-decoration:none}
 .lane.active{background:var(--amber);border-color:var(--amber);color:#0c0c0e;
 font-weight:700}
@@ -597,6 +601,7 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {_FAVICON}
 <title>Runtime — {_esc(project) if project else "project"}</title>
+<meta name="description" content="polycheck runtime lane — Lighthouse and axe-core audits of the built app">
 <style>{_RUNTIME_PAGE_CSS}{_SYSTEM_CSS}
 .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
 font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-top:8px}}
@@ -610,6 +615,7 @@ font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-to
 <a class="lane" href="review.html">LLM Review</a>
 <a class="lane active" href="runtime.html">Runtime</a>
 </nav></header>
+<main>
 {syscard}
 <h2>Runtime tools</h2>
 {_runtime_scan_button(run_enabled)}
@@ -621,6 +627,7 @@ and accessibility scores; axe-core: accessibility violations). They record
 here and never displace the static findings dashboard's history.</p>
 {empty}{"".join(cards)}
 {static_note}
+</main>
 <script>var PC = {{project: {json.dumps(project, ensure_ascii=False)}}};</script>
 <script>{_SYSTEM_JS}
 var runall = document.getElementById('runruntime-all');
@@ -906,6 +913,7 @@ def _dashboard_doc(ctx: dict) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {_FAVICON}
 <title>polycheck — {_esc(project or "scan")}</title>
+<meta name="description" content="polycheck findings dashboard — static analysis results, scores, and triage state">
 <style>
   :root{{
     --bg:#0c0c0e; --line:#232328; --line-soft:#1b1b1f;
@@ -933,7 +941,7 @@ def _dashboard_doc(ctx: dict) -> str:
   .sysrow button:hover{{color:var(--amber);border-color:var(--amber)}}
   .sysbar{{display:flex;align-items:center;gap:8px;margin:4px 0;font-family:var(--mono);font-size:11px;color:var(--muted)}}
   .sysbar .pbar{{flex:0 0 220px;margin:0}}
-  .lane{{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}}
+  .lane{{font-family:var(--sans);font-size:12px;padding:6px 12px;border:1px solid var(--line);color:var(--muted);text-decoration:none}}
   .lane.active{{background:var(--amber);border-color:var(--amber);color:#0c0c0e;font-weight:700}}
   .lane:not(.active):not(.dim):hover{{border-color:var(--amber);color:var(--amber)}}
   .proj b{{color:var(--text);font-weight:600}}
@@ -1041,7 +1049,7 @@ def _dashboard_doc(ctx: dict) -> str:
   .frow:hover td{{background:#17130a}}
   .fdetail td{{background:#101013;font-size:12.5px}}
   .fdetail a{{color:var(--amber)}}
-  .fchip{{font-family:var(--mono);font-size:11px;padding:3px 10px;border:1px solid var(--line);color:var(--muted);cursor:pointer;background:none}}
+  .fchip{{font-family:var(--mono);font-size:11px;padding:6px 10px;border:1px solid var(--line);color:var(--muted);cursor:pointer;background:none}}
   .fchip.on{{color:var(--amber);border-color:#8a6d1f;background:#17130a}}
   .dim{{color:var(--dim)}}
   footer{{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11px;color:var(--dim);line-height:1.8}}
@@ -1061,6 +1069,7 @@ def _dashboard_doc(ctx: dict) -> str:
     <a class="lane" href="{lane_prefix}runtime.html" title="runtime lane — audits the built app (Lighthouse, axe-core); runs land here, never in the findings history">Runtime</a>
   </nav>
 </header>
+<main>
 <div class="state">{stepper}</div>
 <div class="hero">
   <div class="hero-left">
@@ -1140,9 +1149,11 @@ def _dashboard_doc(ctx: dict) -> str:
   {finding_rows}
 </table>
 {findings_note}
+</main>
 <footer>
   generated from scan history · static page, no server · open findings = not baselined ·
   for LLMs and scripts: window.__PC_DATA__ or polycheck-report.json
+</main>
 </footer>
 </div>
 <script>window.__PC_DATA__ = {_js(data)};</script>
@@ -1524,6 +1535,8 @@ def generate_projects_index(root: Path) -> Path | None:
 <div class="wrap">
 <div class="wordmark">polycheck</div>
 <div class="sub">projects with scan history — open a project dashboard</div>
+<meta name="description" content="polycheck projects index — scan history, scores, and dashboards">
+<main>
 {_SYSCARD_HTML}
 <div class="newscan">
   <div class="nstitle">New scan</div>
@@ -1726,6 +1739,7 @@ function fmtElapsed(sec) {{
   }});
 }})();
 </script>
+</main>
 <script>
 {_SYSTEM_JS}
 </script>
