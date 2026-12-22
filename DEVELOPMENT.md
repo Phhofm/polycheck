@@ -2322,3 +2322,22 @@ TOP BACKLOG: monorepo discovery for coverage/lighthouse/axe-core
 (the discover_subpackages pattern), plus the runtime-URL workflow
 (runtime tools need a served app; a static build has no URL — field
 confirmed: "no runtime tool run when i scan with runtime tools").
+
+## Field bug: GUI local review died on the credential guard (2026-12-22, fixed)
+
+The user's first bundle-mode review died instantly: start_review only
+set POLYCHECK_REVIEW_API_KEY when a key was present, but the child's
+credential guard refuses an UNSET var — keyless local endpoints need
+it as an EMPTY string. Fixed: the runner always sets the var
+(api_key or "").
+
+Two follow-ups from the same incident:
+- The review page now surfaces a failed review job on load (status +
+  exit code + log tail in rvstatus) — before, the button re-enabled
+  after a crash with no explanation and no history.
+- The 15:14 ghost runtime attempt had ALSO overwritten the project's
+  polycheck-report.md/json with the empty report (reports are written
+  before the snapshot skip). Fixed in cli.run: an empty plan (zero
+  candidates) writes no reports and no snapshot. The ionic report
+  files were repaired from the deep snapshot (17,681 findings
+  restored), so the re-run review reads real data.

@@ -188,6 +188,19 @@ def run(
         cfg, repo, findings, profile_spec, no_dedupe=no_dedupe, diff=diff
     )
 
+    if coverage and not coverage.get("candidates"):
+        # the plan was empty (no applicable tools): writing reports or a
+        # snapshot here would overwrite the previous scan's deliverables
+        # with an empty one (field case: a runtime attempt blanked the
+        # report files the LLM review then read)
+        console.print(
+            "[dim]nothing ran (no applicable tools) — reports and "
+            "history untouched[/dim]"
+        )
+        _print_diagnostics(results, coverage, repo, tool, profile_spec,
+                           findings=findings)
+        return
+
     written = _write_reports(cfg, repo, findings, results, coverage=coverage)
     _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
                             profile_spec, elapsed_sec=scan_elapsed,

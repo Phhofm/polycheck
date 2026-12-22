@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import subprocess
 import threading
 import time
 import urllib.error
@@ -815,3 +816,30 @@ def test_validate_scan_request_accepts_default_profile(tmp_path: Path):
         tmp_path, {"repo_path": str(tmp_path / "repo"),
                    "name": "repo", "profile": "default"})
     assert profile == "default"
+
+
+def test_start_review_sets_empty_api_key_for_keyless(tmp_path: Path):
+    """Local keyless endpoints (llama.cpp) need the var set to an EMPTY
+    string — the credential guard refuses an UNSET var. Field case: a
+    GUI bundle review in local mode died instantly on the guard."""
+    import sys
+
+    captured: dict = {}
+
+    def fake_popen(argv, **kwargs):
+        captured["argv"] = argv
+        captured["env"] = kwargs.get("env")
+        return type("P", (), {"pid": 0, "wait": lambda s: 0})()
+
+    real_popen = subprocess.Popen
+    subprocess.Popen = fake_popen
+    try:
+        JobRunner(tmp_path).start_review(
+            tmp_path / "repo", "proj", "http://127.0.0.1:8138/v1",
+            "qwen4-local", api_key=None)
+    finally:
+        subprocess.Popen = real_popen
+
+    env = captured["env"]
+    assert env["POLYCHECK_REVIEW_API_KEY"] == ""
+    assert any("review" in a for a in captured["argv"])

@@ -293,16 +293,26 @@ var diveJobActive = false;
 (function resumePolling() {
   if (!rvrun) return;
   fetch("/api/jobs").then(function(r){ return r.json(); }).then(function(jd){
-    var job = (jd.jobs || []).filter(function(x){
-      return x.profile === "review" && x.status === "running"
-        && x.project === PC.project; })[0];
-    if (!job) return;
-    diveJobActive = true;
-    var st = document.getElementById("rvstatus");
-    if (st) st.textContent = "A review is running — live progress below.";
-    rvrun.disabled = true;
-    rvrun.textContent = "A review is currently running";
-    pollReview(job.id);
+    var jobs = (jd.jobs || []).filter(function(x){
+      return x.profile === "review" && x.project === PC.project; });
+    var job = jobs.filter(function(x){ return x.status === "running"; })[0];
+    if (job) {
+      diveJobActive = true;
+      var st = document.getElementById("rvstatus");
+      if (st) st.textContent = "A review is running — live progress below.";
+      rvrun.disabled = true;
+      rvrun.textContent = "A review is currently running";
+      pollReview(job.id);
+      return;
+    }
+    var failed = jobs.filter(function(x){
+      return x.status === "failed" || x.status === "stopped"; })[0];
+    if (failed) {
+      var st = document.getElementById("rvstatus");
+      if (st) st.textContent = "Last review " + failed.status +
+        (failed.exit_code != null ? " (exit " + failed.exit_code + ")" : "") +
+        (failed.log_tail ? " — " + failed.log_tail : "");
+    }
   });
 })();
 if (rvrun) rvrun.addEventListener("click", function() {

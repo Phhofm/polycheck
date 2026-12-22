@@ -324,8 +324,11 @@ class JobRunner:
         ]
         if mode == "dive":
             argv.append("--dive")
-        extra_env = ({"POLYCHECK_REVIEW_API_KEY": api_key}
-                     if api_key else None)
+        # always set the var: the child's credential guard refuses an
+        # UNSET key even for keyless local endpoints, which want it as
+        # an empty string (field case: a GUI bundle review died
+        # instantly on the guard)
+        extra_env = {"POLYCHECK_REVIEW_API_KEY": api_key or ""}
         return self._spawn(repo, name, argv, "review", extra_env)
 
     def _spawn(self, repo: Path, name: str, argv: list[str],

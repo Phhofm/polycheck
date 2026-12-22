@@ -222,3 +222,40 @@ def test_run_records_total_wall_time(tmp_path: Path, monkeypatch):
         .read_text(encoding="utf-8"))
     assert isinstance(index[-1].get("elapsed_sec"), (int, float))
     assert index[-1]["elapsed_sec"] >= 0
+
+
+def test_empty_plan_writes_no_reports(tmp_path: Path, monkeypatch):
+    """A scan with an empty plan (no applicable tools) must not
+    overwrite the previous reports with an empty one — field case: a
+    runtime attempt blanked the ionic report files, and the LLM review
+    then read the empty report."""
+    import json as _json
+
+    class _NotApplicableTool(Tool):
+        name = "never"
+        category = Category.LINT
+        languages = []
+        universal = False
+
+        def is_applicable(self, repo):
+            return False
+
+        def is_installed(self):
+            return True
+
+    reg = ToolRegistry()
+    reg.register(_NotApplicableTool)
+    monkeypatch.setattr("polycheck.cli.default_registry", reg)
+
+    result = CliRunner().invoke(
+        _app(), ["run", str(tmp_path), "--tool", "never"])
+
+    assert result.exit_code == 0, result.output
+    assert "nothing ran" in result.output
+    assert not (tmp_path / "polycheck-reports" / "polycheck-report.json") \
+        .exists()
+    index = _json.loads(
+        (tmp_path / "polycheck-reports" / "scan-index.json")
+        .read_text(encoding="utf-8")) if (
+        tmp_path / "polycheck-reports" / "scan-index.json").exists() else []
+    assert index == []
