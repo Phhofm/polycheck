@@ -301,9 +301,28 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
    Suite 664 green, ruff clean, mypy clean at every commit.
 
 ### Next in this run (autonomous) — queue
-- Small backlog: gitleaksignore hint, grouped dependency view, dead
-  review JS/CSS, Python floor check (from the 2026-12-22 plan).
-- Then re-run a fresh OpenRouter review round to see what the improved
+- ~~Small backlog~~ SHIPPED (2026-12-22 night, all four items):
+  - gitleaks test-fixture hint: CRITICAL clusters in committed test
+    files (*.spec.ts etc.) now point at the .gitleaksignore paths
+    allowlist (diagnostics gained a gitleaks-only hint with a tighter
+    floor — share >= 70%, count >= 10; test trees are tracked, so
+    this is not the build-tree case).
+  - grouped dependency view on the findings dashboard: the markdown
+    report's npm-audit grouping (package+range, advisory count, worst
+    severity, fix command) renders as one card above the findings
+    table; the message parse lives in finding.npm_audit_group_key —
+    one source for markdown + dashboard.
+  - dead review JS/CSS: the findings dashboard's drifted review CSS
+    (rvbar/rvbarfill/rvraw/rvin/rcat/rvbusy + rvrun/rvload ids) is
+    gone — review.html owns the real ones, the teaser keeps
+    rvitem/.msg/rvfiles; a consistency test pins it; .nscmd on the
+    projects index was never referenced and is gone. No dead JS
+    functions on any generated page.
+  - Python floor check: verified, no changes needed — requires-python
+    >=3.10, ruff target py310, no 3.11+ syntax (no match statements),
+    tomllib guarded with the tomli fallback AND tomli declared for
+    py<3.11.
+- Then a fresh OpenRouter review round to see what the improved
   codebase surfaces (the previous round's 12 suggestions are largely
   handled or backlog'd).
 
