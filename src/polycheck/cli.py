@@ -81,6 +81,9 @@ from .runner import (
 from .tools.base import Tool
 from .verify import HEAVY_TOOLS, verify_tools
 
+_HELP_PARALLEL = "Run tools in parallel"
+_HELP_TOOL = "Restrict to specific tool name(s) (repeatable)"
+_HELP_CONFIG = "Path to a .polycheck.yml"
 _SEVERITY_HELP = (
     "Minimum severity to keep (INFO, LOW, MEDIUM, HIGH, CRITICAL)"
 )
@@ -118,9 +121,9 @@ def run(
     path: Path = typer.Argument(
         Path("."), exists=True, file_okay=False, dir_okay=True, resolve_path=True
     ),
-    parallel: bool = typer.Option(False, "--parallel", help="Run tools in parallel"),
+    parallel: bool = typer.Option(False, "--parallel", help=_HELP_PARALLEL),
     tool: list[str] = typer.Option(
-        None, "--tool", "-t", help="Restrict to specific tool name(s) (repeatable)"
+        None, "--tool", "-t", help=_HELP_TOOL
     ),
     severity: str = typer.Option(
         None,
@@ -128,7 +131,7 @@ def run(
         help=_SEVERITY_HELP,
     ),
     config: Path = typer.Option(
-        None, "--config", "-c", help="Path to a .polycheck.yml"
+        None, "--config", "-c", help=_HELP_CONFIG
     ),
     output: list[str] = typer.Option(
         None, "--output", "-o", help="Report format(s): markdown, json, sarif"
@@ -368,9 +371,9 @@ def baseline(
     path: Path = typer.Argument(
         Path("."), exists=True, file_okay=False, dir_okay=True, resolve_path=True
     ),
-    parallel: bool = typer.Option(False, "--parallel", help="Run tools in parallel"),
+    parallel: bool = typer.Option(False, "--parallel", help=_HELP_PARALLEL),
     tool: list[str] = typer.Option(
-        None, "--tool", "-t", help="Restrict to specific tool name(s) (repeatable)"
+        None, "--tool", "-t", help=_HELP_TOOL
     ),
     severity: str = typer.Option(
         None,
@@ -378,7 +381,7 @@ def baseline(
         help=_SEVERITY_HELP,
     ),
     config: Path = typer.Option(
-        None, "--config", "-c", help="Path to a .polycheck.yml"
+        None, "--config", "-c", help=_HELP_CONFIG
     ),
     report_dir: Path = typer.Option(
         None, "--report-dir", help="Where to write the baseline (default: polycheck-reports)"
@@ -475,9 +478,9 @@ def diff_against(
         help="Git tag, branch, or commit to compare against — polycheck "
         "scans that state from a temporary worktree and reports the delta.",
     ),
-    parallel: bool = typer.Option(False, "--parallel", help="Run tools in parallel"),
+    parallel: bool = typer.Option(False, "--parallel", help=_HELP_PARALLEL),
     tool: list[str] = typer.Option(
-        None, "--tool", "-t", help="Restrict to specific tool name(s) (repeatable)"
+        None, "--tool", "-t", help=_HELP_TOOL
     ),
     severity: str = typer.Option(
         None,
@@ -485,7 +488,7 @@ def diff_against(
         help=_SEVERITY_HELP,
     ),
     config: Path = typer.Option(
-        None, "--config", "-c", help="Path to a .polycheck.yml"
+        None, "--config", "-c", help=_HELP_CONFIG
     ),
     report_dir: Path = typer.Option(
         None, "--report-dir", help="Where to write reports (default: polycheck-reports)"

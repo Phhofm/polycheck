@@ -48,7 +48,7 @@ from .dashboard import (
     generate_runtime_page,
     load_runtime_url,
 )
-from .history import RUNTIME_TOOLS
+from .history import RUNTIME_TOOLS, SCAN_INDEX_FILENAME
 from .review_page import generate_review_page
 
 _INDEX_HTML = "/index.html"
@@ -57,6 +57,7 @@ _REVIEW_HTML = "review.html"
 _RUNTIME_HTML = "runtime.html"
 _LOCAL_REVIEWER_PORT = 8138
 
+_INVALID_PROJECT = "invalid project"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 _NOT_FOUND_PAGE = """<!DOCTYPE html>
@@ -648,7 +649,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         else:
             return
         report_dir = self.root / name
-        if not (report_dir / "scan-index.json").exists():
+        if not (report_dir / SCAN_INDEX_FILENAME).exists():
             return
         try:
             if self.path.endswith(_REVIEW_HTML):
@@ -719,7 +720,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "no such project"},
                               code=404)
         removed = []
-        for artifact in ("scan-index.json", "dashboard.html", "review.html",
+        for artifact in (SCAN_INDEX_FILENAME, "dashboard.html", "review.html",
                          "index.html", "polycheck-report.json",
                          "polycheck-report.md", "scan-metrics.json"):
             p = d / artifact
@@ -791,7 +792,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         qs = parse_qs(urlparse(self.path).query)
         name = (qs.get("project") or [""])[0]
         if not NAME_RE.match(name):
-            return self._json({"ok": False, "error": "invalid project"},
+            return self._json({"ok": False, "error": _INVALID_PROJECT},
                               code=400)
         self._json({"ok": True,
                     "url": load_runtime_url(self.root / name)})
@@ -803,7 +804,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length) or b"{}")
         name = str(payload.get("project") or "")
         if not NAME_RE.match(name):
-            return self._json({"ok": False, "error": "invalid project"},
+            return self._json({"ok": False, "error": _INVALID_PROJECT},
                               code=400)
         raw = str(payload.get("url") or "").strip()
         try:
@@ -830,7 +831,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         qs = parse_qs(urlparse(self.path).query)
         name = (qs.get("project") or [""])[0]
         if not NAME_RE.match(name):
-            return self._json({"ok": False, "error": "invalid project"},
+            return self._json({"ok": False, "error": _INVALID_PROJECT},
                               code=400)
         from .review_dive import load_progress
 

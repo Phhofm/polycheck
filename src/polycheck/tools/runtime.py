@@ -26,9 +26,9 @@ def is_web_app(repo: Path) -> bool:
     a serve/build/start/dev script. Single source for detect's ``web``
     language and the runtime adapters' applicability."""
     repo = Path(repo)
-    if (repo / "index.html").exists():
+    if (repo / PAGE_FILE).exists():
         return True
-    pkg = repo / "package.json"
+    pkg = repo / PACKAGE_JSON
     if not pkg.exists():
         return False
     try:
@@ -45,8 +45,7 @@ def web_app_candidates(repo: Path) -> list[Path]:
     The audit list (``web_app_packages``) is stricter: a page must
     exist, because lighthouse against an API backend is noise."""
     return [
-        sub for sub in discover_subpackages(repo, ("package.json",
-                                                   "index.html"))
+        sub for sub in discover_subpackages(repo, _WEB_APP_MARKERS)
         if is_web_app(repo / sub)
     ]
 
@@ -62,8 +61,7 @@ def web_app_packages(repo: Path) -> list[Path]:
     run (the sonarless adapter excludes android/ios build outputs for
     the same reason)."""
     found = [
-        sub for sub in discover_subpackages(repo, ("package.json",
-                                                   "index.html"))
+        sub for sub in discover_subpackages(repo, _WEB_APP_MARKERS)
         if _has_page(repo / sub)
     ]
     dropped = {
@@ -75,11 +73,16 @@ def web_app_packages(repo: Path) -> list[Path]:
     return [sub for sub in found if sub not in dropped]
 
 
+PACKAGE_JSON = "package.json"
+PAGE_FILE = "index.html"
+_WEB_APP_MARKERS = (PACKAGE_JSON, PAGE_FILE)
+
+
 def _has_page(pkg: Path) -> bool:
     """A package counts as auditable when it HAS a page: its own
     index.html or a built dist/build one. start/build scripts alone
     don't make an API backend a lighthouse target."""
-    return (pkg / "index.html").is_file() or built_app_dir(pkg) is not None
+    return (pkg / PAGE_FILE).is_file() or built_app_dir(pkg) is not None
 
 
 def built_app_dir(pkg: Path) -> Path | None:
@@ -89,7 +92,7 @@ def built_app_dir(pkg: Path) -> Path | None:
     static server can execute (field case: ionic-vue-new's lighthouse
     run died on 'Runtime error' against client/ directly)."""
     for name in ("dist", "build"):
-        candidate = pkg / name / "index.html"
+        candidate = pkg / name / PAGE_FILE
         if candidate.is_file():
             return (pkg / name).resolve()
     return None
@@ -113,7 +116,7 @@ def resolve_runtime_target(
     if serve_dir is None or not serve_dir.is_dir():
         serve_dir = repo.resolve()
     port = int(cfg.get("port", 0)) or _free_port()
-    page = str(cfg.get("page", "index.html")).lstrip("/")
+    page = str(cfg.get("page", PAGE_FILE)).lstrip("/")
     return _serve(serve_dir, port, page)
 
 
