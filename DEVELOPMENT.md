@@ -2237,3 +2237,30 @@ test-first (612 tests green):
    check-ignore filter applies from any subdirectory. Field proof:
    eslint 13,394 findings in 124.5 s (was: instant RuntimeError, then
    300 s timeout on hundreds of minified bundles).
+
+## Session: generalizable improvements from the ionic-vue field findings (2026-12-22, afternoon)
+
+Shipped (test-first, 617 tests green):
+- Tool error reasons reach the dashboard/history: _tool_row falls back
+  to ToolResult.error when message is empty (the eslint row showed
+  `error` with no reason although the adapter had the stderr).
+- Adapter hint channel: scan_metrics["message"] becomes
+  ToolResult.message (runner), and the dashboard renders tool-row
+  hints even on OK status. First user: the cspell adapter hints
+  "N spell findings and no cspell.json in this repo — dictionaries,
+  ignorePaths, and product words belong there" when findings > 500
+  and no cspell.json/cspell.config.yaml exists.
+
+Backlog from the same field data (design sketched, not yet built):
+- npm-audit grouping in the markdown reporter: group advisories by
+  package + affected subprojects (500 rows → ~10 groups), each with
+  the installed version and the fix command.
+- Artifact-concentration diagnostic: generic post-scan check — when
+  ≥70 % of one tool's findings sit in files that git check-ignore
+  flags (committed builds; the iter_source_files filter already
+  knows how) or in a single directory, print a diagnostic naming the
+  dir + the exclusion mechanism (cspell.json ignorePaths /
+  sonar-project.properties / .eslintrc ignorePatterns / .depcheckrc).
+  Would have caught the PDF.js and cspell floods generically.
+- gitleaks allowlist hint: when gitleaks CRITICALs cluster in
+  *.spec.ts files, hint at .gitleaksignore (repo-side allowlist).

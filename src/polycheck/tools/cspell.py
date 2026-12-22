@@ -63,7 +63,20 @@ class CspellTool(Tool):
             [*base, "lint", *globs, "--no-progress", *self.extra_args()],
             cwd=repo, tool=self.name, ok_codes=(0, 1), timeout=300,
         )
-        return self._parse(out.stdout + "\n" + out.stderr)
+        findings = self._parse(out.stdout + "\n" + out.stderr)
+        # A spell flood without any cspell configuration is a config
+        # gap, not a code finding — say which file fixes it (field
+        # case: 81,413 findings on a repo without cspell.json).
+        if len(findings) > 500 and not (
+                repo / "cspell.json").exists() and not (
+                repo / "cspell.config.yaml").exists():
+            self.scan_metrics = {"message": (
+                f"{len(findings)} spell findings and no cspell.json in "
+                "this repo — dictionaries, ignorePaths, and product "
+                "words belong there; a language dictionary imports via "
+                "npm i -D @cspell/dict-<lang> (see DOCS, cspell section)"
+            )}
+        return findings
 
     @staticmethod
     def _parse(text: str, tool: str = "cspell") -> list[Finding]:

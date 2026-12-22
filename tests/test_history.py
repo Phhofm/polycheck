@@ -1168,3 +1168,35 @@ def test_all_pages_carry_the_polycheck_favicon(tmp_path: Path):
         html = path.read_text(encoding="utf-8")
         assert "data:image/svg+xml" in html, f"{name} lacks the favicon"
         assert 'href="data:,"' not in html, f"{name} kept the empty icon"
+
+
+def test_tool_row_surfaces_error_text(tmp_path: Path):
+    """An errored tool's reason must reach the dashboard's tool table —
+    the field finding: eslint showed `error` with an empty message
+    because the row read only ToolResult.message, never .error."""
+    from types import SimpleNamespace
+
+    from polycheck.history import _tool_row
+
+    row = _tool_row(SimpleNamespace(
+        tool="eslint", status="error", findings=0, duration_sec=0.5,
+        message="", error="RuntimeError: eslint exited 2 — legacy config"))
+    assert "legacy config" in row["message"]
+
+
+def test_dashboard_shows_tool_hints_on_ok_rows(tmp_path: Path):
+    """Adapter hints (e.g. cspell's missing-config note) render even on
+    an OK tool row — the hint is the actionable part, not an error."""
+    from types import SimpleNamespace
+
+    from polycheck.dashboard import generate_dashboard
+    from polycheck.history import snapshot_history
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    ok = SimpleNamespace(tool="cspell", status="ok", finding_count=1500,
+                         duration_sec=3.0, message="no cspell.json — add one")
+    snapshot_history(d, [], [ok], None, repo="proj")
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert '<div class="treason">no cspell.json — add one</div>' in html

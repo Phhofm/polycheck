@@ -475,3 +475,36 @@ def test_progress_events_plan_then_tools(tmp_path: Path):
     assert "stub" in events[0]["tools"]
     tool_events = [e for e in events if e["event"] == "tool"]
     assert [e["result"].tool for e in tool_events] == ["stub"]
+
+
+def test_adapter_hint_reaches_tool_result_message(tmp_path):
+    """scan_metrics["message"] is the adapter→report hint channel —
+    e.g. cspell's missing-config note must surface in the tool row,
+    not vanish between adapter and ToolResult."""
+    from polycheck.registry import ToolRegistry
+    from polycheck.tools.base import Tool
+
+    class _HintingTool(Tool):
+        name = "hinty"
+        category = Category.LINT
+        languages = []
+        universal = True
+
+        def is_applicable(self, repo):
+            return True
+
+        def is_installed(self):
+            return True
+
+        def run(self, repo):
+            self.scan_metrics = {"message": "no config — add one"}
+            return []
+
+    reg = ToolRegistry()
+    reg.register(_HintingTool)
+    runner = Runner(repo=tmp_path, config=Config(), registry=reg)
+    _findings, results = runner.run(tools=["hinty"])
+
+    row = next(r for r in results if r.tool == "hinty")
+    assert row.status == "no-findings"
+    assert row.message == "no config — add one"

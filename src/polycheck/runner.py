@@ -338,9 +338,15 @@ class Runner:
             duration = time.monotonic() - start
             status = "ok" if findings else "no-findings"
             metrics = getattr(inst, "scan_metrics", None)
+            metrics_dict = (dict(metrics)
+                            if isinstance(metrics, dict) else {})
+            # scan_metrics["message"] is the adapter→report hint channel
+            # (e.g. cspell's missing-config note) — ToolResult.message
+            # renders in the dashboard's tool table.
+            hint = metrics_dict.pop("message", "")
             return ToolResult(tool=name, status=status, findings=findings,
-                              duration_sec=duration,
-                              metrics=dict(metrics) if isinstance(metrics, dict) else {})
+                              duration_sec=duration, message=hint,
+                              metrics=metrics_dict)
         except subprocess.TimeoutExpired:
             duration = time.monotonic() - start
             return ToolResult(tool=name, status="timeout", duration_sec=duration,

@@ -54,7 +54,7 @@ def _tool_row(r) -> dict:
         "status": getattr(r, "status", ""),
         "findings": count,
         "duration_sec": round(getattr(r, "duration_sec", 0.0) or 0.0, 2),
-        "message": getattr(r, "message", "") or "",
+        "message": getattr(r, "message", "") or getattr(r, "error", "") or "",
         "metrics": (dict(getattr(r, "metrics", None) or {})
                     if isinstance(getattr(r, "metrics", None), dict) else None),
     }

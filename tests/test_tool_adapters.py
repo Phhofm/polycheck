@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import expect_finding, one, stub_subprocess_run
@@ -1042,3 +1043,48 @@ def test_iter_source_files_drops_committed_but_ignored_files(
 
     assert "app.js" in files
     assert "bundle.js" not in files  # committed, yet ignored → not source
+
+
+def test_cspell_hints_missing_config_on_flood(tmp_path: Path, monkeypatch):
+    """A cspell flood without a cspell.json is a config gap, not a code
+    finding — the adapter surfaces a hint (via scan_metrics message) so
+    the report says WHAT file fixes it. Field case: 81,413 findings on
+    a repo without cspell.json."""
+    from polycheck.tools.cspell import CspellTool
+
+    monkeypatch.setattr("polycheck.tools.cspell.npm_bin_available",
+                        lambda b: True)
+    monkeypatch.setattr("polycheck.tools.cspell.shutil.which",
+                        lambda b: "/usr/bin/cspell-cli" if b == "cspell-cli" else None)
+    noisy = "\n".join(
+        f"file{i % 40}.ts:1:{i} - Unknown word (w{i})" for i in range(1500))
+    monkeypatch.setattr(
+        "polycheck.tools.cspell.run_tool",
+        lambda cmd, **kw: SimpleNamespace(returncode=1, stdout=noisy, stderr=""))
+
+    tool = CspellTool()
+    findings = tool.run(tmp_path)
+
+    assert len(findings) == 1500
+    metrics = getattr(tool, "scan_metrics", {})
+    assert "cspell.json" in (metrics or {}).get("message", "")
+
+
+def test_cspell_stays_quiet_with_config(tmp_path: Path, monkeypatch):
+    from polycheck.tools.cspell import CspellTool
+
+    monkeypatch.setattr("polycheck.tools.cspell.npm_bin_available",
+                        lambda b: True)
+    monkeypatch.setattr("polycheck.tools.cspell.shutil.which",
+                        lambda b: "/usr/bin/cspell-cli" if b == "cspell-cli" else None)
+    noisy = "\n".join(
+        f"file{i % 40}.ts:1:{i} - Unknown word (w{i})" for i in range(1500))
+    monkeypatch.setattr(
+        "polycheck.tools.cspell.run_tool",
+        lambda cmd, **kw: SimpleNamespace(returncode=1, stdout=noisy, stderr=""))
+    (tmp_path / "cspell.json").write_text('{"version": "0.2"}')
+
+    tool = CspellTool()
+    tool.run(tmp_path)
+
+    assert "message" not in (tool.scan_metrics or {})

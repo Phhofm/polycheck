@@ -211,7 +211,7 @@ def _tool_rows_html(tools: list[dict]) -> str:
         f'<tr><td class="mono">{_esc(t["name"])}</td>'
         f'<td><span class="chip t-{_esc(t["status"])}">{_esc(_TOOL_LABELS.get(t["status"], t["status"].upper()))}</span>'
         + (f'<div class="treason">{_esc(t["message"])}</div>'
-           if t.get("message") and t["status"] not in ("ok", "no-findings") else "")
+           if t.get("message") else "")
         + '</td>'
         f'<td class="num">{t["findings"]}</td><td class="num">{t["duration_sec"]} s</td></tr>'
         for t in tools
