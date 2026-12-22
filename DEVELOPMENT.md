@@ -185,14 +185,90 @@ Lesson (recurring): the dive's evidence discipline works — the two
 rejections both cite code paths that exist but sit outside what the
 dive read; the confirmed ones name real lines.
 
-## Next session start here (2026-12-22, end of day — HANDOFF)
+## Original handoff plan (2026-12-22, end of day)
 
-State: dev/runtime-lane, 629 tests green, everything pushed to
-origin/dev/runtime-lane (ffc7e60). NOT tagged, NOT published — v0.3.48
-RC plus all field fixes await Philip's explicit release decision.
-pipx snapshot is intentionally stale (no reinstall without explicit
-request). The GUI server runs via background_process on 8137, Qwen4
-llama-server on 8138 (warm; restart the GUI after code changes).
+## Session: Phases 1+2 shipped — autonomous vacation run (2026-12-22, evening)
+
+Philip left for a week+ vacation with a standing order: work
+autonomously on the phased plan, quality/security/docs first, LLM
+reviews via OPENROUTER ONLY (the local GPU goes to another agent's
+training run — qwen4-local was UNLOADED, llama-server 8138 stopped on
+his explicit instruction), wakeups every 2h, no tag/publish without
+his explicit go, ionic-vue-new stays read-only, no pipx reinstall.
+
+Environment changes this session: llama-server 8138 STOPPED (GPU freed
+for the other agent's training). GUI server 8137 restarted after every
+code change. OpenRouter key at /tmp/kilo/orkey (verified present).
+
+### Phase 1 SHIPPED (commit 47c3390) — monorepo discovery, test-first
+The ionic-vue-new deep scan carried only lychee of the four
+DEEP_ONLY_TOOLS. Root causes went DEEPER than the handoff's
+applicability theory: lighthouse/axe-core were dropped BEFORE candidacy
+(detect's web language probes the repo root only; the app lives in
+client/ — root package.json has no serve/build/start/dev script), and
+coverage never candidates on a no-Python repo while its applicability
+probe CRASHED outright on a repo without a root pyproject.toml
+(FileNotFoundError via the `or` short-circuit — the guarded call then
+silently dropped the tool: no row, no reason).
+- runtime.web_app_packages(): discover_subpackages pattern
+- detect: web language fires when ANY package has a web surface
+- lighthouse/axe-core: applicability + execution per web package;
+  a configured runtime.url audits exactly one target
+- coverage: universal candidacy (deep scans show the row or its honest
+  reason everywhere — deep-only skipping still keeps it out of
+  default/pr), crash fix, per-package suite runs (--source scoped to
+  the package, findings subpackage-prefixed, metrics aggregated)
+- FIELD EVIDENCE: axe-core ok with 15 real findings from client/;
+  lighthouse ran (honest error row at that stage); coverage
+  not-applicable WITH its reason. The deep candidate split now shows
+  all four deep tools on ionic-vue-new.
+
+### Phase 2 SHIPPED (commits e0b742e, 0fb0a57, 789ae16) — runtime URL workflow
+Field quote: "no runtime tool run when i scan with runtime tools".
+- resolve_runtime_target serves the BUILT app (dist/, build/) when one
+  exists — the Vite dev index cannot execute without its dev server
+  (manual lighthouse against client/dist: perf 0.46, a11y 0.96, bp 1,
+  seo 1 — the identical run against client/ died on 'Runtime error')
+- per-project app URL: persisted in the project's REPORT DIR
+  (runtime.json, never the repo), editable in the runtime lane UI
+  (App URL field + Save), http(s)-validated with a host (LAN dev
+  servers are the normal target, unlike the review endpoint's
+  loopback-only rule)
+- `polycheck run --runtime-url`: JobRunner reads runtime.json and
+  passes the flag; the adapters audit exactly that one target
+- TWO more field-root-caused fixes found by live GUI runs:
+  (a) nested web packages (Capacitor's android/ios build copies,
+  public/privacy subpages) are dropped — top-most package per tree
+  wins, same reason sonarless excludes android/ios; the ionic audit
+  list went 7 targets → ['client', 'landingpage']
+  (b) a NestJS backend (start/build scripts, no page) is not a
+  lighthouse target — detection stays broad (web_app_candidates) so a
+  script-only repo gets an honest not-applicable row, but the audit
+  list (web_app_packages) requires an actual page (own index.html or
+  built dist/build one)
+  (c) partial failure semantics: one broken package no longer
+  discards the others' findings — the failure becomes its own named
+  MEDIUM finding (rule lighthouse-runtime-error / axe-core-runtime-
+  error); only when EVERY package fails does the run raise
+- FINAL FIELD PROOF via the real GUI chain (JobRunner → polycheck run
+  → runtime lane): lighthouse ok, 25 findings, Core Web Vitals
+  recorded (perf 1.0, a11y 0.92, seo 0.61 on the built apps)
+
+Suite: 656 green (629 at handoff + 27 new), ruff clean, mypy has 8
+PRE-EXISTING errors in test files this session never touched
+(test_dashserver x2 test_history x4-ish, test_cli_baseline x1 — they
+were hidden until the pipx build/ dir was removed; queued for Phase 4
+triage). Everything committed on dev/runtime-lane, NOT pushed yet
+(push after Phase 3+4 batches, still no tag/publish).
+
+### Next in this run (autonomous)
+3. Phase 3 — LLM review on polycheck itself via OPENROUTER (qwen4-
+   35b-a3b remote; dive or bundle, verify findings before fixing).
+4. Phase 4 — deep self-scan + triage/fix iterations toward A-range;
+   baseline the LOW tail, fix real CRIT/HIGH/MEDIUM, the 8 pre-
+   existing mypy errors, then push and update this log.
+
+--- (the original handoff plan follows; Phases 1+2 shipped above) ---
 
 Field validation today: ionic-vue-new (production repo, READ-ONLY for
 us — another agent owns the fixes; our triage report for them:
@@ -200,7 +276,7 @@ us — another agent owns the fixes; our triage report for them:
 Three scans ran; the improvement list below comes from that + the
 polycheck self-scan (85/B, 4.1k findings untriaged).
 
-### Phase 1 — Monorepo discovery for coverage/lighthouse/axe-core (TOP)
+### Phase 1 (SHIPPED 47c3390) — was: Monorepo discovery for coverage/lighthouse/axe-core
 The deep profile ran WITHOUT its four signature tools on ionic-vue
 (only lychee ran): coverage checks tests/ + tool.pytest at the repo
 root; lighthouse/axe via is_web_app at the root — ionic's test suite
@@ -211,7 +287,7 @@ subpackage AND execution per subpackage (coverage runs the package's
 own test command). Acceptance: a deep scan of ionic-vue-new includes
 coverage + lighthouse/axe rows (or honest not-applicable with reasons).
 
-### Phase 2 — Runtime URL workflow
+### Phase 2 (SHIPPED e0b742e/0fb0a57/789ae16) — was: Runtime URL workflow
 Two field sources: lighthouse/axe need a SERVED app; a static build
 has no URL (field quote: "no runtime tool run when i scan with runtime
 tools"). Design sketch: the runtime lane takes a per-project app URL
@@ -220,9 +296,11 @@ dir itself; the Run buttons target that URL. Also improve the
 not-applicable reason to say exactly what is missing.
 
 ### Phase 3 — LLM review on polycheck itself
-Run the dive (qwen4, warm on 8138) against THIS repo, triage findings
-against the code (verify before fixing — the qwen round had 2 of 4
-false positives), fix the real ones test-first.
+Run the dive against THIS repo, triage findings against the code
+(verify before fixing — the qwen round had 2 of 4 false positives),
+fix the real ones test-first. UPDATE: per Philip's vacation order,
+reviews run via OPENROUTER (qwen4-35b-a3b remote), not the local
+server — the GPU goes to the other agent's training run.
 
 ### Phase 4 — Deep self-scan with triage/fix iterations until the score
 is appropriately high
