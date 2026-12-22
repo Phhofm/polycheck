@@ -2128,3 +2128,22 @@ onboarded with default could not step up to deep without the New-scan
 detour. Now the Rescan button carries a profile picker (deep/default/
 pr, preselected to the scan's own profile); the click posts the picker
 value, falling back to the recorded profile. 599 tests green.
+
+## Experiment: deep-only profiles? (2026-12-22, REJECTED — kept all three)
+
+User proposal: drop default, deep-only ("simpler, no profile picking").
+Measured on polycheck itself (same day, same machine): default = 17
+tools / 54.8s tool-time; deep = 21 tools / 201.5s tool-time — 3.7x,
+and deep's wall time is worse than tool-time suggests (coverage runs
+the repo's own test suite, lychee hits the network, sonarless spins up
+Docker — on a large production repo the gap grows, not shrinks).
+Verdict: REJECTED. The profiles encode feedback-loop cadences
+(iterate fast / periodic depth / pre-push gate), not redundancy;
+deep-only would slow every iteration and couple every scan to Docker.
+The simplification the user wanted is already delivered by defaults:
+the New-scan form preselects deep (onboarding = thorough first pass),
+pr is out of onboarding, the rescan picker preselects the recorded
+profile. Side finding while measuring: `--profile default` failed on
+the CLI ("unknown profile") while the GUI accepted it — resolve_profile
+now treats "default" as an explicit alias for the default scan
+(commit c338b0e), consistency test added.
