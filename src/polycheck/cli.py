@@ -258,18 +258,40 @@ def _finalize_findings(cfg, repo, findings, profile_spec, *, no_dedupe, diff):
     return findings
 
 
+def _print_concentration_hints(findings, repo) -> None:
+    """Grouped hints about finding hotspots — only printed when findings exist."""
+    if not findings:
+        return
+    from .diagnostics import concentration_hints
+
+    hints = concentration_hints(findings, repo)
+    if not hints:
+        return
+    console.print("[bold]Concentration hints[/bold]")
+    for h in hints:
+        console.print(f"  [yellow]•[/yellow] {h}")
+
+
+def _load_latest_snapshot(report_path: Path):
+    """The newest scan snapshot a review bundle can build on, or None."""
+    index_path = report_path / "scan-index.json"
+    if not index_path.exists():
+        return None
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        snap_file = report_path / (index[-1].get("file") or "")
+        if snap_file.exists():
+            return json.loads(snap_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        pass
+    return None
+
+
 def _print_diagnostics(results, coverage, repo, tool, profile_spec,
                        findings=None) -> None:
     """Failed tools, incomplete coverage, missing analyzers — printed
     after the summary, never affecting the exit code."""
-    if findings:
-        from .diagnostics import concentration_hints
-
-        hints = concentration_hints(findings, repo)
-        if hints:
-            console.print("[bold]Concentration hints[/bold]")
-            for h in hints:
-                console.print(f"  [yellow]•[/yellow] {h}")
+    _print_concentration_hints(findings, repo)
     failed = [r for r in results if r.status in ("error", "timeout")]
     if failed:
         _print_failures(failed)
@@ -1220,16 +1242,7 @@ def review(
             "or set review.base_url / review.model in .polycheck.yml.[/red]")
         raise typer.Exit(code=2)
 
-    index_path = report_path / "scan-index.json"
-    snapshot = None
-    if index_path.exists():
-        try:
-            index = json.loads(index_path.read_text(encoding="utf-8"))
-            snap_file = report_path / (index[-1].get("file") or "")
-            if snap_file.exists():
-                snapshot = json.loads(snap_file.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            snapshot = None
+    snapshot = _load_latest_snapshot(report_path)
 
     try:
         bundle = build_bundle(repo, rcfg, snapshot)

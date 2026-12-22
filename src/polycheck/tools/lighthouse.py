@@ -104,6 +104,16 @@ class LighthouseTool(Tool):
             finally:
                 if shutdown:
                     shutdown()
+        return self._run_packages(repo, cfg, "lighthouse-runtime-error")
+
+    def _run_packages(self, repo: Path, cfg: dict,
+                      error_rule: str) -> list[Finding]:
+        """One audit per web-app package (root '.' included). Partial
+        failure keeps the good packages' findings: each failure becomes
+        its own named finding (D1: a failed audit never reads as clean);
+        only when EVERY package fails does the run raise. Per-package
+        metrics overwrite — single-metric keys cannot be merged across
+        packages, so the last package's scores win."""
         findings: list[Finding] = []
         errors: list[str] = []
         packages = web_app_packages(repo)
@@ -111,13 +121,8 @@ class LighthouseTool(Tool):
             pkg = repo / sub
             url, shutdown = resolve_runtime_target(pkg, cfg)
             try:
-                # per-package metrics overwrite: the last package wins
-                # (single-metric keys cannot be merged across packages)
                 findings.extend(self._run_url(pkg, url))
-            except Exception as exc:  # noqa: BLE001 — partial failure:
-                # one broken package must not discard the others' results;
-                # the failure becomes its own named finding (D1: a failed
-                # audit never reads as clean). All-failed raises below.
+            except Exception as exc:  # noqa: BLE001 — see docstring
                 errors.append(f"{sub}: {exc}")
             finally:
                 if shutdown:
@@ -178,11 +183,7 @@ class LighthouseTool(Tool):
         # audits are referenced by several categories (image-alt sits in
         # accessibility AND seo, live 2026-12-18) — fixed priority wins,
         # last-wins in JSON order mislabels a11y findings as performance
-        audit_category: dict[str, str] = {}
-        for cat in _CATEGORY_PRIORITY:
-            body = (report.get("categories") or {}).get(cat) or {}
-            for ref in body.get("auditRefs", []):
-                audit_category.setdefault(_ref_id(ref), cat)
+        audit_category = self._audit_categories(report)
         page = url_path(report.get("requestedUrl") or url)
         findings: list[Finding] = []
         for audit_id, audit in (report.get("audits") or {}).items():
@@ -191,6 +192,18 @@ class LighthouseTool(Tool):
             if finding is not None:
                 findings.append(finding)
         return findings
+
+    @staticmethod
+    def _audit_categories(report: dict) -> dict[str, str]:
+        """Audit id → owning category (fixed priority wins: image-alt
+        sits in accessibility AND seo, and last-wins JSON order once
+        mislabeled a11y findings as performance — live 2026-12-18)."""
+        audit_category: dict[str, str] = {}
+        for cat in _CATEGORY_PRIORITY:
+            body = (report.get("categories") or {}).get(cat) or {}
+            for ref in body.get("auditRefs", []):
+                audit_category.setdefault(_ref_id(ref), cat)
+        return audit_category
 
     @staticmethod
     def _metrics(report: dict) -> dict:

@@ -461,10 +461,10 @@ border:1px solid var(--line)}
 """
 
 
-def _runtime_scan_card(entry: dict, snap: dict) -> str:
-    """One runtime-results card: tool rows with summaries + the findings
-    table, shared by the runtime lane's history and full-scan results."""
-    rows = "".join(
+def _runtime_finding_rows(snap: dict) -> str:
+    """The findings table body of a runtime card — capped so one huge
+    scan cannot bloat the page."""
+    return "".join(
         f'<tr><td><span class="sev {_esc(str(f.get("severity")))}">'
         f'{_esc(str(f.get("severity")))}</span></td>'
         f'<td class="mono">{_esc(str(f.get("tool")))} · '
@@ -473,17 +473,29 @@ def _runtime_scan_card(entry: dict, snap: dict) -> str:
         f'{_esc(str(f.get("line") or ""))}</td>'
         f'<td>{_esc(str(f.get("message", "")))}</td></tr>'
         for f in (snap.get("findings") or [])[:40])
-    tool_cards = []
+
+
+def _runtime_tool_cards(snap: dict) -> list[str]:
+    """One labeled card per runtime tool the snapshot ran."""
+    cards = []
     for t in snap.get("tools") or []:
         if t.get("name") not in RUNTIME_TOOLS:
             continue
         summary = _runtime_card_summary(t.get("name", ""), t.get("metrics"))
-        tool_cards.append(
+        cards.append(
             f'<div><b>{_esc(_RUNTIME_LABELS.get(t.get("name", ""), t.get("name", "")))}</b> '
             f'<span class="dim">{_esc(str(t.get("status", "")))} · '
             f'{t.get("findings", 0)} findings</span>'
             + (f'<div class="rtsum">{_esc(summary)}</div>' if summary else "")
             + "</div>")
+    return cards
+
+
+def _runtime_scan_card(entry: dict, snap: dict) -> str:
+    """One runtime-results card: tool rows with summaries + the findings
+    table, shared by the runtime lane's history and full-scan results."""
+    rows = _runtime_finding_rows(snap)
+    tool_cards = _runtime_tool_cards(snap)
     return (
         f'<div class="rtcard"><b>{_esc(str(entry.get("ts_display", entry.get("ts", ""))))}</b>'
         + "".join(f'<div style="margin-top:8px">{c}</div>' for c in tool_cards)
@@ -537,6 +549,38 @@ def _runtime_url_card(run_enabled: bool, project: str, url: str) -> str:
         'Save</button> <span id="rturlstatus" class="dim"></span></div>')
 
 
+def _static_entry_has_runtime_tools(entry: dict) -> bool:
+    """True when a full static scan's tool list includes a runtime tool."""
+    return any(t.get("name") in RUNTIME_TOOLS
+               for t in (entry.get("tools") or []))
+
+
+def _static_runtime_entry_card(report_dir: Path, entry: dict) -> str | None:
+    """One full static scan's runtime card, or None when it ran no
+    runtime tool or its snapshot cannot be read."""
+    if not _static_entry_has_runtime_tools(entry):
+        return None
+    snap_file = report_dir / entry.get("file", "")
+    try:
+        snap = json.loads(snap_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    return _runtime_scan_card(entry, snap)
+
+
+def _runtime_cards_from_static(report_dir: Path, shown_ts: set) -> list[str]:
+    """Cards for full static scans that ran runtime tools but have no
+    runtime lane entry of their own yet."""
+    cards: list[str] = []
+    for entry in reversed(load_index(report_dir)):
+        if entry.get("ts") in shown_ts:
+            continue
+        card = _static_runtime_entry_card(report_dir, entry)
+        if card is not None:
+            cards.append(card)
+    return cards
+
+
 def _runtime_scan_cards(report_dir: Path) -> list[str]:
     """One card per runtime scan, newest first, plus the results of full
     static scans that ran runtime tools as part of them (deep profile on
@@ -558,16 +602,7 @@ def _runtime_scan_cards(report_dir: Path) -> list[str]:
         if card is not None:
             cards.append(card)
     shown_ts = {e.get("ts") for e in index}
-    for entry in reversed(load_index(report_dir)):
-        if entry.get("ts") in shown_ts:
-            continue
-        if not any(t.get("name") in RUNTIME_TOOLS
-                   for t in (entry.get("tools") or [])):
-            continue
-        card = _card_for(entry)
-        if card is not None:
-            cards.append(card)
-    return cards
+    return cards + _runtime_cards_from_static(report_dir, shown_ts)
 
 
 def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
@@ -713,6 +748,17 @@ def _latest_static_runtime_rows(report_dir: Path) -> list[dict]:
             if t.get("name") in RUNTIME_TOOLS]
 
 
+def _append_runtime_lane_rows(rows: list[dict], snap: dict) -> None:
+    """Merge the runtime lane's own tool rows the static snapshot lacks,
+    so its last state survives a static-only latest snapshot."""
+    seen = {t.get("name") for t in rows}
+    for t in snap.get("tools") or []:
+        name = t.get("name")
+        if name in RUNTIME_TOOLS and name not in seen:
+            rows.append(t)
+            seen.add(name)
+
+
 def _runtime_html_rows(tools: list[dict], report_dir) -> list[dict]:
     """Runtime-analyzer rows from the latest static snapshot, merged with
     the runtime lane's own last state so the Run buttons and summaries
@@ -720,7 +766,6 @@ def _runtime_html_rows(tools: list[dict], report_dir) -> list[dict]:
     rows = [t for t in tools if t.get("name") in RUNTIME_TOOLS]
     if report_dir is None:
         return rows
-    seen = {t.get("name") for t in rows}
     runtime_index = load_runtime_index(report_dir)
     if not runtime_index:
         return rows
@@ -729,10 +774,7 @@ def _runtime_html_rows(tools: list[dict], report_dir) -> list[dict]:
         snap = json.loads(snap_file.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return rows
-    for t in snap.get("tools") or []:
-        if t.get("name") in RUNTIME_TOOLS and t.get("name") not in seen:
-            rows.append(t)
-            seen.add(t.get("name"))
+    _append_runtime_lane_rows(rows, snap)
     return rows
 
 
@@ -873,13 +915,43 @@ def _write_dashboard(
     return out
 
 
+def _dashboard_fragments(ctx: dict) -> dict:
+    """Template fragments whose conditionals would otherwise push the
+    giant dashboard f-string over the complexity budget."""
+    snap = ctx["snap"]
+    return {
+        "title": ctx["project"] or "scan",
+        "proj_label": ctx["project"] or snap.get("repo") or "scan",
+        "active_cls": "" if ctx["nested"] else " active",
+        "took": (f" · took {_fmt_duration(ctx['elapsed'])}"
+                 if ctx.get("elapsed") else ""),
+        "grade": ctx["grade"] or "",
+        "hist_cell": (ctx["hist_html"] or
+                      '<tr><td colspan="7" class="dim">first scan — '
+                      'history starts here</td></tr>'),
+        "run_log": (f'<a class="copylink" href="run-latest.log" '
+                    f'download="polycheck-run-{snap["ts"]}.log">'
+                    f'Download run log</a>' if ctx["run_log"] else ""),
+    }
+
+
+def _top_findings_preview(ctx: dict) -> str:
+    """The Start-here list — the first few findings, or a friendly
+    empty note when the scan found nothing."""
+    items = "".join(
+        f'<div><div class="head"><span class="chip {f["severity"].lower()}">{SEV_SHORT[f["severity"]]}</span>'
+        f'<span class="loc">{_esc(f["tool"])} · {_esc(f["rule"])}</span></div>'
+        f'<div class="msg">{_esc(f["file"] or "")}{(":" + str(f["line"])) if f["line"] else ""} — {_esc(f["message"][:140])}</div></div>'
+        for f in _findings_rows(ctx["snap"])[:6]
+    )
+    return items or '<div class="dim">no findings — nothing to start with</div>'
+
+
 def _dashboard_doc(ctx: dict) -> str:
     """The dashboard HTML template; every value comes pre-computed in ctx."""
     back_html = ctx["back_html"]
     lane_prefix = ctx["lane_prefix"]
-    nested = ctx["nested"]
     snap = ctx["snap"]
-    project = ctx["project"]
     stepper = ctx["stepper"]
     hist_banner = ctx["hist_banner"]
     total = ctx["total"]
@@ -893,12 +965,10 @@ def _dashboard_doc(ctx: dict) -> str:
     na_n = ctx["na_n"]
     ring = ctx["ring"]
     score_info = ctx["score_info"]
-    grade = ctx["grade"]
     rescan_html = ctx["rescan_html"]
     counts = ctx["counts"]
     tool_rows = ctx["tool_rows"]
     hist_rows = ctx["hist_rows"]
-    hist_html = ctx["hist_html"]
     rows = ctx["rows"]
     filter_chips = ctx["filter_chips"]
     finding_rows = ctx["finding_rows"]
@@ -906,13 +976,14 @@ def _dashboard_doc(ctx: dict) -> str:
     triage_prompt = ctx["triage_prompt"]
     report_abs = ctx["report_abs"]
     data = ctx["data"]
+    frags = _dashboard_fragments(ctx)
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {_FAVICON}
-<title>polycheck — {_esc(project or "scan")}</title>
+<title>polycheck — {_esc(frags["title"])}</title>
 <meta name="description" content="polycheck findings dashboard — static analysis results, scores, and triage state">
 <style>
   :root{{
@@ -1062,9 +1133,9 @@ def _dashboard_doc(ctx: dict) -> str:
   {back_html}
   <span class="wordmark">polycheck</span>
   <span class="ver">v{_esc(snap.get("polycheck_version", "?"))} · {_esc(snap["profile"])} profile</span>
-  <span class="proj">project <b>{_esc(project or snap.get("repo") or "scan")}</b></span>
+  <span class="proj">project <b>{_esc(frags["proj_label"])}</b></span>
   <nav class="lanes">
-    <a class="lane{' active' if not nested else ''}" href="{lane_prefix}dashboard.html">Findings</a>
+    <a class="lane{frags["active_cls"]}" href="{lane_prefix}dashboard.html">Findings</a>
     <a class="lane" href="{lane_prefix}review.html">LLM Review</a>
     <a class="lane" href="{lane_prefix}runtime.html" title="runtime lane — audits the built app (Lighthouse, axe-core); runs land here, never in the findings history">Runtime</a>
   </nav>
@@ -1075,7 +1146,7 @@ def _dashboard_doc(ctx: dict) -> str:
   <div class="hero-left">
     {hist_banner}
     <div class="total">{total:,} <small>findings</small></div>
-    <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b>{f" · took {_fmt_duration(ctx['elapsed'])}" if ctx.get("elapsed") else ""} · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
+    <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b>{frags["took"]} · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
 {_SYSCARD_HTML}
 <script>
 {_SYSTEM_JS}
@@ -1098,7 +1169,7 @@ def _dashboard_doc(ctx: dict) -> str:
     <div><b>For LLMs</b> window.__PC_DATA__ (embedded) or the JSON report</div>
     <div style="display:flex;gap:14px;align-items:center;margin-top:10px">
       {ring}
-      <div><b>Codebase rating</b><br>{_esc(grade or "")} — weighted {_esc(score_info.get("weighted", 0))} findings<br>density {_esc(score_info.get("density"))}/kLOC · <span style="color:var(--dim)">formula in DOCS</span></div>
+      <div><b>Codebase rating</b><br>{_esc(frags["grade"])} — weighted {_esc(score_info.get("weighted", 0))} findings<br>density {_esc(score_info.get("density"))}/kLOC · <span style="color:var(--dim)">formula in DOCS</span></div>
     </div>
     {rescan_html}
   </div>
@@ -1121,26 +1192,21 @@ def _dashboard_doc(ctx: dict) -> str:
   <div>
     <h2>Start here</h2>
     <div class="start">
-      {"".join(
-        f'<div><div class="head"><span class="chip {f["severity"].lower()}">{SEV_SHORT[f["severity"]]}</span>'
-        f'<span class="loc">{_esc(f["tool"])} · {_esc(f["rule"])}</span></div>'
-        f'<div class="msg">{_esc(f["file"] or "")}{(":" + str(f["line"])) if f["line"] else ""} — {_esc(f["message"][:140])}</div></div>'
-        for f in _findings_rows(snap)[:6]
-      ) or '<div class="dim">no findings — nothing to start with</div>'}
+      {_top_findings_preview(ctx)}
     </div>
   </div>
 </div>
     <h2>Scan history (latest {len(hist_rows)})</h2>
     <table>
       <tr><th>when</th><th>profile</th><th class="num">score</th><th class="num">total</th><th class="num">crit</th><th class="num">high</th><th class="num">delta</th></tr>
-      {hist_html or '<tr><td colspan="7" class="dim">first scan — history starts here</td></tr>'}
+      {frags["hist_cell"]}
     </table>
 <h2>Findings ({len(rows):,} of {total:,} embedded)</h2>
 <div class="copybar">
   <button type="button" id="cptprompt">Copy triage prompt</button>
   <button type="button" id="cptfindings">Copy findings as markdown</button>
   <button type="button" id="cptpath">Copy report path</button>
-  {f'<a class="copylink" href="run-latest.log" download="polycheck-run-{snap["ts"]}.log">Download run log</a>' if ctx["run_log"] else ""}
+  {frags["run_log"]}
 </div>
 <div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
 <div class="filters">{filter_chips}</div>

@@ -89,6 +89,75 @@ def _finding_rows_raw(findings: list) -> list[dict]:
     ]
 
 
+def _all_runtime_tools(tools) -> bool:
+    """True when a non-empty plan or result list is all runtime analyzers."""
+    return bool(tools) and all(t in RUNTIME_TOOLS for t in tools)
+
+
+def _snapshot_lane(results: list, planned_tools: list[str] | None) -> str:
+    """'runtime' when the plan — or, failing that, every tool that ran —
+    is all runtime analyzers; a runtime attempt must never displace the
+    static findings dashboard's latest state."""
+    if _all_runtime_tools(planned_tools):
+        return "runtime"
+    if results and all(r.tool in RUNTIME_TOOLS for r in results):
+        return "runtime"
+    return "static"
+
+
+def _snapshot_doc(
+    ts: str,
+    findings: list,
+    results: list,
+    coverage: dict | None,
+    profile: str | None,
+    repo: str,
+    repo_path: str,
+) -> tuple[dict[str, Any], Counter]:
+    """The snapshot document written to <ts>.json, with its severity
+    counts (the index entry deltas against them)."""
+    by_sev: Counter = Counter(f.severity.name for f in findings)
+    from . import __version__ as polycheck_version
+
+    snap: dict[str, Any] = {
+        "ts": ts,
+        "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M"),
+        "polycheck_version": polycheck_version,
+        "profile": profile or "default",
+        "repo": repo,
+        "repo_path": repo_path,
+        "total": len(findings),
+        "by_severity": dict(by_sev),
+        "tools": [_tool_row(r) for r in results],
+        "coverage": coverage,
+        "findings": _finding_rows_raw(findings),
+    }
+    return snap, by_sev
+
+
+def _add_repo_score(snap: dict, report_dir: Path) -> None:
+    """Lines-of-code + weighted score, only for snapshots that record
+    where the repo lives — an unlocatable repo has no density to score."""
+    repo_path = snap["repo_path"]
+    if not repo_path:
+        return
+    snap["repo_loc"] = count_source_lines(repo_path)
+    snap["score"] = score_from_snapshot(
+        snap, snap["repo_loc"], exclude=load_baseline(report_dir))
+
+
+def _append_index_entry(report_dir: Path, entry: dict, lane: str) -> None:
+    """Append the entry to its lane's index file on disk."""
+    index_file = (report_dir / "runtime-index.json" if lane == "runtime"
+                  else report_dir / SCAN_INDEX_FILENAME)
+    index = (load_runtime_index(report_dir) if lane == "runtime"
+             else load_index(report_dir))
+    index.append(entry)
+    index_file.write_text(
+        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+
+
 def snapshot_history(
     report_dir: Path,
     findings: list,
@@ -121,17 +190,11 @@ def snapshot_history(
     that) records into runtime-index.json + runtime-history/ so it can
     never displace the static findings dashboard's latest state."""
     if coverage is not None and not coverage.get("candidates") and not results \
-            and not (planned_tools and all(t in RUNTIME_TOOLS
-                                           for t in planned_tools)):
+            and not _all_runtime_tools(planned_tools):
         return None
     report_dir = Path(report_dir)
     results = list(results)
-    lane = ("runtime"
-            if (planned_tools and all(t in RUNTIME_TOOLS
-                                      for t in planned_tools))
-            or (results and all(r.tool in RUNTIME_TOOLS
-                                for r in results))
-            else "static")
+    lane = _snapshot_lane(results, planned_tools)
     if lane == "runtime":
         history_dir = report_dir / "runtime-history"
         index_file = report_dir / "runtime-index.json"
@@ -141,26 +204,9 @@ def snapshot_history(
     history_dir.mkdir(parents=True, exist_ok=True)
     ts = _snapshot_ts(history_dir)
 
-    by_sev: Counter = Counter(f.severity.name for f in findings)
-    from . import __version__ as polycheck_version
-
-    snap: dict[str, Any] = {
-        "ts": ts,
-        "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M"),
-        "polycheck_version": polycheck_version,
-        "profile": profile or "default",
-        "repo": repo,
-        "repo_path": repo_path,
-        "total": len(findings),
-        "by_severity": dict(by_sev),
-        "tools": [_tool_row(r) for r in results],
-        "coverage": coverage,
-        "findings": _finding_rows_raw(findings),
-    }
-    if repo_path:
-        snap["repo_loc"] = count_source_lines(repo_path)
-        snap["score"] = score_from_snapshot(
-            snap, snap["repo_loc"], exclude=load_baseline(report_dir))
+    snap, by_sev = _snapshot_doc(ts, findings, results, coverage, profile,
+                                 repo, repo_path)
+    _add_repo_score(snap, report_dir)
     (history_dir / f"{ts}.json").write_text(
         json.dumps(snap, ensure_ascii=False), encoding="utf-8"
     )
@@ -172,12 +218,7 @@ def snapshot_history(
         entry["elapsed_sec"] = round(elapsed_sec, 1)
     if lane == "runtime":
         entry["file"] = f"runtime-history/{ts}.json"
-    index = load_runtime_index(report_dir) if lane == "runtime" \
-        else load_index(report_dir)
-    index.append(entry)
-    index_file.write_text(
-        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    _append_index_entry(report_dir, entry, lane)
     return entry
 
 

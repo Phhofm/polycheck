@@ -57,26 +57,33 @@ def _review_items(doc: dict) -> str:
     confirmed items verified-flagged and names the uncertain remainder;
     an unvalidated one caps the plain list at 12. Unparseable raw model
     output is kept instead of silently showing nothing (D1)."""
-    suggestions = _sorted_suggestions(doc)
     validation = doc.get("validation") or {}
     if validation.get("validated"):
-        confirmed = [s for s in suggestions if s.get("verified") is True]
-        uncertain = [s for s in suggestions if s.get("verified") is not True]
-        return (
-            f'<div class="dim">validated: {validation.get("confirmed", 0)}'
-            f' confirmed · {validation.get("rejected", 0)} rejected'
-            f' · score {_esc(str((doc.get("review_score") or {}).get("score", "?")))}/100</div>'
-            + "".join(_review_item(s, verified=True) for s in confirmed)
-            + (f'<div class="dim" style="margin-top:8px">unverified '
-               f'({len(uncertain)}) — the validator could not confirm '
-               f'these</div>' if uncertain else "")
-            + "".join(_review_item(s) for s in uncertain))
-    items = "".join(_review_item(s) for s in suggestions[:12])
+        return _validated_items(doc)
+    items = "".join(_review_item(s) for s in _sorted_suggestions(doc)[:12])
     if not items and doc.get("raw"):
         items = ('<div class="rvitem dim">model output could not be '
                  'parsed as JSON — raw text kept below</div>'
                  f'<pre class="rvraw">{_esc(str(doc["raw"])[:2000])}</pre>')
     return items
+
+
+def _validated_items(doc: dict) -> str:
+    """A validated review's items: confirmed ones verified-flagged, the
+    uncertain remainder named so silence can never read as agreement."""
+    suggestions = _sorted_suggestions(doc)
+    validation = doc.get("validation") or {}
+    confirmed = [s for s in suggestions if s.get("verified") is True]
+    uncertain = [s for s in suggestions if s.get("verified") is not True]
+    return (
+        f'<div class="dim">validated: {validation.get("confirmed", 0)}'
+        f' confirmed · {validation.get("rejected", 0)} rejected'
+        f' · score {_esc(str((doc.get("review_score") or {}).get("score", "?")))}/100</div>'
+        + "".join(_review_item(s, verified=True) for s in confirmed)
+        + (f'<div class="dim" style="margin-top:8px">unverified '
+           f'({len(uncertain)}) — the validator could not confirm '
+           f'these</div>' if uncertain else "")
+        + "".join(_review_item(s) for s in uncertain))
 
 
 def _review_head(entry: dict, doc: dict, ts: str) -> str:

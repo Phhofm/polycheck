@@ -209,6 +209,23 @@ def validate_review_endpoint(base_url: str) -> str:
     return base_url.rstrip("/")
 
 
+def _load_project_index(project_dir: Path, name: str) -> list:
+    """The project's scan index, with its two failure modes kept apart."""
+    index_path = project_dir / "scan-index.json"
+    if not index_path.exists():
+        raise ValueError(f"project has no scan history: {name}")
+    try:
+        return json.loads(index_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        raise ValueError(f"unreadable scan history: {name}") from None
+
+
+def _resolved_repo_path(index: list) -> Path | None:
+    """The repo path the project's latest scan recorded, resolved."""
+    repo_path = (index[-1].get("repo_path") or "").strip() if index else ""
+    return Path(repo_path).expanduser().resolve() if repo_path else None
+
+
 def _project_repo_or_error(root: Path, name: str) -> Path:
     """The repo path recorded in a project's own scan history."""
     root = Path(root).resolve()
@@ -217,15 +234,8 @@ def _project_repo_or_error(root: Path, name: str) -> Path:
     project_dir = root / name
     if not project_dir.is_dir():
         raise ValueError(f"unknown project: {name}")
-    index_path = project_dir / "scan-index.json"
-    if not index_path.exists():
-        raise ValueError(f"project has no scan history: {name}")
-    try:
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        raise ValueError(f"unreadable scan history: {name}") from None
-    repo_path = (index[-1].get("repo_path") or "").strip() if index else ""
-    repo = Path(repo_path).expanduser().resolve() if repo_path else None
+    index = _load_project_index(project_dir, name)
+    repo = _resolved_repo_path(index)
     if repo is None or not repo.is_dir():
         raise ValueError(
             f"project has no rescan-able repo path recorded: {name}")
@@ -234,6 +244,30 @@ def _project_repo_or_error(root: Path, name: str) -> Path:
             "that is the projects root itself — scanning it would recurse"
         )
     return repo
+
+
+def _validated_review_model(payload: dict) -> str:
+    """A non-empty model id, capped at 200 chars."""
+    model = str(payload.get("model") or "").strip()
+    if not model or len(model) > 200:
+        raise ValueError("a model id is required (max 200 chars)")
+    return model
+
+
+def _optional_review_key(payload: dict) -> str | None:
+    """The optional api key, capped at 1000 chars — never persisted."""
+    api_key = str(payload.get("api_key") or "").strip()
+    if api_key and len(api_key) > 1000:
+        raise ValueError("api_key implausibly long")
+    return api_key or None
+
+
+def _review_mode(payload: dict) -> str:
+    """The review mode: bundle by default, dive only when asked for."""
+    mode = str(payload.get("mode") or "bundle")
+    if mode not in ("bundle", "dive"):
+        raise ValueError(f"unknown review mode: {mode!r}")
+    return mode
 
 
 def validate_review_request(root: Path, payload: dict) -> tuple[
@@ -248,15 +282,9 @@ def validate_review_request(root: Path, payload: dict) -> tuple[
     name = str(payload.get("project") or "")
     repo = _project_repo_or_error(root, name)
     base_url = validate_review_endpoint(str(payload.get("base_url") or ""))
-    model = str(payload.get("model") or "").strip()
-    if not model or len(model) > 200:
-        raise ValueError("a model id is required (max 200 chars)")
-    api_key = str(payload.get("api_key") or "").strip() or None
-    if api_key and len(api_key) > 1000:
-        raise ValueError("api_key implausibly long")
-    mode = str(payload.get("mode") or "bundle")
-    if mode not in ("bundle", "dive"):
-        raise ValueError(f"unknown review mode: {mode!r}")
+    model = _validated_review_model(payload)
+    api_key = _optional_review_key(payload)
+    mode = _review_mode(payload)
     return repo, name, base_url, model, api_key, mode
 
 
@@ -603,33 +631,75 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _handle_api_get(self) -> bool:
+        """Dispatch the GET API routes; True when one took the request."""
+        if self.path == "/api/system":
+            self._api_system()
+            return True
+        if self.path.startswith("/api/runtime-url"):
+            self._api_runtime_url()
+            return True
+        if self.path.startswith("/api/review/progress"):
+            self._api_review_progress()
+            return True
+        if self.path.startswith("/api/browse"):
+            self._api_browse()
+            return True
+        if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
+            self._api_progress()
+            return True
+        if self.path == "/api/jobs":
+            self._api_jobs()
+            return True
+        return False
+
+    def _redirect_to_dashboard(self) -> bool:
+        """A bare /<project>/ URL 301s to its dashboard — a bare
+        directory would otherwise render a file listing or a 404,
+        neither of which is what a user means."""
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) == 1 and parts[0] and (self.root / parts[0] / _DASHBOARD_HTML).exists():
+            self.send_response(301)
+            self.send_header("Location", f"/{parts[0]}/{_DASHBOARD_HTML}")
+            self.end_headers()
+            return True
+        return False
+
     def do_GET(self):  # noqa: N802 — http.server dispatch requires this exact name
         if self.path in ("/", _INDEX_HTML):
             generate_projects_index(self.root)  # fresh cards on every view
         if self.path.endswith((_DASHBOARD_HTML, _REVIEW_HTML, _RUNTIME_HTML,
                                _INDEX_HTML)):
             self._refresh_dashboard()
-        if self.path == "/api/system":
-            return self._api_system()
-        if self.path.startswith("/api/runtime-url"):
-            return self._api_runtime_url()
-        if self.path.startswith("/api/review/progress"):
-            return self._api_review_progress()
-        if self.path.startswith("/api/browse"):
-            return self._api_browse()
-        if self.path.startswith("/api/jobs/") and self.path.endswith("/progress"):
-            return self._api_progress()
-        if self.path == "/api/jobs":
-            return self._api_jobs()
-        # /<project>/ → the dashboard (a bare directory would otherwise
-        # render a file listing or a 404 — neither is what a user means).
-        parts = self.path.split("?")[0].strip("/").split("/")
-        if len(parts) == 1 and parts[0] and (self.root / parts[0] / _DASHBOARD_HTML).exists():
-            self.send_response(301)
-            self.send_header("Location", f"/{parts[0]}/{_DASHBOARD_HTML}")
-            self.end_headers()
+        if self._handle_api_get():
+            return
+        if self._redirect_to_dashboard():
             return
         super().do_GET()
+
+    def _refresh_target(self) -> tuple[str, str | None] | None:
+        """The (project, ts) a dashboard-like path maps to, or None.
+        /<project>/index.html is the intuitive alias a user types after
+        seeing the projects index at / — serve the dashboard there."""
+        parts = self.path.split("?")[0].strip("/").split("/")
+        if len(parts) == 2 and parts[1] in (_DASHBOARD_HTML, _REVIEW_HTML,
+                                            _RUNTIME_HTML, _INDEX_HTML):
+            if parts[1] == _INDEX_HTML:
+                self.path = self.path.replace("/index.html", "/dashboard.html")
+            return parts[0], None
+        if len(parts) == 4 and parts[1] == "history" and parts[3] == _DASHBOARD_HTML:
+            return parts[0], parts[2]
+        return None
+
+    def _generate_refreshed(self, report_dir: Path, name: str,
+                            ts: str | None) -> None:
+        """Regenerate whichever lane page the path asks for."""
+        if self.path.endswith(_REVIEW_HTML):
+            generate_review_page(report_dir, project=name)
+        elif self.path.endswith(_RUNTIME_HTML):
+            generate_runtime_page(report_dir, project=name)
+        else:
+            generate_dashboard(report_dir, project=name, ts=ts)
 
     def _refresh_dashboard(self):
         """Regenerate a dashboard before serving it — the project's
@@ -637,27 +707,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         static HTML embeds the generator's JavaScript, so a stale file
         (written by an older polycheck) silently breaks GUI features —
         same policy as the projects index: fresh on every view."""
-        parts = self.path.split("?")[0].strip("/").split("/")
-        if len(parts) == 2 and parts[1] in (_DASHBOARD_HTML, _REVIEW_HTML,
-                                            _RUNTIME_HTML, _INDEX_HTML):
-            # /<project>/index.html is the intuitive alias a user types
-            # after seeing the projects index at / — serve the dashboard.
-            name, ts = parts[0], None
-            self.path = self.path.replace("/index.html", "/dashboard.html")
-        elif len(parts) == 4 and parts[1] == "history" and parts[3] == _DASHBOARD_HTML:
-            name, ts = parts[0], parts[2]
-        else:
+        target = self._refresh_target()
+        if target is None:
             return
+        name, ts = target
         report_dir = self.root / name
         if not (report_dir / SCAN_INDEX_FILENAME).exists():
             return
         try:
-            if self.path.endswith(_REVIEW_HTML):
-                generate_review_page(report_dir, project=name)
-            elif self.path.endswith(_RUNTIME_HTML):
-                generate_runtime_page(report_dir, project=name)
-            else:
-                generate_dashboard(report_dir, project=name, ts=ts)
+            self._generate_refreshed(report_dir, name, ts)
         except Exception:  # noqa: BLE001 — serving must never break on cosmetics
             pass
 
@@ -874,31 +932,40 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except RuntimeError as exc:
             self._json({"ok": False, "error": str(exc)}, code=502)
 
+    def _kill_local_reviewer_proc(self, proc_dir: Path,
+                                  model_name: bytes) -> bool:
+        """SIGTERM one llama-server process when its cmdline matches the
+        local reviewer model — a stale reviewer would otherwise outlive
+        the page that started it."""
+        import signal
+
+        try:
+            cmdline = (proc_dir / "cmdline").read_bytes()
+        except OSError:
+            return False
+        if b"llama-server" not in cmdline:
+            return False
+        if model_name not in cmdline:
+            return False
+        try:
+            os.kill(int(proc_dir.name), signal.SIGTERM)
+        except OSError:
+            return False
+        return True
+
     def _unload_local_reviewer(self) -> int:
         """Terminate llama-server processes serving the local reviewer
         model — identified by their cmdline (llama-server + the model
         path from the review config). Returns how many were stopped."""
-        import signal
-
         from .review_dive import _LOCAL_MODEL
 
+        model_name = str(_LOCAL_MODEL.name).encode()
         freed = 0
         for proc_dir in Path("/proc").iterdir():
             if not proc_dir.name.isdigit():
                 continue
-            try:
-                cmdline = (proc_dir / "cmdline").read_bytes()
-            except OSError:
-                continue
-            if b"llama-server" not in cmdline:
-                continue
-            if str(_LOCAL_MODEL.name).encode() not in cmdline:
-                continue
-            try:
-                os.kill(int(proc_dir.name), signal.SIGTERM)
+            if self._kill_local_reviewer_proc(proc_dir, model_name):
                 freed += 1
-            except OSError:
-                continue
         return freed
 
     def _api_system(self):

@@ -90,44 +90,43 @@ class EslintTool(Tool):
             return []
         findings: list[Finding] = []
         for sub in discover_subpackages(repo, ESLINT_MARKERS):
-            pkg_dir = repo / sub
-            if not _has_eslint_setup(pkg_dir):
-                # no config, no dependency, no local install: the npx
-                # fallback would fetch the latest major against an
-                # unknown config format — the applicability contract
-                # ("eslint config or eslint in package.json") skips it
-                continue
-            # Explicit project file list per subpackage: eslint's default
-            # ignores cover node_modules but not .venv/dist, so linting
-            # "." reports vendored code.
-            files = [
-                str(p)
-                for p in iter_source_files(
-                    pkg_dir, ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx")
-                )
-            ]
-            if not files:
-                continue
-            # eslint 9+ dropped legacy-config support and gained flags
-            # eslint 8 rejects — the installed major decides the flags.
-            flags = ["--format=json"]
-            if _eslint_major(pkg_dir) >= 9:
-                flags.append("--no-warn-ignored")
-            # Prefer the local binary if it exists; fall back to npx
-            # (which needs the module name as its first argument).
-            cmd = binary_command(
-                "eslint", *flags, *self.extra_args(), *files, cwd=pkg_dir
-            )
-            # eslint: 0 = clean, 1 = lint errors, 2 = fatal (bad config,
-            # crash) - surface the fatal case per subpackage.
-            out = run_tool(cmd, pkg_dir, tool=self.name, ok_codes=(0, 1), timeout=300)
-            if not out.stdout.strip():
-                continue
-            data = json_output(out.stdout, self.name)
-            batch = self._parse(data)
-            prefix_subpackage(batch, sub)
+            batch = self._lint_package(repo / sub, sub)
             findings.extend(batch)
         return findings
+
+    def _lint_package(self, pkg_dir: Path, sub: Path) -> list[Finding]:
+        """One package's eslint run: skip without config/dependency (the
+        npx fallback would fetch the latest major against an unknown
+        config format — the applicability contract skips it), lint an
+        explicit project file list (eslint's default ignores cover
+        node_modules but not .venv/dist, so linting "." would report
+        vendored code), and pick flags by the installed major (eslint 9+
+        dropped legacy-config support and gained flags eslint 8
+        rejects)."""
+        if not _has_eslint_setup(pkg_dir):
+            return []
+        files = [
+            str(p)
+            for p in iter_source_files(
+                pkg_dir, ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx")
+            )
+        ]
+        if not files:
+            return []
+        flags = ["--format=json"]
+        if _eslint_major(pkg_dir) >= 9:
+            flags.append("--no-warn-ignored")
+        cmd = binary_command(
+            "eslint", *flags, *self.extra_args(), *files, cwd=pkg_dir
+        )
+        # eslint: 0 = clean, 1 = lint errors, 2 = fatal (bad config,
+        # crash) - surface the fatal case per subpackage.
+        out = run_tool(cmd, pkg_dir, tool=self.name, ok_codes=(0, 1), timeout=300)
+        if not out.stdout.strip():
+            return []
+        batch = self._parse(json_output(out.stdout, self.name))
+        prefix_subpackage(batch, sub)
+        return batch
 
     def _parse(self, data: list) -> list[Finding]:
         findings: list[Finding] = []

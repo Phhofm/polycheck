@@ -61,16 +61,31 @@ def secret_scan(text: str) -> str | None:
     return None
 
 
+def _tree_parent_pruned(rel) -> bool:
+    """True when any parent directory is hidden or a pruned tree."""
+    return any(part in _PRUNED_DIRS or part.startswith(".")
+               for part in rel.parts[:-1])
+
+
+def _tree_top_pruned(rel) -> bool:
+    """True when the top-level entry itself is hidden or a pruned tree."""
+    return bool(rel.parts) and (
+        rel.parts[0].startswith(".") or rel.parts[0] in _PRUNED_DIRS)
+
+
+def _tree_entry_kept(rel) -> bool:
+    """True when a path escapes the pruned trees and the depth cap."""
+    if _tree_parent_pruned(rel) or _tree_top_pruned(rel):
+        return False
+    return len(rel.parts) <= _TREE_MAX_DEPTH
+
+
 def _tree(repo: Path) -> list[str]:
     """Pruned file tree: hidden/vendor/build dirs skipped, depth-capped."""
     entries: list[str] = []
     for path in sorted(repo.rglob("*")):
         rel = path.relative_to(repo)
-        if any(part in _PRUNED_DIRS or part.startswith(".") for part in rel.parts[:-1]):
-            continue
-        if rel.parts and (rel.parts[0].startswith(".") or rel.parts[0] in _PRUNED_DIRS):
-            continue
-        if len(rel.parts) > _TREE_MAX_DEPTH:
+        if not _tree_entry_kept(rel):
             continue
         entries.append("/".join(rel.parts) + ("/" if path.is_dir() else ""))
         if len(entries) >= _TREE_MAX_ENTRIES:
@@ -114,21 +129,27 @@ _SOURCE_SUFFIXES = (".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx",
                     ".swift", ".scala", ".c", ".h", ".cpp", ".hpp")
 
 
-def _source_files(repo: Path, budget: int, max_files: int) -> list[dict]:
-    """The largest central source files under the budget — candidates
-    for the review's judgment, biggest first (truncation hits the tail,
-    not the substance)."""
+def _collect_source_candidates(repo: Path) -> list[tuple[int, Path]]:
+    """Size/path pairs for every source file outside hidden/pruned trees,
+    biggest first — truncation must hit the tail, not the substance."""
     candidates: list[tuple[int, Path]] = []
     for path in repo.rglob("*"):
-        if not path.is_file() or path.suffix not in _SOURCE_SUFFIXES:
-            continue
         rel = path.relative_to(repo)
-        if any(part in _PRUNED_DIRS or part.startswith(".") for part in rel.parts):
+        if not path.is_file() or path.suffix not in _SOURCE_SUFFIXES \
+                or _candidate_pruned(rel):
             continue
         try:
             candidates.append((path.stat().st_size, path))
         except OSError:
             continue
+    return candidates
+
+
+def _source_files(repo: Path, budget: int, max_files: int) -> list[dict]:
+    """The largest central source files under the budget — candidates
+    for the review's judgment, biggest first (truncation hits the tail,
+    not the substance)."""
+    candidates = _collect_source_candidates(repo)
     candidates.sort(reverse=True)
     files: list[dict] = []
     used = 0
@@ -197,19 +218,28 @@ def _docs_stale(repo: Path) -> list[dict]:
     return out
 
 
+def _candidate_pruned(rel) -> bool:
+    """True when any path component is hidden or a pruned tree."""
+    return any(part in _PRUNED_DIRS or part.startswith(".")
+               for part in rel.parts)
+
+
+def _is_source_or_doc(path: Path) -> bool:
+    """A source suffix, or one of the four project doc files."""
+    return (path.suffix in _SOURCE_SUFFIXES
+            or path.name in ("README.md", "DOCS.md", "CONTRIBUTING.md",
+                             "AGENTS.md"))
+
+
 def iter_source_candidates(repo: Path) -> list[Path]:
     """Source + doc files under the same pruning rules as the tree."""
     out: list[Path] = []
     for path in sorted(repo.rglob("*")):
         if not path.is_file():
             continue
-        rel = path.relative_to(repo)
-        parts = rel.parts
-        if any(part in _PRUNED_DIRS or part.startswith(".")
-               for part in parts):
+        if _candidate_pruned(path.relative_to(repo)):
             continue
-        if path.suffix in _SOURCE_SUFFIXES or path.name in (
-                "README.md", "DOCS.md", "CONTRIBUTING.md", "AGENTS.md"):
+        if _is_source_or_doc(path):
             out.append(path)
     return out
 
@@ -260,18 +290,16 @@ rule:
 """
 
 
-def _signatures(repo: Path, per_file_cap: int = 15,
-                max_files: int = 40) -> dict[str, list[str]]:
-    """Top-level signatures per file via our own ast-grep harness —
-    the shape of every file, cheap: the model sees what a file
-    contains before deciding to read it."""
+def _run_signature_scan(repo: Path) -> list | None:
+    """ast-grep scan hits for the signature rules, or None when the scan
+    itself fails — the bundle then ships without signatures."""
     import subprocess
     import tempfile
 
     from .tools.base import npm_bin_available, npx_command
 
     if not npm_bin_available("ast-grep"):
-        return {}
+        return None
     fd, rules_name = tempfile.mkstemp(suffix=".yaml")
     os.close(fd)
     rules = Path(rules_name)
@@ -282,13 +310,18 @@ def _signatures(repo: Path, per_file_cap: int = 15,
              "scan", "--rule", str(rules), "--json", "."],
             cwd=repo, capture_output=True, text=True, timeout=300)
         if proc.returncode not in (0, 1):
-            return {}
+            return None
         try:
-            hits = json.loads(proc.stdout)
+            return json.loads(proc.stdout)
         except json.JSONDecodeError:
-            return {}
+            return None
     finally:
         rules.unlink(missing_ok=True)
+
+
+def _aggregate_signatures(hits: list, per_file_cap: int) -> dict[
+        str, list[str]]:
+    """Each hit's first line grouped per file, deduped and capped."""
     sigs: dict[str, list[str]] = {}
     for hit in hits:
         file = hit.get("file") or ""
@@ -299,6 +332,18 @@ def _signatures(repo: Path, per_file_cap: int = 15,
         bucket = sigs.setdefault(file, [])
         if first not in bucket and len(bucket) < per_file_cap:
             bucket.append(first)
+    return sigs
+
+
+def _signatures(repo: Path, per_file_cap: int = 15,
+                max_files: int = 40) -> dict[str, list[str]]:
+    """Top-level signatures per file via our own ast-grep harness —
+    the shape of every file, cheap: the model sees what a file
+    contains before deciding to read it."""
+    hits = _run_signature_scan(repo)
+    if hits is None:
+        return {}
+    sigs = _aggregate_signatures(hits, per_file_cap)
     out: dict[str, list[str]] = {}
     for file in sorted(sigs, key=lambda f: -len(sigs[f])):
         if len(out) >= max_files:
@@ -381,10 +426,8 @@ def check_citations(suggestions: list[dict],
     return suggestions
 
 
-def _cited_context(repo: Path, suggestions: list[dict]) -> str:
-    """The cited files' real content for the verification judge: paths
-    harvested from each suggestion's evidence/detail text, first 8
-    files, first 4000 chars each."""
+def _cited_paths(suggestions: list[dict]) -> list[str]:
+    """File paths cited by evidence/detail text, in first-come order."""
     cited_paths: list[str] = []
     for s in suggestions:
         hay = " ".join([str(s.get("evidence") or ""),
@@ -393,6 +436,12 @@ def _cited_context(repo: Path, suggestions: list[dict]) -> str:
             rel = m.group(0).lstrip("./")
             if rel not in cited_paths:
                 cited_paths.append(rel)
+    return cited_paths
+
+
+def _cited_file_parts(repo: Path, cited_paths: list[str]) -> list[str]:
+    """Readable cited files' content blocks — first 8 files, first
+    4000 chars each."""
     context_parts: list[str] = []
     for rel in cited_paths[:8]:
         path = repo / rel
@@ -400,7 +449,25 @@ def _cited_context(repo: Path, suggestions: list[dict]) -> str:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         context_parts.append(f"--- {rel} ---\n{text[:4000]}")
+    return context_parts
+
+
+def _cited_context(repo: Path, suggestions: list[dict]) -> str:
+    """The cited files' real content for the verification judge: paths
+    harvested from each suggestion's evidence/detail text, first 8
+    files, first 4000 chars each."""
+    context_parts = _cited_file_parts(repo, _cited_paths(suggestions))
     return "\n\n".join(context_parts) or "(cited files not readable)"
+
+
+def _apply_one_verdict(s: dict, v: dict | None) -> str:
+    """Stamp one suggestion with its verdict and return the verdict
+    label — a silent judge entry must read as uncertain."""
+    verdict = (v or {}).get("verdict", "uncertain")
+    s["verified"] = {"confirmed": True, "rejected": False}.get(verdict)
+    if v and v.get("reason"):
+        s["verification_reason"] = str(v["reason"])[:300]
+    return verdict
 
 
 def _apply_verdicts(suggestions: list[dict],
@@ -410,12 +477,7 @@ def _apply_verdicts(suggestions: list[dict],
     kept: list[dict] = []
     confirmed = rejected = uncertain = 0
     for i, s in enumerate(suggestions):
-        v = by_index.get(i)
-        verdict = (v or {}).get("verdict", "uncertain")
-        s["verified"] = {"confirmed": True, "rejected": False}.get(
-            verdict)
-        if v and v.get("reason"):
-            s["verification_reason"] = str(v["reason"])[:300]
+        verdict = _apply_one_verdict(s, by_index.get(i))
         if verdict == "rejected":
             rejected += 1
             continue
@@ -469,6 +531,27 @@ def validate_with_llm(base_url: str, model: str, api_key: str,
     return _apply_verdicts(suggestions, by_index)
 
 
+def _evidence_ratio(suggestions: list[dict]) -> float:
+    """Share of suggestions with a passing citation check or real
+    free-text evidence."""
+    n = len(suggestions)
+    with_evidence = sum(
+        1 for s in suggestions
+        if s.get("citation_ok") is True
+        or (s.get("evidence") and str(s["evidence"]).strip()))
+    return with_evidence / n
+
+
+def _verified_ratio(suggestions: list[dict]) -> float:
+    """Share of judged suggestions the judge confirmed — unjudged ones
+    must not count either way."""
+    verified = [s.get("verified") for s in suggestions
+                if s.get("verified") is not None]
+    if not verified:
+        return 0.0
+    return sum(1 for v in verified if v is True) / len(verified)
+
+
 def review_score(suggestions: list[dict]) -> dict:
     """Scripted quality score for an LLM review (smart-review pattern):
     deterministic, documented, no model involved.
@@ -478,15 +561,8 @@ def review_score(suggestions: list[dict]) -> dict:
         return {"score": 0, "evidence_ratio": 0.0, "verified_ratio": 0.0,
                 "category_coverage": 0.0, "n": 0}
     n = len(suggestions)
-    with_evidence = sum(
-        1 for s in suggestions
-        if s.get("citation_ok") is True
-        or (s.get("evidence") and str(s["evidence"]).strip()))
-    evidence_ratio = with_evidence / n
-    verified = [s.get("verified") for s in suggestions
-                if s.get("verified") is not None]
-    verified_ratio = (sum(1 for v in verified if v is True) / len(verified)
-                      if verified else 0.0)
+    evidence_ratio = _evidence_ratio(suggestions)
+    verified_ratio = _verified_ratio(suggestions)
     cats = {s.get("category") for s in suggestions}
     category_coverage = len(cats) / 9.0
     score = round(100 * (0.5 * verified_ratio + 0.3 * evidence_ratio

@@ -86,6 +86,13 @@ class AxeCoreTool(Tool):
             finally:
                 if shutdown:
                     shutdown()
+        return self._run_packages(repo, cfg, "axe-core-runtime-error")
+    def _run_packages(self, repo: Path, cfg: dict,
+                      error_rule: str) -> list[Finding]:
+        """One audit per web-app package (root '.' included). Partial
+        failure keeps the good packages' findings: each failure becomes
+        its own named finding (D1: a failed audit never reads as clean);
+        only when EVERY package fails does the run raise."""
         findings: list[Finding] = []
         errors: list[str] = []
         packages = web_app_packages(repo)
@@ -94,10 +101,7 @@ class AxeCoreTool(Tool):
             url, shutdown = resolve_runtime_target(pkg, cfg)
             try:
                 findings.extend(self._run_url(pkg, url))
-            except Exception as exc:  # noqa: BLE001 — partial failure:
-                # one broken package must not discard the others' results;
-                # the failure becomes its own named finding (D1: a failed
-                # audit never reads as clean). All-failed raises below.
+            except Exception as exc:  # noqa: BLE001 — see docstring
                 errors.append(f"{sub}: {exc}")
             finally:
                 if shutdown:
@@ -106,6 +110,7 @@ class AxeCoreTool(Tool):
             raise RuntimeError("; ".join(errors))
         findings.extend(self._error_finding(e) for e in errors)
         return findings
+
 
     def _error_finding(self, error: str) -> Finding:
         return Finding(

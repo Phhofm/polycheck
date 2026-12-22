@@ -85,8 +85,6 @@ def ensure_local_server(cfg: dict, base_url_override: str | None = None
     terminates the spawned process: after the review the VRAM/RAM is
     free again. base_url_override (the CLI's --base-url) wins over the
     config: when it answers, that server is used as-is."""
-    import subprocess
-
     local = cfg or {}
     port = int(local.get("port", 8138))
     base_url = base_url_override or str(
@@ -97,6 +95,15 @@ def ensure_local_server(cfg: dict, base_url_override: str | None = None
             return base_url, None, None  # already up — leave it alone
     except (urllib.error.URLError, TimeoutError, OSError):
         pass
+    return _spawn_and_wait(local, base_url, port)
+
+
+def _spawn_and_wait(local: dict, base_url: str,
+                    port: int) -> tuple[str, Callable[[], None], int]:
+    """Spawn llama-server with the Phase-B recipe and poll /health until
+    it answers; returns (base_url, stop_fn, pid) for the spawned one."""
+    import subprocess
+
     model_path = Path(local.get("model_path", _LOCAL_MODEL))
     if not model_path.exists():
         raise RuntimeError(
@@ -308,26 +315,54 @@ class DiveReview:
         """Answer every tool call: read_file serves the file content
         (budgeted), anything else gets the unknown-tool redirect."""
         for call in tool_calls:
-            fn = (call.get("function") or {})
-            if fn.get("name") != "read_file":
-                self.messages.append({"role": "tool",
-                                      "tool_call_id": call.get("id", ""),
-                                      "content": "UNKNOWN TOOL — use read_file"})
-                continue
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            rel = str(args.get("path", ""))
-            content, was_read = execute_read(
-                self.repo, rel, self.read_budget)
-            if was_read:
-                self.read_budget -= len(content)
-                if rel not in self.files_read:
-                    self.files_read.append(rel)
+            self._serve_one(call)
+
+    def _serve_one(self, call: dict) -> None:
+        """One tool call's answer: budgeted file content or the
+        unknown-tool redirect."""
+        fn = (call.get("function") or {})
+        if fn.get("name") != "read_file":
             self.messages.append({"role": "tool",
                                   "tool_call_id": call.get("id", ""),
-                                  "content": content})
+                                  "content": "UNKNOWN TOOL — use read_file"})
+            return
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            args = {}
+        rel = str(args.get("path", ""))
+        content, was_read = execute_read(
+            self.repo, rel, self.read_budget)
+        if was_read:
+            self.read_budget -= len(content)
+            if rel not in self.files_read:
+                self.files_read.append(rel)
+        self.messages.append({"role": "tool",
+                              "tool_call_id": call.get("id", ""),
+                              "content": content})
+
+    def _force_final_checks(self, deadline: float, force_final: bool) -> bool:
+        """Force the final answer at the wall-clock deadline or the
+        context ceiling (~4 chars/token: approaching it must degrade,
+        not die on a 400 — live 2026-12-19)."""
+        if time.time() > deadline:
+            self.messages = _final_json_forced(self.messages)
+            force_final = True
+        prompt_chars = sum(len(str(m.get("content") or ""))
+                           for m in self.messages)
+        if prompt_chars > self.max_prompt_chars:
+            self.messages = _final_json_forced(self.messages)
+            force_final = True
+        return force_final
+
+    def _final_turn(self) -> str:
+        """Turns exhausted: one last tool-less call for the final JSON."""
+        self.messages = _final_json_forced(self.messages)
+        result = chat_messages(
+            self.base_url, self.model, self.api_key, self.messages,
+            timeout=TURN_TIMEOUT, temperature=self.temperature,
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+        return result["content"]
 
     def run(self, bundle: dict, deadline_s: float = 2400.0) -> dict:
         """Run the loop; returns the review doc (suggestions, raw)."""
@@ -345,16 +380,7 @@ class DiveReview:
         turn = 0
         force_final = False
         for turn in range(self.max_turns):
-            if time.time() > deadline:
-                self.messages = _final_json_forced(self.messages)
-                force_final = True
-            prompt_chars = sum(len(str(m.get("content") or ""))
-                               for m in self.messages)
-            # ~4 chars/token: approaching the context ceiling → force the
-            # final answer instead of dying on a 400 (live 2026-12-19)
-            if prompt_chars > self.max_prompt_chars:
-                self.messages = _final_json_forced(self.messages)
-                force_final = True
+            force_final = self._force_final_checks(deadline, force_final)
             result = self._chat_turn(turn, force_final)
             if result is None:
                 self.messages = _final_json_forced(self.messages)
@@ -371,12 +397,7 @@ class DiveReview:
                           f"{len(self.files_read)} files",
                           files_estimate=self.files_estimate)
         else:
-            self.messages = _final_json_forced(self.messages)
-            result = chat_messages(
-                self.base_url, self.model, self.api_key, self.messages,
-                timeout=TURN_TIMEOUT, temperature=self.temperature,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}})
-            raw = result["content"]
+            raw = self._final_turn()
 
         from .review import parse_suggestions
         suggestions, parse_ok = parse_suggestions(raw)

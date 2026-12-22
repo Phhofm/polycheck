@@ -143,6 +143,8 @@ def test_generated_pages_have_main_landmark_and_description(tmp_path: Path):
     snapshot_history(project, [_finding("ruff", "F401")],
                      [_fake_result("ruff")], None, "default", repo="web",
                      repo_path=str(tmp_path))
+    index_path = generate_projects_index(tmp_path)
+    assert index_path is not None  # the project above has scan history
     pages = {
         "dashboard": generate_dashboard(project, project="proj").read_text(
             encoding="utf-8"),
@@ -150,8 +152,7 @@ def test_generated_pages_have_main_landmark_and_description(tmp_path: Path):
             project, project="proj").read_text(encoding="utf-8"),
         "review": generate_review_page(
             project, project="proj").read_text(encoding="utf-8"),
-        "index": generate_projects_index(tmp_path).read_text(
-            encoding="utf-8"),
+        "index": index_path.read_text(encoding="utf-8"),
     }
     for name, html in pages.items():
         assert "<main" in html, f"{name}: no main landmark"

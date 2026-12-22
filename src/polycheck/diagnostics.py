@@ -35,13 +35,52 @@ _MECHANISMS = {
 }
 
 
-def concentration_hints(findings: list, repo: Path) -> list[str]:
-    """Hints for tools whose findings concentrate in unscannable trees."""
+def _counts_by_tool(findings: list) -> dict[str, Counter]:
+    """Findings per tool and per file path — the raw material for hints."""
     by_tool: dict[str, Counter] = defaultdict(Counter)
     for f in findings:
         if f.file:
             by_tool[f.tool][f.file.replace("\\", "/")] += 1
+    return by_tool
 
+
+def _ignored_share_hint(tool: str, counter: Counter, total: int,
+                        ignored: set[str]) -> str | None:
+    """The git-ignored-tree hint for one tool, or None below the share."""
+    ignored_count = sum(
+        n for path, n in counter.items() if _is_ignored(path, ignored))
+    if ignored_count / total < _MIN_SHARE:
+        return None
+    match = {p: n for p, n in counter.items()
+             if _is_ignored(p, ignored)}
+    example = Counter(match).most_common(1)[0][0]
+    mechanism = _MECHANISMS.get(tool, "the tool's ignore configuration")
+    return (
+        f"{tool}: {round(100 * ignored_count / total)}% of "
+        f"{total:,} findings sit in git-ignored files (e.g. "
+        f"{example}) — exclude that tree via {mechanism}"
+    )
+
+
+def _build_share_hint(tool: str, counter: Counter, total: int) -> str | None:
+    """The build-output-tree hint for one tool, or None below the share."""
+    public_count = sum(
+        n for path, n in counter.items() if _build_named(path))
+    if public_count / total < _MIN_SHARE:
+        return None
+    match = {p: n for p, n in counter.items() if _build_named(p)}
+    example = Counter(match).most_common(1)[0][0]
+    mechanism = _MECHANISMS.get(tool, "the tool's ignore configuration")
+    return (
+        f"{tool}: {round(100 * public_count / total)}% of "
+        f"{total:,} findings sit in build-output files (e.g. "
+        f"{example}) — exclude that tree via {mechanism}"
+    )
+
+
+def concentration_hints(findings: list, repo: Path) -> list[str]:
+    """Hints for tools whose findings concentrate in unscannable trees."""
+    by_tool = _counts_by_tool(findings)
     ignored = _git_ignored_files(repo, sorted(
         {path for counter in by_tool.values() for path in counter}))
     hints: list[str] = []
@@ -49,31 +88,10 @@ def concentration_hints(findings: list, repo: Path) -> list[str]:
         total = sum(counter.values())
         if total < _MIN_COUNT:
             continue
-        mechanism = _MECHANISMS.get(tool, "the tool's ignore configuration")
-
-        ignored_count = sum(
-            n for path, n in counter.items() if _is_ignored(path, ignored))
-        if ignored_count / total >= _MIN_SHARE:
-            match = {p: n for p, n in counter.items()
-                     if _is_ignored(p, ignored)}
-            example = Counter(match).most_common(1)[0][0]
-            hints.append(
-                f"{tool}: {round(100 * ignored_count / total)}% of "
-                f"{total:,} findings sit in git-ignored files (e.g. "
-                f"{example}) — exclude that tree via {mechanism}"
-            )
-            continue
-
-        public_count = sum(
-            n for path, n in counter.items() if _build_named(path))
-        if public_count / total >= _MIN_SHARE:
-            match = {p: n for p, n in counter.items() if _build_named(p)}
-            example = Counter(match).most_common(1)[0][0]
-            hints.append(
-                f"{tool}: {round(100 * public_count / total)}% of "
-                f"{total:,} findings sit in build-output files (e.g. "
-                f"{example}) — exclude that tree via {mechanism}"
-            )
+        hint = (_ignored_share_hint(tool, counter, total, ignored)
+                or _build_share_hint(tool, counter, total))
+        if hint:
+            hints.append(hint)
     return hints
 
 
