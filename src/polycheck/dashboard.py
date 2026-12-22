@@ -736,15 +736,19 @@ def _history_ctx(
 ) -> dict:
     """History table rows and the severity filter chips."""
     hist_rows = list(reversed(index[-12:]))
-    hist_html = "\n".join(
-        f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}{f" · {_fmt_duration(e.get('elapsed_sec'))}" if e.get("elapsed_sec") else ""}</a></td>'
-        f'<td class="mono">{_esc(e["profile"])}</td>'
-        f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
-        f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
-        f'<td class="num">{e.get("by_severity", {}).get("HIGH", 0)}</td>'
-        f'<td class="num"><span class="f">{e.get("new", 0)}</span> new / <span class="g">{e.get("fixed", 0)}</span> fixed</td></tr>'
-        for e in hist_rows
-    )
+    rows_html = []
+    for e in hist_rows:
+        dur = (f" · {_fmt_duration(e.get('elapsed_sec'))}"
+               if e.get("elapsed_sec") else "")
+        rows_html.append(
+            f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}{dur}</a></td>'
+            f'<td class="mono">{_esc(e["profile"])}</td>'
+            f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
+            f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
+            f'<td class="num">{e.get("by_severity", {}).get("HIGH", 0)}</td>'
+            f'<td class="num"><span class="f">{e.get("new", 0)}</span> new / <span class="g">{e.get("fixed", 0)}</span> fixed</td></tr>'
+        )
+    hist_html = "\n".join(rows_html)
     sev_counts = ", ".join(f"{k} {v:,}" for k, v in counts.items())
     filter_chips = f'<button class="fchip" data-sev="ALL">ALL {total:,}</button>' + "".join(
         f'<button class="fchip" data-sev="{k}">{SEV_SHORT[k]} {counts[k]:,}</button>'
