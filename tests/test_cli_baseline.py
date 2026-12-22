@@ -243,6 +243,9 @@ def test_empty_plan_writes_no_reports(tmp_path: Path, monkeypatch):
         def is_installed(self):
             return True
 
+        def run(self, repo):
+            return []  # never reached: the tool is never applicable
+
     reg = ToolRegistry()
     reg.register(_NotApplicableTool)
     monkeypatch.setattr("polycheck.cli.default_registry", reg)

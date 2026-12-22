@@ -911,7 +911,7 @@ def test_validate_scan_request_accepts_default_profile(tmp_path: Path):
     assert profile == "default"
 
 
-def test_start_review_sets_empty_api_key_for_keyless(tmp_path: Path):
+def test_start_review_sets_empty_api_key_for_keyless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Local keyless endpoints (llama.cpp) need the var set to an EMPTY
     string — the credential guard refuses an UNSET var. Field case: a
     GUI bundle review in local mode died instantly on the guard."""
@@ -923,14 +923,12 @@ def test_start_review_sets_empty_api_key_for_keyless(tmp_path: Path):
         captured["env"] = kwargs.get("env")
         return type("P", (), {"pid": 0, "wait": lambda s: 0})()
 
-    real_popen = subprocess.Popen
-    subprocess.Popen = fake_popen
-    try:
-        JobRunner(tmp_path).start_review(
-            tmp_path / "repo", "proj", "http://127.0.0.1:8138/v1",
-            "qwen4-local", api_key=None)
-    finally:
-        subprocess.Popen = real_popen
+    # monkeypatch instead of a bare assignment: mypy flags re-binding a
+    # class attribute with a function, and cleanup stays automatic
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    JobRunner(tmp_path).start_review(
+        tmp_path / "repo", "proj", "http://127.0.0.1:8138/v1",
+        "qwen4-local", api_key=None)
 
     env = captured["env"]
     assert env["POLYCHECK_REVIEW_API_KEY"] == ""

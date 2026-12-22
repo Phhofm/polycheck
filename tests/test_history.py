@@ -99,6 +99,7 @@ def test_snapshot_delta_ignores_line_shift(tmp_path: Path):
     entry = snapshot_history(tmp_path, [_finding("ruff", "F401", line=20)],
                              [_fake_result("ruff", "ok", 1)], None, "default",
                              repo_path=str(tmp_path))
+    assert entry is not None  # a second snapshot on the same day appends
     assert (entry["new"], entry["fixed"]) == (0, 0)
 
 
@@ -1253,6 +1254,7 @@ def test_runtime_planned_run_never_pollutes_static_history(tmp_path: Path):
         repo="proj", repo_path="src", profile="deep",
         planned_tools=["lighthouse", "axe-core"])
 
+    assert entry is not None  # runtime lane writes its own snapshot
     assert entry["lane"] == "runtime"
     assert load_runtime_index(d)[-1]["ts"] == entry["ts"]
     # the static index is untouched by the runtime attempt
@@ -1310,6 +1312,7 @@ def test_fixed_state_requires_net_progress(tmp_path: Path):
     f2 = make_finding("E501", file="b.py", tool="ruff")
     snapshot_history(d, [f1, f2], [], None, repo="proj")
     snap2_entry = snapshot_history(d, [f1, f2], [], None, repo="proj")
+    assert snap2_entry is not None  # a second snapshot on the same day
     snap2 = __import__("json").loads(
         (d / snap2_entry["file"]).read_text(encoding="utf-8"))
     index = __import__("json").loads(
