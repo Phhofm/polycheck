@@ -781,3 +781,27 @@ def test_api_system_reports_server_version(tmp_path: Path):
     finally:
         httpd.shutdown()
     assert body["server_version"] == polycheck.__version__
+
+
+def test_job_log_persisted_into_report_dir(tmp_path: Path):
+    """When a job ends, its full run log is copied into the project's
+    report dir as run-latest.log — so the static dashboard can link it
+    and debugging does not depend on the server staying alive."""
+    (tmp_path / "webproj").mkdir()
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(
+        tmp_path, command_builder=lambda repo, name, profile, tool=None: [
+            sys.executable, "-c", "print('planned: ruff'); print('hello-log')"]))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/new-scan",
+        data=json.dumps({"repo_path": str(tmp_path / "webproj"),
+                         "name": "webproj"}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        job_id = json.loads(resp.read())["job"]["id"]
+    assert _wait_http_job_done(port, job_id) == "done"
+    log = tmp_path / "webproj" / "run-latest.log"
+    assert log.exists()
+    assert "hello-log" in log.read_text(encoding="utf-8")
+    httpd.shutdown()

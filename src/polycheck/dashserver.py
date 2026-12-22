@@ -387,6 +387,19 @@ class JobRunner:
         if job.status == "running":  # a stopped job keeps its status
             job.exit_code = proc.returncode
             job.status = "done" if proc.returncode == 0 else "failed"
+        self._persist_log(job)
+
+    def _persist_log(self, job: Job) -> None:
+        """Copy the job's run log into the project's report dir as
+        run-latest.log — debugging must not depend on the server (or
+        its logs/ folder) staying around; the static dashboard links
+        this file. A stopped job's partial log is kept too."""
+        try:
+            target = self.root / job.project / "run-latest.log"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(job.log_file, target)
+        except OSError:
+            pass  # cosmetics — never fail the job bookkeeping
 
     def poll(self) -> None:
         """Let tests drive the watcher without real threads."""
@@ -397,6 +410,7 @@ class JobRunner:
                 if job.status == "running":
                     job.exit_code = rc
                     job.status = "done" if rc == 0 else "failed"
+                self._persist_log(job)
 
     def stop(self, job: Job) -> bool:
         """Terminate a running scan. The partial run wrote no reports —

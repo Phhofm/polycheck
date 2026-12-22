@@ -1010,3 +1010,23 @@ def test_projects_index_carries_the_system_card(tmp_path: Path):
     assert 'id="syscard"' in html
     assert "refreshSystem" in html
     assert ".syscard{" in html  # the system CSS travels with the card
+
+
+def test_dashboard_links_the_run_log_when_it_exists(tmp_path: Path):
+    """A persisted run log gets a Download link in the copybar — static
+    pages can link the sibling file, so tool errors/warnings stay
+    debuggable without the server. No log → no dead link."""
+    from polycheck.dashboard import generate_dashboard
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert "run-latest.log" not in html
+    (d / "run-latest.log").write_text("planned: ruff\n✗ mypy — error\n",
+                                      encoding="utf-8")
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert 'href="run-latest.log"' in html
+    assert "Download run log" in html

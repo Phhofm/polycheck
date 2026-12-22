@@ -209,6 +209,7 @@ def _dashboard_ctx(
     rows = _findings_rows(snap)
     score_info = _score_for_page(report_dir, snap, historical)
     report_abs = str(report_dir.resolve())
+    run_log = report_dir / "run-latest.log"
     tools = snap.get("tools", [])
     ok_n, err_n, na_n = _tool_status_counts(tools)
     data = _data_payload(snap, project, counts, tools, index, rows, total, historical)
@@ -222,6 +223,7 @@ def _dashboard_ctx(
         "grade": score_info["grade"],
         "ok_n": ok_n, "err_n": err_n, "na_n": na_n,
         "report_abs": report_abs,
+        "run_log": run_log.exists(),
         "triage_prompt": _triage_prompt(report_abs),
         "finding_rows": _finding_rows_html(rows),
         "tool_rows": _tool_rows_html(tools),
@@ -815,6 +817,10 @@ def _dashboard_doc(ctx: dict) -> str:
   .copybar button{{background:#131316;border:1px solid var(--line);color:var(--amber);
     font-family:var(--mono);font-size:11px;padding:5px 12px;cursor:pointer}}
   .copybar button:hover{{border-color:var(--amber)}}
+  .copylink{{background:#131316;border:1px solid var(--line);color:var(--amber);
+    font-family:var(--mono);font-size:11px;padding:5px 12px;cursor:pointer;
+    text-decoration:none}}
+  .copylink:hover{{border-color:var(--amber)}}
   #promptbox{{margin:8px 0}}
   #promptbox textarea{{width:100%;min-height:170px;background:#0c0c0e;color:var(--text);
     border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;padding:10px}}
@@ -965,6 +971,7 @@ def _dashboard_doc(ctx: dict) -> str:
   <button type="button" id="cptprompt">Copy triage prompt</button>
   <button type="button" id="cptfindings">Copy findings as markdown</button>
   <button type="button" id="cptpath">Copy report path</button>
+  {f'<a class="copylink" href="run-latest.log" download="polycheck-run-{snap["ts"]}.log">Download run log</a>' if ctx["run_log"] else ""}
 </div>
 <div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
 <div class="filters">{filter_chips}</div>

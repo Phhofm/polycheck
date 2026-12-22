@@ -2085,3 +2085,23 @@ Offen für die nächste Session (Triage-Queue, frischer Kontext empfohlen):
 GUI-Server läuft lokal weiter (127.0.0.1:8137, Working-Tree-Stand 0.3.45;
 pipx-Installation ist 0.3.40 — `./bootstrap.sh --update` hebt sie hoch, sobald
 die nächste Runde released ist).
+
+## Session: run-log visibility (2026-12-22, midday)
+
+User question: how would anyone debug a tool that errors/warns inside
+a GUI scan? Answer found in code: the JobRunner already wrote full
+logs to <projects-root>/logs/<project>-<jobid>.log, but nothing
+surfaced them. Now: on job end (done/failed/stopped), the log is
+copied to <project>/run-latest.log, and the dashboard's copybar gains
+a "Download run log" link ONLY when the file exists (no dead links on
+CLI-only scans). Static pages link the sibling file directly — no
+server needed. Stopped jobs keep their partial log.
+
+Pipeline stepper clarification (no code change): it is NOT an
+automated pipeline; compute_state derives the current stage from data
+— it advances when the user drives the loop (run → findings open;
+baseline covers all → triaged/baselined; new==0 vs previous → fixed;
+0 findings → rescan clean; escalation window = clean past deadline).
+
+Triage prompt box: kept by decision — it is the product's bridge from
+deterministic findings to the LLM step, not noise.
