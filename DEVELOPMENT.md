@@ -372,10 +372,17 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
   writes. The consent split holds by construction and a guard test
   asserts setup never invokes pipx/pip/npm. Live-smoked on a probe
   repo (33/37 ready, 4 install hints, plan applied).
-- NEXT candidates (implementable without Philip): item 6 (per-lane
-  history retention), item 5 (cancel control for a running job),
-  item 9 (remediation plan from the fix hints), item 10 (suppression
-  expiry — needs a small design note first: what TTL, what mechanism).
+- item 6 DONE (wakeup 3, ~23:50): per-lane history retention —
+  prune_history(report_dir, keep) trims static + runtime lanes
+  independently by their own newest-first order (a runtime attempt
+  never eats a static slot), deleting snapshot JSONs, per-scan page
+  dirs, and index entries; keep < 1 disables. Wired into every scan
+  (history.keep in .polycheck.yml, default 50, dim note when pruned).
+  Field case: 8.1 MB after 9 deep scans.
+- NEXT candidates (implementable without Philip): item 5 (cancel
+  control for a running job), item 9 (remediation plan from the fix
+  hints), item 10 (suppression expiry — needs a small design note
+  first: what TTL, what mechanism).
 - NEED PHILIP: items 1 (dashboard resources split) and 2 (cli package
   split) — the two big structural refactors; item 4 (triage
   affordance) is a UX decision worth his input too.
