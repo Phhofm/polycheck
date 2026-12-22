@@ -185,6 +185,64 @@ Lesson (recurring): the dive's evidence discipline works — the two
 rejections both cite code paths that exist but sit outside what the
 dive read; the confirmed ones name real lines.
 
+## Next session start here (2026-12-22, end of day — HANDOFF)
+
+State: dev/runtime-lane, 629 tests green, everything pushed to
+origin/dev/runtime-lane (ffc7e60). NOT tagged, NOT published — v0.3.48
+RC plus all field fixes await Philip's explicit release decision.
+pipx snapshot is intentionally stale (no reinstall without explicit
+request). The GUI server runs via background_process on 8137, Qwen4
+llama-server on 8138 (warm; restart the GUI after code changes).
+
+Field validation today: ionic-vue-new (production repo, READ-ONLY for
+us — another agent owns the fixes; our triage report for them:
+/home/phhofm/polycheck-projects/ionic-vue-new/triage-report-2026-12-22.md).
+Three scans ran; the improvement list below comes from that + the
+polycheck self-scan (85/B, 4.1k findings untriaged).
+
+### Phase 1 — Monorepo discovery for coverage/lighthouse/axe-core (TOP)
+The deep profile ran WITHOUT its four signature tools on ionic-vue
+(only lychee ran): coverage checks tests/ + tool.pytest at the repo
+root; lighthouse/axe via is_web_app at the root — ionic's test suite
+and web app live in client/. Fix test-first with the
+discover_subpackages pattern (see the eslint adapter fix in
+base.py/tools/eslint.py as the template): applicability per
+subpackage AND execution per subpackage (coverage runs the package's
+own test command). Acceptance: a deep scan of ionic-vue-new includes
+coverage + lighthouse/axe rows (or honest not-applicable with reasons).
+
+### Phase 2 — Runtime URL workflow
+Two field sources: lighthouse/axe need a SERVED app; a static build
+has no URL (field quote: "no runtime tool run when i scan with runtime
+tools"). Design sketch: the runtime lane takes a per-project app URL
+(persisted in the report dir, editable in the UI) or serves the build
+dir itself; the Run buttons target that URL. Also improve the
+not-applicable reason to say exactly what is missing.
+
+### Phase 3 — LLM review on polycheck itself
+Run the dive (qwen4, warm on 8138) against THIS repo, triage findings
+against the code (verify before fixing — the qwen round had 2 of 4
+false positives), fix the real ones test-first.
+
+### Phase 4 — Deep self-scan with triage/fix iterations until the score
+is appropriately high
+The own repo sits at 85/B with 4.1k untriaged findings: baseline the
+LOW tail (cspell/markdownlint noise), fix the real CRIT/HIGH/MEDIUM
+iteratively (the daily loop: scan → triage → fix → rescan), target
+"appropriately high" (A-range) — not a vanity 100.
+
+### Smaller backlog
+gitleaks .gitleaksignore hint; dashboard-side grouped dependency view
+(markdown has it); dead review JS/CSS cleanup on the findings
+dashboard; Python floor check (py3.10 target — ruff already flags
+3.12-only syntax).
+
+### Don'ts
+No tag/publish without Philip's explicit go. ionic-vue-new: read-only.
+No pipx reinstall without explicit request. The concentration
+diagnostics (polycheck/diagnostics.py) and the fixed-state semantics
+(net progress) are new — keep their tests green.
+
 ## Session: history.py module split + backlog features (2026-12-21, afternoon)
 
 State: dev/runtime-lane, local commits 9eedb6c (split) + 616be2c
