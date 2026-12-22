@@ -2159,3 +2159,15 @@ TRIAGE (no baseline yet — with the baseline-the-tail hint), TRIAGE NEW
 clean — each stating the rhythm (default daily · deep periodic · pr
 before push). The projects hub carries the rhythm as a one-line note
 under the New scan form. 603 tests green.
+
+## Copy change: rhythm wording (2026-12-22, later)
+
+User challenged "daily": the trigger is code change, not the calendar.
+Rhythm copy reworded change-driven — "pr gates every push · default
+sweeps the whole repo between deep passes · deep is the periodic
+full-depth pass" — in the next-action box and on the hub. Profiles
+stay three (REJECTED experiment stands): pr cannot see sub-HIGH debt
+(HIGH gate) or unchanged-file findings (changed-file scope), so
+pr-only between deep passes accumulates invisible debt; default is
+the cheap sweep that keeps deltas honest (profile switches make the
+next delta noisy by design — deep-only tools report as "new" once).

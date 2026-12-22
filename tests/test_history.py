@@ -1097,7 +1097,7 @@ def test_next_action_box_is_loop_aware(tmp_path: Path):
     snapshot_history(d, [], [], None, repo="proj")  # clean
     generate_dashboard(d, project="proj")
     html = (d / "dashboard.html").read_text(encoding="utf-8")
-    assert "deep for the" in html  # the rhythm is stated on clean
+    assert "deep is the periodic full-depth pass" in html  # the rhythm is stated on clean
 
 
 def test_projects_hub_states_the_rhythm(tmp_path: Path):
@@ -1107,4 +1107,4 @@ def test_projects_hub_states_the_rhythm(tmp_path: Path):
     d.mkdir()
     snapshot_history(d, [], [], None, repo="proj")
     html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
-    assert "default for the daily loop" in html
+    assert "pr gates every push" in html

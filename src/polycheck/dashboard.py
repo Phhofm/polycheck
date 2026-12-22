@@ -62,11 +62,12 @@ def _next_action(
     total: int, state_info: dict, has_baseline: bool, has_history: bool,
 ) -> tuple[str, str]:
     """The next-action box as the dashboard's coach: it names the stage
-    in the daily loop (triage → fix → rescan) and states the rhythm —
-    default for the daily loop, deep for the periodic depth pass, pr
-    before push."""
-    rhythm = ("Rhythm: default for the daily loop · deep for the "
-              "periodic depth pass · pr before push.")
+    in the loop (triage → fix → rescan) and states the rhythm — pr
+    gates every push, default sweeps the whole repo between deep
+    passes, deep is the periodic full-depth pass."""
+    rhythm = ("Rhythm: pr gates every push · default sweeps the whole "
+              "repo between deep passes · deep is the periodic "
+              "full-depth pass.")
     if total == 0:
         if has_history and state_info.get("escalation"):
             return (
@@ -1412,7 +1413,7 @@ def generate_projects_index(root: Path) -> Path | None:
     <button type="submit">Start scan</button>
   </form>
   <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
-  <div class="nsnote">Rhythm: default for the daily loop · deep for the periodic depth pass · pr before push. Triage after the first scan, then baseline the accepted tail — later scans report only what is new.</div>
+  <div class="nsnote">Rhythm: pr gates every push · default sweeps the whole repo between deep passes · deep is the periodic full-depth pass. Triage after the first scan, then baseline the accepted tail — later scans report only what is new.</div>
   <div id="nsprogress" class="hidden">
     <div class="nstitle">Scan progress<button type="button" id="nsrefresh" class="nsrefresh">Refresh now</button></div>
     <div id="nsprolist"></div>
