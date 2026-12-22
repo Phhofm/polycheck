@@ -59,6 +59,9 @@ class Config:
     # here — it comes from the POLYCHECK_REVIEW_API_KEY environment
     # variable or the dashboard card (server memory only).
     review: dict[str, Any] = field(default_factory=dict)
+    # Scan-history retention: keep the newest N snapshots per lane
+    # (static + runtime prune independently). 0 disables pruning.
+    history_keep: int = 50
     source: Path | None = None         # path to the file the config was loaded from
 
     @classmethod
@@ -128,6 +131,10 @@ class Config:
                 self, "runtime", dict(v) if isinstance(v, dict) else {}),
             "review": lambda v: setattr(
                 self, "review", dict(v) if isinstance(v, dict) else {}),
+            "history": lambda v: setattr(
+                self, "history_keep",
+                int(dict(v).get("keep", 50)) if isinstance(v, dict)
+                else int(v)),
         }
         for key, apply in handlers.items():
             if key in data:

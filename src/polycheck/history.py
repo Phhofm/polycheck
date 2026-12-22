@@ -15,6 +15,7 @@ dashboard, runtime lane, projects index) and
 from __future__ import annotations
 
 import json
+import shutil
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -485,3 +486,38 @@ def ingest_report_json(report_dir: Path, repo: str = "") -> dict:
         json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return entry
+
+
+def prune_history(report_dir: Path, keep: int) -> int:
+    """Keep the newest ``keep`` snapshots per lane and delete the rest:
+    the snapshot JSONs, their per-scan page directories, and the index
+    entries. Both lanes prune by their own newest-first order — a
+    runtime attempt must never eat a static snapshot's slot. ``keep``
+    below 1 keeps everything (retention off). Returns the pruned
+    snapshot count."""
+    if keep < 1:
+        return 0
+    pruned = 0
+    static = load_index(report_dir)
+    if len(static) > keep:
+        dropped = static[:-keep]
+        for entry in dropped:
+            snap_file = report_dir / entry.get("file", "")
+            snap_file.unlink(missing_ok=True)
+            shutil.rmtree(report_dir / "history" / entry["ts"],
+                          ignore_errors=True)
+            pruned += 1
+        kept = static[-keep:]
+        (report_dir / SCAN_INDEX_FILENAME).write_text(
+            json.dumps(kept, indent=1), encoding="utf-8")
+    runtime = load_runtime_index(report_dir)
+    if len(runtime) > keep:
+        dropped = runtime[:-keep]
+        for entry in dropped:
+            (report_dir / "runtime-history" / entry.get("file", "")
+             .replace("runtime-history/", "")).unlink(missing_ok=True)
+            pruned += 1
+        kept = runtime[-keep:]
+        (report_dir / RUNTIME_INDEX_FILENAME).write_text(
+            json.dumps(kept, indent=1), encoding="utf-8")
+    return pruned

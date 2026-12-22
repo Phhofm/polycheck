@@ -47,6 +47,7 @@ from .history import (
     delta_content_keys,
     ingest_report_json,
     load_index,
+    prune_history,
     snapshot_history,
 )
 from .initializer import (
@@ -328,6 +329,10 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
                 "[dim]nothing ran (no applicable tools) — no snapshot "
                 "written[/dim]")
             return
+        pruned = prune_history(report_dir, cfg.history_keep)
+        if pruned:
+            console.print(f"[dim]history retention: pruned {pruned} old "
+                          f"snapshot(s) (keep {cfg.history_keep})[/dim]")
         generate_dashboard(report_dir, project=repo.name)
         if entry.get("lane") == "runtime":
             from .dashboard import generate_runtime_page

@@ -19,6 +19,8 @@ from polycheck.finding import Category, Finding, Severity
 from polycheck.history import (
     delta_content_keys,
     load_index,
+    load_runtime_index,
+    prune_history,
     snapshot_history,
 )
 from polycheck.scoring import score_from_snapshot
@@ -1457,3 +1459,49 @@ def test_triviality_cap_never_raises_a_severity_capped_score():
     snap = {"total": 1, "by_severity": {"CRITICAL": 1}}
     out = score_from_snapshot(snap, 50)
     assert out["score"] == 49 and out["grade"] == "D"
+
+
+def test_prune_history_keeps_the_newest_entries(tmp_path: Path):
+    """History grows unboundedly otherwise (field case: 8.1 MB after 9
+    deep scans — snapshots are ~2 MB each). prune_history keeps the
+    newest N per lane and deletes the dropped snapshots."""
+    for _ in range(5):
+        snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                         [_fake_result("ruff")], None, "default", repo="web")
+    pruned = prune_history(tmp_path, keep=2)
+    index = load_index(tmp_path)
+    assert len(index) == 2
+    for entry in index:
+        assert (tmp_path / entry["file"]).exists(), entry["file"]
+    assert pruned == 3
+    # the pruned snapshot files are gone
+    kept = {Path(e["file"]).name for e in index}
+    for f in (tmp_path / "history").glob("*.json"):
+        assert f.name in kept
+
+
+def test_prune_history_covers_both_lanes_and_page_dirs(tmp_path: Path):
+    snapshot_history(
+        tmp_path, [_finding("ruff", "F401")], [_fake_result("ruff")], None,
+        "default", repo="web", planned_tools=["lighthouse", "axe-core"])
+    for _ in range(3):
+        snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                         [_fake_result("ruff")], None, "default", repo="web")
+    pruned = prune_history(tmp_path, keep=1)
+    # 3 static (keep 1 → 2 pruned) + 1 runtime (keep 1 → 0 pruned):
+    # each lane prunes by its own newest-first order, never eating the
+    # other lane's slot
+    assert pruned == 2
+    assert len(load_runtime_index(tmp_path)) == 1
+    # a pruned static snapshot's per-scan page dir goes with it
+    static_ts = load_index(tmp_path)[-1]["ts"]
+    for page_dir in (tmp_path / "history").glob("*/"):
+        assert page_dir.name in (static_ts,)
+
+
+def test_prune_history_keep_zero_keeps_everything(tmp_path: Path):
+    for _ in range(3):
+        snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                         [_fake_result("ruff")], None, "default", repo="web")
+    assert prune_history(tmp_path, keep=0) == 0
+    assert len(load_index(tmp_path)) == 3

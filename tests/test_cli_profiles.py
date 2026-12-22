@@ -200,3 +200,27 @@ def test_profile_pr_explicit_fail_on_overrides_preset(tmp_path: Path, monkeypatc
 
     assert result.exit_code == 1, result.output  # explicit LOW gate beats HIGH preset
 
+
+
+def test_scan_prunes_history_per_config(tmp_path: Path, monkeypatch):
+    """history.keep in .polycheck.yml: each scan prunes the lane to the
+    newest N snapshots — unbounded history growth is a real failure
+    (8.1 MB after 9 deep scans) and retention must be automatic, not a
+    manual chore."""
+
+    class _KeepStub(_ScopedStub):
+        name = "keep-stub"
+
+        def run(self, repo):
+            return [_finding("K1", "a.py", Severity.LOW)]
+
+    _register(monkeypatch, _KeepStub)
+    (tmp_path / ".polycheck.yml").write_text(
+        "history:\n  keep: 2\n", encoding="utf-8")
+    for _ in range(3):
+        result = _invoke_run(tmp_path)
+        assert result.exit_code == 0, result.output
+    from polycheck.history import load_index
+
+    assert len(load_index(tmp_path / "polycheck-reports")) == 2
+    assert "history retention: pruned 1 old snapshot" in result.output
