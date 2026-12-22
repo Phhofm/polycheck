@@ -82,7 +82,8 @@ def test_ruff_clean_exit0_still_parses_clean(tmp_path: Path, monkeypatch):
 
 def test_eslint_fatal_surfaces_as_error(tmp_path: Path, monkeypatch):
     stub_path(monkeypatch, tmp_path)
-    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "package.json").write_text(
+        '{"devDependencies": {"eslint": "^9.0.0"}}', encoding="utf-8")
     (tmp_path / "index.js").write_text("var x = 1;\n", encoding="utf-8")
     stub_bin(tmp_path, "eslint", "echo 'fatal config' >&2; exit 2")
     with pytest.raises(RuntimeError, match="eslint exited 2"):

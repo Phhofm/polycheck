@@ -32,13 +32,18 @@ def _capturing_run(stdout: str = "", returncode: int = 0):
 
     def fake_run(cmd, **kwargs):
         captured["cmd"] = list(cmd)
+        if captured.get("fail_npx") and cmd[0].endswith("npx"):
+            return subprocess.CompletedProcess(
+                cmd, returncode=2,
+                stdout="", stderr="eslint v10: legacy config unsupported")
         return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
 
     return captured, fake_run
 
 def test_eslint_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     (tmp_path / "app.js").write_text("const x = 1;\n")
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/eslint" if name == "eslint" else None,
@@ -53,7 +58,8 @@ def test_eslint_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
 
 def test_eslint_falls_back_to_npx_with_eslint_arg(monkeypatch, tmp_path: Path):
     (tmp_path / "app.js").write_text("const x = 1;\n")
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.base.shutil.which",
         lambda name: "/usr/local/bin/npx" if name == "npx" else None,
@@ -311,7 +317,8 @@ def test_tsc_parses_real_output_format(monkeypatch, tmp_path: Path):
 def test_depcheck_parses_heading_and_bullet_format(monkeypatch, tmp_path: Path):
     from polycheck.tools.depcheck import DepcheckTool
 
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.depcheck.shutil.which",
         lambda name: "/usr/local/bin/depcheck" if name == "depcheck" else None,
@@ -349,7 +356,8 @@ def test_deptry_reads_stderr_findings(monkeypatch, tmp_path: Path):
 def test_knip_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     from polycheck.tools.knip import KnipTool
 
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/local/bin/knip" if name == "knip" else None,
@@ -395,7 +403,8 @@ def _knip_v6_run(monkeypatch, tmp_path: Path):
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     stub_subprocess_run(monkeypatch, "base", returncode=1, stdout=_KNIP6_PAYLOAD)
     return KnipTool().run(tmp_path)
 
@@ -440,7 +449,8 @@ def test_knip_falls_back_to_npx_when_global_binary_is_broken(monkeypatch, tmp_pa
     'no findings' or raising."""
     from polycheck.tools.knip import KnipTool
 
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
         _knip_which,
@@ -481,7 +491,8 @@ def test_knip_all_attempts_broken_raises_with_stderr_detail(monkeypatch, tmp_pat
     'no findings'."""
     from polycheck.tools.knip import KnipTool
 
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.knip.shutil.which",
         _knip_which,
@@ -508,7 +519,8 @@ def test_knip_rc2_config_error_raises_with_detail(monkeypatch, tmp_path: Path):
         "polycheck.tools.knip.shutil.which",
         lambda name: "/usr/bin/npx" if name == "npx" else None,
     )
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
 
     def fake_run(argv, **kwargs):
         class _Out:
@@ -527,7 +539,8 @@ def test_knip_rc2_config_error_raises_with_detail(monkeypatch, tmp_path: Path):
 def test_depcheck_argv_has_no_duplicate_when_on_path(monkeypatch, tmp_path: Path):
     from polycheck.tools.depcheck import DepcheckTool
 
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     monkeypatch.setattr(
         "polycheck.tools.depcheck.shutil.which",
         lambda name: "/usr/local/bin/depcheck" if name == "depcheck" else None,
@@ -567,7 +580,8 @@ def test_deptry_parses_file_level_findings(monkeypatch, tmp_path: Path):
 
 
 def _seed_noisy_repo(tmp_path: Path) -> None:
-    (tmp_path / "package.json").write_text('{"name": "x", "private": true}')
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
     (tmp_path / "app.py").write_text("import os\n")
     (tmp_path / "app.js").write_text("const x = 1;\n")
     (tmp_path / "script.sh").write_text("echo hi\n")
@@ -580,6 +594,7 @@ def _seed_noisy_repo(tmp_path: Path) -> None:
     nm.mkdir(parents=True)
     (nm / "Dockerfile").write_text("FROM node\n")
     (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "bundle.js").parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "dist" / "bundle.js").write_text("var y = 2;\n")
 
 
@@ -881,3 +896,149 @@ def test_gitleaks_allowlist_excludes_gitignored_paths(monkeypatch, tmp_path: Pat
     config = captured["config"]
     assert "test-results" in config, "gitignored dir missing from allowlist"
     assert "db_backup" in config
+
+
+def test_binary_command_prefers_subpackage_local_bin(tmp_path: Path):
+    """Monorepos pin their own toolchain: a repo with eslint 8 must not
+    be scanned with npx's latest eslint 10. binary_command prefers the
+    subpackage-local node_modules binary when a cwd is given."""
+    from polycheck.tools.base import binary_command
+
+    local = tmp_path / "node_modules" / ".bin" / "eslint"
+    local.parent.mkdir(parents=True)
+    local.write_text("#!/bin/sh\n")
+    local.chmod(0o755)
+
+    argv = binary_command("eslint", "--format=json", cwd=tmp_path)
+
+    assert argv[0] == str(local)
+    # without cwd the old behavior stands (PATH → npx fallback)
+    argv_global = binary_command("eslint", "--format=json")
+    assert argv_global[0] != str(local)
+
+
+def test_eslint_uses_local_v8_binary_and_drops_v9_flag(
+        tmp_path: Path, monkeypatch):
+    """eslint 8 rejects --no-warn-ignored (a 9+ flag) as an unknown
+    option — the adapter reads the subpackage's installed eslint major
+    and adapts its flags. Found on a production repo (ionic-vue)."""
+    import json as _json
+
+    (tmp_path / "app.js").write_text("const x = 1;\n")
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
+    local_bin = tmp_path / "node_modules" / ".bin" / "eslint"
+    local_bin.parent.mkdir(parents=True)
+    local_bin.write_text("#!/bin/sh\n")
+    local_bin.chmod(0o755)
+    eslint_meta = tmp_path / "node_modules" / "eslint"
+    eslint_meta.mkdir()
+    (eslint_meta / "package.json").write_text(
+        _json.dumps({"name": "eslint", "version": "8.57.1"}))
+    monkeypatch.setattr("polycheck.tools.base.shutil.which",
+                    lambda n: "/usr/bin/npx" if n == "npx" else None)
+
+    captured, fake_run = _capturing_run()
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
+
+    EslintTool().run(tmp_path)
+
+    assert captured["cmd"][0] == str(local_bin)
+    assert "--no-warn-ignored" not in captured["cmd"]
+
+
+def test_eslint_keeps_v9_flag_for_v9_install(tmp_path: Path, monkeypatch):
+    import json as _json
+
+    (tmp_path / "app.js").write_text("const x = 1;\n")
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "devDependencies": {"eslint": "^9.0.0"}}')
+    eslint_meta = tmp_path / "node_modules" / "eslint"
+    eslint_meta.mkdir(parents=True)
+    (eslint_meta / "package.json").write_text(
+        _json.dumps({"name": "eslint", "version": "9.30.0"}))
+    monkeypatch.setattr("polycheck.tools.base.shutil.which",
+                    lambda n: "/usr/bin/npx" if n == "npx" else None)
+
+    captured, fake_run = _capturing_run()
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
+
+    EslintTool().run(tmp_path)
+
+    assert "--no-warn-ignored" in captured["cmd"]
+
+
+def test_eslint_skips_packages_without_eslint(tmp_path: Path, monkeypatch):
+    """A package.json without an eslint dependency and without a config
+    is not an eslint package — npx would fetch the latest major and
+    fight this package's config format. The documented applicability
+    contract skips it; the configured subpackage still runs locally.
+    Found on a production monorepo (ionic-vue: root tooling package.json
+    aborted the whole eslint run before client/ was reached)."""
+    import json as _json
+
+    (tmp_path / "package.json").write_text('{"name": "root", "private": true}')
+    (tmp_path / "build.js").write_text("console.log(1)\n")
+    client = tmp_path / "client"
+    client.mkdir()
+    (client / "package.json").write_text(_json.dumps(
+        {"name": "client", "devDependencies": {"eslint": "^8.57.1"}}))
+    (client / ".eslintrc.cjs").write_text("module.exports = {};")
+    (client / "app.js").write_text("const x = 1;\n")
+    (client / "node_modules" / ".bin").mkdir(parents=True)
+    (client / "node_modules" / ".bin" / "eslint").write_text("#!/bin/sh\n")
+    (client / "node_modules" / ".bin" / "eslint").chmod(0o755)
+    eslint_meta = client / "node_modules" / "eslint"
+    eslint_meta.mkdir()
+    (eslint_meta / "package.json").write_text(_json.dumps(
+        {"name": "eslint", "version": "8.57.1"}))
+    monkeypatch.setattr(
+        "polycheck.tools.base.shutil.which",
+        lambda n: "/usr/bin/npx" if n == "npx" else None)
+
+    captured, fake_run = _capturing_run()
+    monkeypatch.setattr("polycheck.tools.base.subprocess.run", fake_run)
+
+    # real-world behavior: the npx fallback resolves eslint v10, which
+    # exits 2 against this package's legacy config — that must never
+    # abort the whole eslint run
+    captured["fail_npx"] = True
+
+    EslintTool().run(tmp_path)
+
+    # exactly one invocation: client/, local binary, v8 flags
+    assert captured["cmd"][0] == str(
+        client / "node_modules" / ".bin" / "eslint")
+    assert "--no-warn-ignored" not in captured["cmd"]
+    assert any("app.js" in a for a in captured["cmd"])
+    assert not any("build.js" in a for a in captured["cmd"])
+
+
+def test_iter_source_files_drops_committed_but_ignored_files(
+        tmp_path: Path):
+    """Capacitor-style repos COMMIT their build outputs (android/ios
+    bundles) while also gitignoring them — git ls-files -c still lists
+    them, and linting minified bundles is what blew the eslint timeout
+    on the first field repo. iter_source_files must honor check-ignore
+    even for tracked files."""
+    import subprocess
+
+    from polycheck.tools.base import iter_source_files
+
+    def git(*argv):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                        *argv], cwd=tmp_path, check=True, capture_output=True)
+
+    (tmp_path / ".gitignore").write_text("android/\nios/\n")
+    (tmp_path / "app.js").write_text("const x = 1;\n")
+    bundle = tmp_path / "android" / "bundle.js"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("minified();\n")
+    git("init", "-q")
+    git("add", "-A", "-f")
+    git("commit", "-q", "-m", "init")
+
+    files = [p.name for p in iter_source_files(tmp_path, ("*.js",))]
+
+    assert "app.js" in files
+    assert "bundle.js" not in files  # committed, yet ignored → not source

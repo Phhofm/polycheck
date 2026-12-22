@@ -23,6 +23,48 @@ from .base import (
 )
 
 
+def _eslint_major(pkg_dir: Path) -> int:
+    """The eslint major version the subpackage has installed — the
+    flags differ (``--no-warn-ignored`` is 9+; eslint 8 rejects it as
+    an unknown option and exits 2). Unknown (npx will fetch the
+    latest) → assume 9+."""
+    import json
+
+    manifest = pkg_dir / "node_modules" / "eslint" / "package.json"
+    try:
+        version = json.loads(
+            manifest.read_text(encoding="utf-8"))["version"]
+        return int(str(version).split(".")[0])
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
+        return 99
+
+
+def _has_eslint_setup(pkg_dir: Path) -> bool:
+    """Whether this package actually wants eslint: an eslint dependency
+    declared, a config file present, or eslint installed locally. A
+    package.json alone does NOT qualify — npx would fetch the latest
+    major there and fight the package's config format (real case:
+    a monorepo root tooling package.json aborted the whole eslint run
+    before the configured client/ package was reached)."""
+    import json
+
+    if any((pkg_dir / m).is_file() for m in (
+            "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs",
+            ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json",
+            ".eslintrc.yml", ".eslintrc.yaml")):
+        return True
+    if (pkg_dir / "node_modules" / "eslint").is_dir():
+        return True
+    manifest = pkg_dir / "package.json"
+    try:
+        meta = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    deps = {**(meta.get("dependencies") or {}),
+            **(meta.get("devDependencies") or {})}
+    return "eslint" in deps
+
+
 class EslintTool(Tool):
     name = "eslint"
     category = Category.LINT
@@ -49,6 +91,12 @@ class EslintTool(Tool):
         findings: list[Finding] = []
         for sub in discover_subpackages(repo, ESLINT_MARKERS):
             pkg_dir = repo / sub
+            if not _has_eslint_setup(pkg_dir):
+                # no config, no dependency, no local install: the npx
+                # fallback would fetch the latest major against an
+                # unknown config format — the applicability contract
+                # ("eslint config or eslint in package.json") skips it
+                continue
             # Explicit project file list per subpackage: eslint's default
             # ignores cover node_modules but not .venv/dist, so linting
             # "." reports vendored code.
@@ -60,10 +108,15 @@ class EslintTool(Tool):
             ]
             if not files:
                 continue
+            # eslint 9+ dropped legacy-config support and gained flags
+            # eslint 8 rejects — the installed major decides the flags.
+            flags = ["--format=json"]
+            if _eslint_major(pkg_dir) >= 9:
+                flags.append("--no-warn-ignored")
             # Prefer the local binary if it exists; fall back to npx
             # (which needs the module name as its first argument).
             cmd = binary_command(
-                "eslint", "--format=json", "--no-warn-ignored", *self.extra_args(), *files
+                "eslint", *flags, *self.extra_args(), *files, cwd=pkg_dir
             )
             # eslint: 0 = clean, 1 = lint errors, 2 = fatal (bad config,
             # crash) - surface the fatal case per subpackage.

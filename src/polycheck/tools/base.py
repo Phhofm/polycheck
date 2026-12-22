@@ -53,10 +53,19 @@ def _npm_shim(binary: str) -> list[str]:
     return [binary]
 
 
-def binary_command(binary: str, *args: str) -> list[str]:
+def binary_command(
+    binary: str, *args: str, cwd: str | Path | None = None,
+) -> list[str]:
     """argv for ``binary`` with the npx fallback baked in: prefer the
-    local binary on PATH, else ``npx <binary>`` (which needs the module
-    name as its first argument)."""
+    subpackage-local node_modules binary when a ``cwd`` is given (a
+    monorepo pins its own toolchain — a repo with eslint 8 must not be
+    scanned with npx's latest eslint 10), then the local PATH, else
+    ``npx <binary>`` (which needs the module name as its first
+    argument)."""
+    if cwd is not None:
+        local = Path(cwd) / "node_modules" / ".bin" / binary
+        if local.is_file():
+            return [str(local), *args]
     if shutil.which(binary):
         return [binary, *args]
     return [*npx_command(), binary, *args]
@@ -273,8 +282,42 @@ def iter_source_files(
     so ``.gitignore``d files (foreign harness code, logs, generated trees)
     are never scanned — the #1 source of false positives. Non-git repos
     fall back to a pruned os.walk. ``EXCLUDED_DIRS`` applies in both paths.
-    """
+
+    Monorepo subtrees (client/, server/ — not the git root) keep the
+    walk, but the check-ignore filter still applies: Capacitor-style
+    repos COMMIT their build outputs while gitignoring them, and linting
+    minified bundles blew a real scan's timeout."""
     repo = Path(repo)
+    files = list(_discover(repo, patterns))
+    if _git_toplevel(repo) is not None:
+        ignored = _git_ignored(repo, [f.as_posix() for f in files])
+        files = [f for f in files
+                 if f.as_posix() not in ignored
+                 and not _dir_ignored(f.as_posix(), ignored)]
+    yield from files
+
+
+def _git_toplevel(repo: Path) -> Path | None:
+    """The enclosing git work-tree root, or None outside a repo.
+    Cheap ancestor probe first — never spawn git outside a repo (the
+    adapter contract promises zero subprocesses without source files)."""
+    cur = repo.resolve()
+    if not any((p / ".git").exists() for p in (cur, *cur.parents)):
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=repo, capture_output=True, text=True, timeout=30,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if out.returncode != 0:
+        return None
+    toplevel = out.stdout.strip()
+    return Path(toplevel) if toplevel else None
+
+
+def _discover(repo: Path, patterns: Iterable[str]) -> Iterator[Path]:
     if (repo / ".git").exists():
         from_git = _git_tracked_files(repo, patterns)
         if from_git is not None:
@@ -287,7 +330,12 @@ def _git_tracked_files(
     repo: Path, patterns: Iterable[str],
 ) -> list[Path] | None:
     """Git-discovered source files; None when git is unusable (timeout,
-    OSError, non-zero exit) and the walker must take over."""
+    OSError, non-zero exit) and the walker must take over.
+
+    Cached-but-ignored files (Capacitor-style repos COMMIT their build
+    outputs while gitignoring them) are dropped via git check-ignore —
+    gitignore only protects untracked files, so ls-files -c still lists
+    them and linting minified bundles is wasted time and noise."""
     try:
         out = subprocess.run(
             ["git", "ls-files", "-co", "--exclude-standard"],
@@ -295,10 +343,40 @@ def _git_tracked_files(
         )
         if out.returncode != 0:
             return None
-        lines = (line for line in out.stdout.splitlines() if line)
+        lines = [line for line in out.stdout.splitlines() if line]
+        ignored = _git_ignored(repo, lines)
+        lines = [line for line in lines
+                 if line not in ignored and not _dir_ignored(line, ignored)]
         return list(_matching(repo, lines, patterns))
     except (subprocess.TimeoutExpired, OSError):
         return None
+
+
+def _git_ignored(repo: Path, files: list[str]) -> set[str]:
+    """The subset of ``files`` git considers ignored (batch via
+    check-ignore --stdin; None-safety like the ls-files call)."""
+    try:
+        out = subprocess.run(
+            # --no-index: check-ignore only reports UNTRACKED files by
+            # default — tracked-but-ignored builds would slip through
+            ["git", "check-ignore", "--stdin", "-z", "--no-index"],
+            cwd=repo, capture_output=True, text=True, timeout=60,
+            input="\0".join(files) + "\0",
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return set()
+    if out.returncode not in (0, 1):
+        return set()
+    return {name for name in out.stdout.split("\0") if name}
+
+
+def _dir_ignored(file: str, ignored: set[str]) -> bool:
+    """True when any ancestor directory of ``file`` is itself in the
+    ignored set — check-ignore reports the ignored ENTRY, and with -z
+    no-directory output, an ignored dir (e.g. ``android/``) must cover
+    its children manually."""
+    parts = file.split("/")
+    return any("/".join(parts[:i]) in ignored for i in range(1, len(parts)))
 
 
 def _walk_source_files(

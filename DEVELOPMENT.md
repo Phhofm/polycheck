@@ -2211,3 +2211,29 @@ The amber brand square is now the tab icon — inline SVG data URI on
 all four generated pages (dashboard, review, runtime, projects index),
 replacing the empty-favicon placeholder hack. No file request, works
 on static pages. 607 tests green.
+
+## Field test round 2: eslint adapter hardening (2026-12-22, later)
+
+The ionic-vue field repo surfaced three adapter defects, all fixed
+test-first (612 tests green):
+
+1. binary_command never saw the subpackage's own node_modules —
+   npx fetched the latest eslint 10 against a legacy-config repo.
+   Now: prefer <pkg>/node_modules/.bin when a cwd is given.
+2. eslint 8 rejects --no-warn-ignored (a 9+ flag) as an unknown
+   option → exit 2. Now: the adapter reads the installed eslint major
+   and adapts its flags. Version support: 8 and 9+ both work.
+3. A monorepo ROOT package.json without any eslint dependency aborted
+   the whole eslint run (npx → v10 → legacy config → exit 2) before
+   the configured client/ package was reached. Now: packages without
+   an eslint dependency AND no config file are skipped — matching the
+   adapter's own documented applicability contract.
+
+4. (shared helper) iter_source_files honored gitignore only when the
+   scanned dir IS the git root — monorepo subtrees fell back to a raw
+   walk. And Capacitor-style repos COMMIT their build outputs while
+   gitignoring them (ls-files -c still lists them; check-ignore
+   reports only untracked files by default → --no-index). Now: the
+   check-ignore filter applies from any subdirectory. Field proof:
+   eslint 13,394 findings in 124.5 s (was: instant RuntimeError, then
+   300 s timeout on hundreds of minified bundles).
