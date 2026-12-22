@@ -2147,3 +2147,15 @@ profile. Side finding while measuring: `--profile default` failed on
 the CLI ("unknown profile") while the GUI accepted it — resolve_profile
 now treats "default" as an explicit alias for the default scan
 (commit c338b0e), consistency test added.
+
+## Session: loop-aware next-action box (2026-12-22)
+
+User asked how to implement the daily-loop rhythm in the dashboard.
+Decision: no new UI — the existing next-action box becomes the coach.
+It now derives the stage from compute_state and the baseline presence:
+TRIAGE (no baseline yet — with the baseline-the-tail hint), TRIAGE NEW
+(baseline exists, new findings), FIX (everything baselined), RESCAN
+(nothing recurred = fixed), ESCALATION WINDOW / NOTHING PENDING on
+clean — each stating the rhythm (default daily · deep periodic · pr
+before push). The projects hub carries the rhythm as a one-line note
+under the New scan form. 603 tests green.

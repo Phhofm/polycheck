@@ -1064,3 +1064,47 @@ def test_rescan_offers_profile_choice(tmp_path: Path):
     assert "rescanprofile" in html.replace('id="rescanprofile"', "", 1)
     # the click handler reads the picker, falling back to the recorded profile
     assert "|| {}).value || PC.profile" in html
+
+
+def test_next_action_box_is_loop_aware(tmp_path: Path):
+    """The next-action box is the dashboard's coach: it names the stage
+    in the daily loop (triage → fix → rescan) and the rhythm
+    (default daily · deep periodic · pr before push)."""
+    from polycheck.dashboard import generate_dashboard
+    from polycheck.runner import save_baseline
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    f1 = _finding("ruff", "F401")
+    f2 = _finding("ruff", "E501", line=2)
+    snapshot_history(d, [f1, f2], [_fake_result("ruff", count=2)],
+                     None, repo="proj", repo_path="src")
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert "TRIAGE" in html and "baseline" in html.lower()
+
+    save_baseline(d, [f1, f2])  # every current finding baselined
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert "FIX" in html and "rescan reports only" in html
+
+    snapshot_history(d, [f1], [_fake_result("ruff", count=1)],
+                     None, repo="proj")  # nothing new → fixed
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert "RESCAN" in html
+
+    snapshot_history(d, [], [], None, repo="proj")  # clean
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert "deep for the" in html  # the rhythm is stated on clean
+
+
+def test_projects_hub_states_the_rhythm(tmp_path: Path):
+    from polycheck.dashboard import generate_projects_index
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")
+    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    assert "default for the daily loop" in html

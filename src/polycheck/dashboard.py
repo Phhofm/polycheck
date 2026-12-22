@@ -26,6 +26,7 @@ from .history import (
     load_index,
     load_runtime_index,
 )
+from .runner import BASELINE_FILENAME
 from .scoring import SEV_ORDER, SEV_SHORT, _score_for_page
 
 
@@ -57,27 +58,55 @@ def generate_dashboard(report_dir: Path, project: str = "",
                             project or snap.get("repo", ""), ts=ts)
 
 
-def _next_action(total: int, has_history: bool) -> tuple[str, str]:
-    if total == 0 and has_history:
-        label = "ESCALATION WINDOW"
-        text = (
-            "Deterministic layer clean — logic and auth-flow issues are outside "
-            "static templates. Next rung: LLM-assisted code review, then dynamic "
-            "testing against a local instance."
-        )
-        return label, text
+def _next_action(
+    total: int, state_info: dict, has_baseline: bool, has_history: bool,
+) -> tuple[str, str]:
+    """The next-action box as the dashboard's coach: it names the stage
+    in the daily loop (triage → fix → rescan) and states the rhythm —
+    default for the daily loop, deep for the periodic depth pass, pr
+    before push."""
+    rhythm = ("Rhythm: default for the daily loop · deep for the "
+              "periodic depth pass · pr before push.")
     if total == 0:
+        if has_history and state_info.get("escalation"):
+            return (
+                "ESCALATION WINDOW",
+                "Deterministic layer clean — logic and auth-flow issues are outside "
+                "static templates. Next rung: LLM-assisted code review, then dynamic "
+                "testing against a local instance. " + rhythm,
+            )
         return (
             "NOTHING PENDING",
             "Clean scan. Re-scan after changes — polycheck --diff reports only "
-            "new findings against the baseline.",
+            "new findings against the baseline. " + rhythm,
+        )
+    state = state_info["state"]
+    if state == "triaged / baselined":
+        return (
+            "FIX",
+            "The accepted tail is baselined. Work the HIGH findings first, then "
+            "MEDIUM clusters — the next rescan reports only what is new.",
+        )
+    if state == "fixed":
+        return (
+            "RESCAN",
+            "Nothing from the previous scan recurred. Rescan to confirm the cycle "
+            "settled — new findings put you back in the loop.",
+        )
+    if has_baseline:
+        return (
+            "TRIAGE NEW",
+            "Work the findings that are not baselined yet — HIGH first. The "
+            "accepted tail stays baselined. " + rhythm,
         )
     return (
         "TRIAGE",
         "Triage with your LLM — work the CRITICAL findings first, then HIGH by "
-        "cluster. The LOW tail is baseline material, not homework. Building a "
-        "web app? Runtime analyzers (Lighthouse, axe-core) catch what static "
-        "analysis cannot — performance and accessibility of the running app.",
+        "cluster. The LOW tail is baseline material, not homework: run "
+        "polycheck baseline after triage, so later scans report only what is "
+        "new. Building a web app? Runtime analyzers (Lighthouse, axe-core) catch "
+        "what static analysis cannot — performance and accessibility of the "
+        "running app. " + rhythm,
     )
 
 
@@ -202,10 +231,12 @@ def _dashboard_ctx(
     """All computed values the dashboard template references."""
     historical = ts is not None and ts != index[-1]["ts"]
     total = snap["total"]
+    has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
+    state_info = compute_state(report_dir, snap, index)
+    has_baseline = (report_dir / BASELINE_FILENAME).exists()
+    label, action = _next_action(total, state_info, has_baseline, has_history)
     sev = snap.get("by_severity", {})
     counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
-    has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
-    label, action = _next_action(total, has_history)
     rows = _findings_rows(snap)
     score_info = _score_for_page(report_dir, snap, historical)
     report_abs = str(report_dir.resolve())
@@ -213,7 +244,8 @@ def _dashboard_ctx(
     tools = snap.get("tools", [])
     ok_n, err_n, na_n = _tool_status_counts(tools)
     data = _data_payload(snap, project, counts, tools, index, rows, total, historical)
-    ctx = _chrome_ctx(report_dir, snap, index, historical, ts)
+    ctx = _chrome_ctx(report_dir, snap, index, historical, ts,
+                      state_info=state_info)
     ctx.update(_history_ctx(index, counts, total, ctx["nested"]))
     ctx.update({
         "snap": snap, "project": project, "index": index, "tools": tools,
@@ -653,7 +685,7 @@ def _back_html(report_dir: Path, nested: bool) -> str:
 
 def _chrome_ctx(
     report_dir: Path, snap: dict, index: list[dict],
-    historical: bool, ts: str | None,
+    historical: bool, ts: str | None, state_info: dict | None = None,
 ) -> dict:
     """Page chrome: back link, rescan button, historical banner, stepper,
     rating ring. Nested = per-scan pages sit one level deeper."""
@@ -666,6 +698,8 @@ def _chrome_ctx(
         if historical else ""
     )
     score = _score_for_page(report_dir, snap, historical)["score"]
+    if state_info is None:
+        state_info = compute_state(report_dir, snap, index)
     return {
         "nested": nested,
         "lane_prefix": "../../" if nested else "",
@@ -1378,6 +1412,7 @@ def generate_projects_index(root: Path) -> Path | None:
     <button type="submit">Start scan</button>
   </form>
   <div id="nsstatus" class="nsnote">Add a project and hit Start scan. The card appears here when the scan lands.</div>
+  <div class="nsnote">Rhythm: default for the daily loop · deep for the periodic depth pass · pr before push. Triage after the first scan, then baseline the accepted tail — later scans report only what is new.</div>
   <div id="nsprogress" class="hidden">
     <div class="nstitle">Scan progress<button type="button" id="nsrefresh" class="nsrefresh">Refresh now</button></div>
     <div id="nsprolist"></div>
