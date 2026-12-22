@@ -397,7 +397,8 @@ class JobRunner:
         try:
             target = self.root / job.project / "run-latest.log"
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(job.log_file, target)
+            if job.log_file is not None:
+                shutil.copyfile(job.log_file, target)
         except OSError:
             pass  # cosmetics — never fail the job bookkeeping
 
