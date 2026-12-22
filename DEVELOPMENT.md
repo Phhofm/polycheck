@@ -346,16 +346,34 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
   (copy into the project's review history when Philip is back, or keep
   as-is — the repo's own review lane has none for this round).
 
-### Vacation-run status (2026-12-22, ~20:00)
+### Vacation-run status (2026-12-22, ~20:00 — updated ~20:45)
 Phases 1+2 (monorepo deep tools, runtime URL workflow), Phase 3
 (OpenRouter review round 1 + fixes), Phase 4 (self-scan 84/B → 100/A
 with the documented triage baseline) and the small backlog (all four
-items) SHIPPED. 668 tests green, ruff + mypy clean, scb erosion-clean.
-~30 commits on dev/runtime-lane, all pushed. qwen4-local UNLOADED per
+items) SHIPPED. 671 tests green, ruff + mypy clean, scb erosion-clean.
+~35 commits on dev/runtime-lane, all pushed. qwen4-local UNLOADED per
 Philip's order; all LLM work ran via OpenRouter. NO tag, NO publish,
 ionic-vue-new untouched, no pipx reinstall. The cron wakeup continues
-the loop every 2h: next candidates are the reviewed backlog items
-above ( Philip's call on 1/2/4 before any big structural refactor).
+the loop every 2h.
+
+Reviewed-backlog progress (wakeup 1, ~20:45):
+- item 3 DONE: behavioral tests for the score caps — the flagship
+  any-finding case (1000 LOW on 500k LOC: density rounds to 100, the
+  cap holds 99), the score floor (0/D), and the cap ORDER (triviality
+  must never raise a severity-capped score).
+- item 7 DONE: the empty languages/ package dropped (only a docstring
+  describing submodules that never materialized; nothing imported it).
+- LESSON: chained `cmd && cmd | tail` gates let a ruff failure slip
+  into a commit (the duplicate test name, fixed 82a35aa). Run gates as
+  SEPARATE tool calls from now on, never chained after a pipe.
+- NEXT candidates (implementable without Philip): item 8 (one
+  `polycheck setup` composing doctor+install+init), item 6 (per-lane
+  history retention), item 5 (cancel control for a running job),
+  item 9 (remediation plan from the fix hints), item 10 (suppression
+  expiry — needs a small design note first: what TTL, what mechanism).
+- NEED PHILIP: items 1 (dashboard resources split) and 2 (cli package
+  split) — the two big structural refactors; item 4 (triage
+  affordance) is a UX decision worth his input too.
 
 --- (the original handoff plan follows; Phases 1+2 shipped above) ---
 
