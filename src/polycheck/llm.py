@@ -71,6 +71,27 @@ def list_models(base_url: str, api_key: str, timeout: float = 30.0) -> list[str]
     )
 
 
+def _payload(base_url: str, api_key: str, payload: dict,
+             timeout: float) -> dict:
+    """One completion request with backoff retries over the retriable
+    failure classes (429/5xx/unreachable), then the last error — a
+    silent empty answer is forbidden."""
+    last: Exception | None = None
+    for attempt in range(_RETRIES + 1):
+        if attempt:
+            time.sleep(_BACKOFF_S * attempt)
+        try:
+            return _request(api_url(base_url, "/chat/completions"),
+                            api_key, payload, timeout)
+        except RuntimeError as exc:
+            if any(str(code) in str(exc) for code in _RETRIABLE) \
+                    or "unreachable" in str(exc):
+                last = exc
+                continue
+            raise
+    raise RuntimeError(f"LLM endpoint failed after retries: {last}")
+
+
 def chat_messages(base_url: str, model: str, api_key: str, messages: list,
                   tools: list | None = None, timeout: float = 300.0,
                   temperature: float = 0.2,
@@ -91,23 +112,7 @@ def chat_messages(base_url: str, model: str, api_key: str, messages: list,
         payload["tools"] = tools
     if extra_body:
         payload.update(extra_body)
-    last: Exception | None = None
-    doc: dict = {}
-    for attempt in range(_RETRIES + 1):
-        if attempt:
-            time.sleep(_BACKOFF_S * attempt)
-        try:
-            doc = _request(api_url(base_url, "/chat/completions"),
-                           api_key, payload, timeout)
-            break
-        except RuntimeError as exc:
-            if any(str(code) in str(exc) for code in _RETRIABLE) \
-                    or "unreachable" in str(exc):
-                last = exc
-                continue
-            raise
-    else:
-        raise RuntimeError(f"LLM endpoint failed after retries: {last}")
+    doc = _payload(base_url, api_key, payload, timeout)
     try:
         message = doc["choices"][0]["message"]
     except (KeyError, IndexError, TypeError):

@@ -1068,6 +1068,115 @@ def detected(
         console.print(f"  [cyan]{lang.slug}[/cyan]")
 
 
+def _review_dive(repo: Path, rcfg: dict, snapshot: dict | None,
+                 report_path: Path, base_url_val: str | None,
+                 model_val: str | None) -> None:
+    """The map-then-dive review branch: the local server (review.local)
+    starts on demand and stays warm after the review — unloading is an
+    explicit dashboard action; review.local stop_after=true restores
+    the auto-unload."""
+    import os
+
+    from .review import build_bundle, finalize_review, load_reviews, save_review
+    from .review_dive import DiveReview, ensure_local_server
+
+    if not base_url_val or not model_val:
+        console.print("[red]dive needs base_url and model too — "
+                      "review.base_url / review.model in .polycheck.yml "
+                      "or --flags.[/red]")
+        raise typer.Exit(code=2)
+    base_url_val, stop_server, server_pid = ensure_local_server(
+        rcfg.get("local") or {}, base_url_override=base_url_val)
+    stop_after = bool((rcfg.get("local") or {}).get("stop_after", False))
+    try:
+        bundle = build_bundle(repo, rcfg, snapshot)
+        dive_review = DiveReview(
+            repo, report_path, str(base_url_val), str(model_val),
+            api_key=os.environ.get("POLYCHECK_REVIEW_API_KEY", ""),
+            temperature=float(rcfg.get("temperature", 1.0)),
+            extra_notes=str(rcfg.get("extra_notes", "")),
+            server_pid=server_pid)
+        doc = dive_review.run(bundle)
+        doc["base_url"] = str(base_url_val)
+        review_api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY", "")
+        doc = finalize_review(doc, repo, bundle, str(base_url_val),
+                              str(model_val), review_api_key)
+        save_review(report_path, doc)
+        console.print(
+            f"[green]dive review saved:[/green] {len(doc['suggestions'])} "
+            f"suggestions · {doc['files_read']} files read · "
+            f"{doc['chars_read']:,} chars · {doc['duration_s']}s "
+            f"→ {len(load_reviews(report_path))} reviews in history")
+    finally:
+        if stop_server and stop_after:
+            console.print("[dim]local server stopped — VRAM/RAM freed[/dim]")
+            stop_server()
+
+
+def _review_bundle(repo: Path, rcfg: dict, bundle: dict, report_path: Path,
+                   base_url_val: str, model_val: str) -> None:
+    """The bundle review branch: one fixed prompt, one completion, then
+    finalize (validation pass) and save."""
+    import os
+
+    from .llm import chat
+    from .review import (
+        REVIEW_INDEX_FILENAME,
+        build_messages,
+        finalize_review,
+        load_reviews,
+        parse_suggestions,
+        save_review,
+    )
+
+    api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY")
+    if api_key is None:
+        console.print(
+            "[red]POLYCHECK_REVIEW_API_KEY is not set — set it to the API "
+            "key, or to an empty string for keyless local endpoints "
+            "(Ollama, llama.cpp). It is read via environment only, never "
+            "via argv or config.[/red]")
+        raise typer.Exit(code=2)
+
+    system, user = build_messages(bundle, str(rcfg.get("extra_notes", "")))
+    temperature = float(rcfg.get("temperature", 0.2))
+    with console.status(f"[bold]reviewing via {model_val}…", spinner="dots"):
+        try:
+            # thinking models on local llama.cpp burn the completion
+            # budget inside reasoning tokens — the content comes back
+            # empty (Mellum2.1, live 2026-12-21). Disable thinking on
+            # local endpoints; remote providers keep their defaults.
+            local_llm = str(base_url_val).startswith(
+                ("http://127.0.0.1", "http://localhost"))
+            raw = chat(str(base_url_val), str(model_val), api_key, system, user,
+                       temperature=temperature,
+                       extra_body=({"chat_template_kwargs":
+                                    {"enable_thinking": False}}
+                                   if local_llm else None))
+        except RuntimeError as exc:
+            console.print(f"[red]review failed: {exc}[/red]")
+            raise typer.Exit(code=2) from exc
+    suggestions, parse_ok = parse_suggestions(raw)
+    doc = {
+        "base_url": base_url_val,
+        "model": model_val,
+        "status": "ok",
+        "parse_ok": parse_ok,
+        "suggestions": suggestions,
+        "raw_chars": len(raw),
+        "bundle_chars": bundle["stats"]["chars"],
+        "raw": raw if not parse_ok else None,
+    }
+    doc = finalize_review(doc, repo, bundle, base_url_val, model_val,
+                          api_key)
+    out = save_review(report_path, doc)
+    console.print(f"[green]review saved:[/green] {len(suggestions)} suggestions "
+                  f"({'parsed' if parse_ok else 'RAW — model ignored the JSON contract'})"
+                  f" → {out}")
+    console.print(f"[dim]history: {len(load_reviews(report_path))} reviews "
+                  f"({REVIEW_INDEX_FILENAME})[/dim]")
+
+
 @app.command()
 def review(
     path: Path = typer.Argument(Path("."), exists=True, file_okay=False,
@@ -1095,18 +1204,8 @@ def review(
     variable (or the dashboard card) — it is never read from config,
     never written to disk, never logged.
     """
-    import os
 
-    from .llm import chat
-    from .review import (
-        REVIEW_INDEX_FILENAME,
-        build_bundle,
-        build_messages,
-        finalize_review,
-        load_reviews,
-        parse_suggestions,
-        save_review,
-    )
+    from .review import build_bundle
 
     repo = path.resolve()
     cfg = Config.load(repo)
@@ -1146,93 +1245,13 @@ def review(
         return
 
     if dive:
-        from .review import finalize_review, load_reviews
-        from .review_dive import DiveReview, ensure_local_server
-
-        base_url_val = base_url_val or rcfg.get("base_url")
-        model_val = model or rcfg.get("model")
-        if not base_url_val or not model_val:
-            console.print("[red]dive needs base_url and model too — "
-                          "review.base_url / review.model in .polycheck.yml "
-                          "or --flags.[/red]")
-            raise typer.Exit(code=2)
-        base_url_val, stop_server, server_pid = ensure_local_server(
-            rcfg.get("local") or {}, base_url_override=base_url_val)
-        # keep-warm policy: the model stays loaded after the review —
-        # unloading is an explicit dashboard action. review.local
-        # .stop_after=true restores the auto-unload.
-        stop_after = bool((rcfg.get("local") or {}).get("stop_after", False))
-        try:
-            bundle = build_bundle(repo, rcfg, snapshot)
-            dive_review = DiveReview(
-                repo, report_path, str(base_url_val), str(model_val),
-                api_key=os.environ.get("POLYCHECK_REVIEW_API_KEY", ""),
-                temperature=float(rcfg.get("temperature", 1.0)),
-                extra_notes=str(rcfg.get("extra_notes", "")),
-                server_pid=server_pid)
-            doc = dive_review.run(bundle)
-            doc["base_url"] = str(base_url_val)
-            review_api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY", "")
-            doc = finalize_review(doc, repo, bundle, str(base_url_val),
-                                  str(model_val), review_api_key)
-            save_review(report_path, doc)
-            console.print(
-                f"[green]dive review saved:[/green] {len(doc['suggestions'])} "
-                f"suggestions · {doc['files_read']} files read · "
-                f"{doc['chars_read']:,} chars · {doc['duration_s']}s "
-                f"→ {len(load_reviews(report_path))} reviews in history")
-        finally:
-            if stop_server and stop_after:
-                console.print("[dim]local server stopped — VRAM/RAM freed[/dim]")
-                stop_server()
+        _review_dive(repo, rcfg, snapshot, report_path,
+                     base_url_val, str(model_val))
         return
 
-    api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY")
-    if api_key is None:
-        console.print(
-            "[red]POLYCHECK_REVIEW_API_KEY is not set — set it to the API "
-            "key, or to an empty string for keyless local endpoints "
-            "(Ollama, llama.cpp). It is read via environment only, never "
-            "via argv or config.[/red]")
-        raise typer.Exit(code=2)
+    _review_bundle(repo, rcfg, bundle, report_path,
+                    str(base_url_val), str(model_val))
 
-    system, user = build_messages(bundle, str(rcfg.get("extra_notes", "")))
-    temperature = float(rcfg.get("temperature", 0.2))
-    with console.status(f"[bold]reviewing via {model_val}…", spinner="dots"):
-        try:
-            # thinking models on local llama.cpp burn the completion
-            # budget inside reasoning tokens — the content comes back
-            # empty (Mellum2.1, live 2026-12-21). Disable thinking on
-            # local endpoints; remote providers keep their defaults.
-            local_llm = str(base_url_val).startswith(
-                ("http://127.0.0.1", "http://localhost"))
-            raw = chat(str(base_url_val), str(model_val), api_key, system, user,
-                       temperature=temperature,
-                       extra_body=({"chat_template_kwargs":
-                                    {"enable_thinking": False}}
-                                   if local_llm else None))
-        except RuntimeError as exc:
-            console.print(f"[red]review failed: {exc}[/red]")
-            raise typer.Exit(code=2) from exc
-    suggestions, parse_ok = parse_suggestions(raw)
-    doc = {
-        "base_url": str(base_url_val),
-        "model": str(model_val),
-        "status": "ok",
-        "parse_ok": parse_ok,
-        "suggestions": suggestions,
-        "raw_chars": len(raw),
-        "bundle_chars": bundle["stats"]["chars"],
-        "raw": raw if not parse_ok else None,
-    }
-    doc = finalize_review(doc, repo, bundle, str(base_url_val), str(model_val),
-                          api_key)
-    out = save_review(report_path, doc)
-    console.print(f"[green]review saved:[/green] {len(suggestions)} suggestions "
-                  f"({'parsed' if parse_ok else 'RAW — model ignored the JSON contract'})"
-                  f" → {out}")
-    console.print(f"[dim]history: {len(load_reviews(report_path))} reviews "
-                  f"({REVIEW_INDEX_FILENAME})[/dim]")
 
 
 @app.command(name="dashboard")

@@ -281,6 +281,54 @@ class DiveReview:
             dive += "\n\nAdditional focus requested by the user:\n" + self.extra_notes
         return base + dive
 
+    def _chat_turn(self, turn: int, force_final: bool) -> dict | None:
+        """One model turn with the 3-attempt transient-failure retry —
+        a 503 while the local model loads must not kill the dive."""
+        result = None
+        for retry in range(3):
+            try:
+                return chat_messages(
+                    self.base_url, self.model, self.api_key,
+                    self.messages,
+                    tools=None if force_final else [READ_TOOL],
+                    timeout=TURN_TIMEOUT,
+                    temperature=self.temperature,
+                    extra_body={"chat_template_kwargs":
+                                {"enable_thinking": False}})
+            except RuntimeError as exc:
+                # transient endpoint trouble (e.g. 503 while the
+                # local model loads): wait and retry the SAME turn
+                self.progress("recovering",
+                              f"turn {turn + 1} failed (retry {retry + 1}/3): {exc}")
+                if retry < 2:
+                    time.sleep(10.0)
+        return result
+
+    def _serve_reads(self, tool_calls: list) -> None:
+        """Answer every tool call: read_file serves the file content
+        (budgeted), anything else gets the unknown-tool redirect."""
+        for call in tool_calls:
+            fn = (call.get("function") or {})
+            if fn.get("name") != "read_file":
+                self.messages.append({"role": "tool",
+                                      "tool_call_id": call.get("id", ""),
+                                      "content": "UNKNOWN TOOL — use read_file"})
+                continue
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            rel = str(args.get("path", ""))
+            content, was_read = execute_read(
+                self.repo, rel, self.read_budget)
+            if was_read:
+                self.read_budget -= len(content)
+                if rel not in self.files_read:
+                    self.files_read.append(rel)
+            self.messages.append({"role": "tool",
+                                  "tool_call_id": call.get("id", ""),
+                                  "content": content})
+
     def run(self, bundle: dict, deadline_s: float = 2400.0) -> dict:
         """Run the loop; returns the review doc (suggestions, raw)."""
         started = time.time()
@@ -307,26 +355,7 @@ class DiveReview:
             if prompt_chars > self.max_prompt_chars:
                 self.messages = _final_json_forced(self.messages)
                 force_final = True
-            result = None
-            for retry in range(3):
-                try:
-                    result = chat_messages(
-                        self.base_url, self.model, self.api_key,
-                        self.messages,
-                        tools=None if force_final else [READ_TOOL],
-                        timeout=TURN_TIMEOUT,
-                        temperature=self.temperature,
-                        extra_body={"chat_template_kwargs":
-                                    {"enable_thinking": False}})
-                    break
-                except RuntimeError as exc:
-                    # transient endpoint trouble (e.g. 503 while the
-                    # local model loads): wait and retry the SAME turn
-                    # — one failed turn must not kill the dive
-                    self.progress("recovering",
-                                  f"turn {turn + 1} failed (retry {retry + 1}/3): {exc}")
-                    if retry < 2:
-                        time.sleep(10.0)
+            result = self._chat_turn(turn, force_final)
             if result is None:
                 self.messages = _final_json_forced(self.messages)
                 force_final = True
@@ -337,27 +366,7 @@ class DiveReview:
             if not result["tool_calls"]:
                 raw = result["content"]
                 break
-            for call in result["tool_calls"]:
-                fn = (call.get("function") or {})
-                if fn.get("name") != "read_file":
-                    self.messages.append({"role": "tool",
-                                          "tool_call_id": call.get("id", ""),
-                                          "content": "UNKNOWN TOOL — use read_file"})
-                    continue
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                rel = str(args.get("path", ""))
-                content, was_read = execute_read(
-                    self.repo, rel, self.read_budget)
-                if was_read:
-                    self.read_budget -= len(content)
-                    if rel not in self.files_read:
-                        self.files_read.append(rel)
-                self.messages.append({"role": "tool",
-                                      "tool_call_id": call.get("id", ""),
-                                      "content": content})
+            self._serve_reads(result["tool_calls"])
             self.progress("exploring", f"turn {turn + 1}: read "
                           f"{len(self.files_read)} files",
                           files_estimate=self.files_estimate)

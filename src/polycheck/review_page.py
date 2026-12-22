@@ -30,6 +30,20 @@ LOCAL_REVIEW_DEFAULTS = {
 }
 
 
+def _review_item(s: dict, verified: bool = False) -> str:
+    """One suggestion's rendered card item — one markup, three call
+    sites used to carry three drifted copies of the same f-string."""
+    prio = _esc(str(s.get("priority", "low"))).lower()
+    ok_chip = ('<span class="chip ok">verified</span>' if verified else "")
+    cls = "rvitem rvok" if verified else "rvitem"
+    return (
+        f'<div class="{cls}">{ok_chip}'
+        f'<span class="chip {prio}">{prio}</span> '
+        f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
+        f'<b>{_esc(str(s.get("title", "")))}</b>'
+        f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>')
+
+
 def _review_history_cards(report_dir: Path, newest_first: bool = True,
                           limit: int | None = None) -> str:
     """Rendered review-history cards, priority-sorted — shared by the
@@ -59,35 +73,15 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
                 f'<div class="dim">validated: {validation.get("confirmed", 0)}'
                 f' confirmed · {validation.get("rejected", 0)} rejected'
                 f' · score {_esc(str((doc.get("review_score") or {}).get("score", "?")))}/100</div>'
-                + "".join(
-                    f'<div class="rvitem rvok">'
-                    f'<span class="chip ok">verified</span>'
-                    f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
-                    f'{_esc(str(s.get("priority", "low")))}</span> '
-                    f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
-                    f'<b>{_esc(str(s.get("title", "")))}</b>'
-                    f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
-                    for s in confirmed)
+                + "".join(_review_item(s, verified=True)
+                          for s in confirmed)
                 + (f'<div class="dim" style="margin-top:8px">unverified '
                    f'({len(uncertain)}) — the validator could not confirm '
                    f'these</div>' if uncertain else "")
-                + "".join(
-                    f'<div class="rvitem">'
-                    f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
-                    f'{_esc(str(s.get("priority", "low")))}</span> '
-                    f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
-                    f'<b>{_esc(str(s.get("title", "")))}</b>'
-                    f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
-                    for s in uncertain))
+                + "".join(_review_item(s) for s in uncertain))
         else:
             items = "".join(
-            f'<div class="rvitem">'
-            f'<span class="chip {_esc(str(s.get("priority", "low"))).lower()}">'
-            f'{_esc(str(s.get("priority", "low")))}</span> '
-            f'<span class="rcat">{_esc(str(s.get("category", "")))}</span> '
-            f'<b>{_esc(str(s.get("title", "")))}</b>'
-            f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>'
-            for s in suggestions[:12])
+                _review_item(s) for s in suggestions[:12])
         if not items and doc.get("raw"):
             items = ('<div class="rvitem dim">model output could not be '
                      'parsed as JSON — raw text kept below</div>'

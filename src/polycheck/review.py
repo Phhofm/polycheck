@@ -381,18 +381,10 @@ def check_citations(suggestions: list[dict],
     return suggestions
 
 
-def validate_with_llm(base_url: str, model: str, api_key: str,
-                      suggestions: list[dict], repo: Path,
-                      timeout: float = 300.0) -> tuple[list[dict], dict]:
-    """Stage 2 (RepoAudit-style): a second, short LLM pass checks each
-    suggestion against the cited file's real content. Returns
-    (suggestions, stats); verified suggestions carry ``verified: True``
-    and a one-line reason, rejected ones are DROPPED, uncertain ones
-    stay with ``verified: None``. If the validation call itself fails,
-    every suggestion stays with verified None — the review degrades
-    honestly instead of losing its findings."""
-    from .llm import chat_messages
-
+def _cited_context(repo: Path, suggestions: list[dict]) -> str:
+    """The cited files' real content for the verification judge: paths
+    harvested from each suggestion's evidence/detail text, first 8
+    files, first 4000 chars each."""
     cited_paths: list[str] = []
     for s in suggestions:
         hay = " ".join([str(s.get("evidence") or ""),
@@ -408,33 +400,13 @@ def validate_with_llm(base_url: str, model: str, api_key: str,
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         context_parts.append(f"--- {rel} ---\n{text[:4000]}")
-    context = "\n\n".join(context_parts) or "(cited files not readable)"
-    system = (
-        "You are a verification judge. For each suggestion below, check "
-        "whether the cited file's actual content supports the claim. "
-        "Reply ONLY with JSON: "
-        '[{"index": 0, "verdict": "confirmed|rejected|uncertain", '
-        '"reason": "one line"}]. Reject suggestions whose cited file does '
-        "not exist, whose claim contradicts the code, or that report "
-        "something a linter already covers.")
-    user = ("SUGGESTIONS:\n"
-            + json.dumps(suggestions, ensure_ascii=False, indent=1)
-            + "\n\nCITED FILE CONTENT:\n" + context)
-    try:
-        result = chat_messages(base_url, model, api_key,
-                               [{"role": "system", "content": system},
-                                {"role": "user", "content": user}],
-                               timeout=timeout, temperature=0.0)
-        verdicts = json.loads(result["content"].strip()
-                              .removeprefix("```json").removesuffix("```")
-                              .strip())
-        by_index = {int(v.get("index", -1)): v for v in verdicts
-                    if isinstance(v, dict)}
-    except (RuntimeError, json.JSONDecodeError, ValueError, TypeError):
-        for s in suggestions:
-            s["verified"] = None
-        return suggestions, {"validated": False, "confirmed": 0,
-                             "rejected": 0, "uncertain": len(suggestions)}
+    return "\n\n".join(context_parts) or "(cited files not readable)"
+
+
+def _apply_verdicts(suggestions: list[dict],
+                    by_index: dict) -> tuple[list[dict], dict]:
+    """Merge the judge's verdicts into the suggestions: rejected ones
+    are DROPPED, confirmed carry verified True, uncertain stay None."""
     kept: list[dict] = []
     confirmed = rejected = uncertain = 0
     for i, s in enumerate(suggestions):
@@ -454,6 +426,47 @@ def validate_with_llm(base_url: str, model: str, api_key: str,
         kept.append(s)
     return kept, {"validated": True, "confirmed": confirmed,
                   "rejected": rejected, "uncertain": uncertain}
+
+
+def validate_with_llm(base_url: str, model: str, api_key: str,
+                      suggestions: list[dict], repo: Path,
+                      timeout: float = 300.0) -> tuple[list[dict], dict]:
+    """Stage 2 (RepoAudit-style): a second, short LLM pass checks each
+    suggestion against the cited file's real content. Returns
+    (suggestions, stats); verified suggestions carry ``verified: True``
+    and a one-line reason, rejected ones are DROPPED, uncertain ones
+    stay with ``verified: None``. If the validation call itself fails,
+    every suggestion stays with verified None — the review degrades
+    honestly instead of losing its findings."""
+    from .llm import chat_messages
+
+    system = (
+        "You are a verification judge. For each suggestion below, check "
+        "whether the cited file's actual content supports the claim. "
+        "Reply ONLY with JSON: "
+        '[{"index": 0, "verdict": "confirmed|rejected|uncertain", '
+        '"reason": "one line"}]. Reject suggestions whose cited file does '
+        "not exist, whose claim contradicts the code, or that report "
+        "something a linter already covers.")
+    user = ("SUGGESTIONS:\n"
+            + json.dumps(suggestions, ensure_ascii=False, indent=1)
+            + "\n\nCITED FILE CONTENT:\n" + _cited_context(repo, suggestions))
+    try:
+        result = chat_messages(base_url, model, api_key,
+                               [{"role": "system", "content": system},
+                                {"role": "user", "content": user}],
+                               timeout=timeout, temperature=0.0)
+        verdicts = json.loads(result["content"].strip()
+                              .removeprefix("```json").removesuffix("```")
+                              .strip())
+        by_index = {int(v.get("index", -1)): v for v in verdicts
+                    if isinstance(v, dict)}
+    except (RuntimeError, json.JSONDecodeError, ValueError, TypeError):
+        for s in suggestions:
+            s["verified"] = None
+        return suggestions, {"validated": False, "confirmed": 0,
+                             "rejected": 0, "uncertain": len(suggestions)}
+    return _apply_verdicts(suggestions, by_index)
 
 
 def review_score(suggestions: list[dict]) -> dict:

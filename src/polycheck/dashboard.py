@@ -534,6 +534,39 @@ def _runtime_url_card(run_enabled: bool, project: str, url: str) -> str:
         'Save</button> <span id="rturlstatus" class="dim"></span></div>')
 
 
+def _runtime_scan_cards(report_dir: Path) -> list[str]:
+    """One card per runtime scan, newest first, plus the results of full
+    static scans that ran runtime tools as part of them (deep profile on
+    web repos) — no duplicate card for a scan already shown."""
+    report_dir = Path(report_dir)
+    index = load_runtime_index(report_dir)
+    cards: list[str] = []
+
+    def _card_for(entry: dict) -> str | None:
+        snap_file = report_dir / entry.get("file", "")
+        try:
+            snap = json.loads(snap_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return None
+        return _runtime_scan_card(entry, snap)
+
+    for entry in reversed(index):
+        card = _card_for(entry)
+        if card is not None:
+            cards.append(card)
+    shown_ts = {e.get("ts") for e in index}
+    for entry in reversed(load_index(report_dir)):
+        if entry.get("ts") in shown_ts:
+            continue
+        if not any(t.get("name") in RUNTIME_TOOLS
+                   for t in (entry.get("tools") or [])):
+            continue
+        card = _card_for(entry)
+        if card is not None:
+            cards.append(card)
+    return cards
+
+
 def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
     """The Runtime lane view (runtime.html): the runtime tools (Run
     buttons in serve mode, System card) plus one card per runtime scan
@@ -542,30 +575,7 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
     dashboard's data; this page is where they live."""
     report_dir = Path(report_dir)
     run_enabled = rescan_possible(report_dir)
-    index = load_runtime_index(report_dir)
-    cards: list[str] = []
-    for entry in reversed(index):
-        snap_file = report_dir / entry.get("file", "")
-        try:
-            snap = json.loads(snap_file.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        cards.append(_runtime_scan_card(entry, snap))
-    # full scans that ran runtime tools as part of a static scan keep
-    # their runtime results visible here too (deep profile on web repos)
-    shown_ts = {e.get("ts") for e in index}
-    for entry in reversed(load_index(report_dir)):
-        if entry.get("ts") in shown_ts:
-            continue
-        if not any(t.get("name") in RUNTIME_TOOLS
-                   for t in (entry.get("tools") or [])):
-            continue
-        snap_file = report_dir / entry.get("file", "")
-        try:
-            snap = json.loads(snap_file.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        cards.append(_runtime_scan_card(entry, snap))
+    cards = _runtime_scan_cards(report_dir)
     tools_section = _runtime_html(_latest_static_runtime_rows(report_dir),
                                   run_enabled, report_dir=report_dir)
     if not tools_section:
@@ -694,6 +704,45 @@ def _latest_static_runtime_rows(report_dir: Path) -> list[dict]:
             if t.get("name") in RUNTIME_TOOLS]
 
 
+def _runtime_html_rows(tools: list[dict], report_dir) -> list[dict]:
+    """Runtime-analyzer rows from the latest static snapshot, merged with
+    the runtime lane's own last state so the Run buttons and summaries
+    survive a static-only latest snapshot."""
+    rows = [t for t in tools if t.get("name") in RUNTIME_TOOLS]
+    if report_dir is None:
+        return rows
+    seen = {t.get("name") for t in rows}
+    runtime_index = load_runtime_index(report_dir)
+    if not runtime_index:
+        return rows
+    snap_file = report_dir / runtime_index[-1].get("file", "")
+    try:
+        snap = json.loads(snap_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return rows
+    for t in snap.get("tools") or []:
+        if t.get("name") in RUNTIME_TOOLS and t.get("name") not in seen:
+            rows.append(t)
+            seen.add(t.get("name"))
+    return rows
+
+
+def _runtime_tool_card(t: dict, run_enabled: bool) -> str:
+    """One runtime analyzer's card: label, last result summary, and
+    (serve mode) a Run button."""
+    summary = _runtime_card_summary(t["name"], t.get("metrics"))
+    summary_html = f'<div class="rtsum">{_esc(summary)}</div>' if summary else ""
+    btn = (f'<button type="button" class="runtime-run" '
+           f'data-tool="{_esc(t["name"])}" '
+           f'id="runruntime-{_esc(t["name"])}">Run</button>'
+           if run_enabled else "")
+    return (
+        f'<div class="rtcard"><b>{_esc(_RUNTIME_LABELS.get(t["name"], t["name"]))}</b> '
+        f'<span class="dim">{_esc(t.get("status", ""))} · '
+        f'{t.get("findings", 0)} findings</span>'
+        f'{summary_html}{btn}</div>')
+
+
 def _runtime_html(tools: list[dict], run_enabled: bool, report_dir=None) -> str:
     """The Runtime section: cards for the runtime analyzers the scan
     ran, each with the last result summary and (serve mode) a Run
@@ -701,36 +750,10 @@ def _runtime_html(tools: list[dict], run_enabled: bool, report_dir=None) -> str:
     state merges in here so the Run buttons and summaries survive a
     static-only latest snapshot. A repo whose scans never included a
     runtime tool sees nothing — no dead UI on static repos."""
-    rows = [t for t in tools if t.get("name") in RUNTIME_TOOLS]
-    if report_dir is not None:
-        seen = {t.get("name") for t in rows}
-        runtime_index = load_runtime_index(report_dir)
-        if runtime_index:
-            snap_file = report_dir / runtime_index[-1].get("file", "")
-            try:
-                snap = json.loads(snap_file.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                snap = {}
-            for t in snap.get("tools") or []:
-                if t.get("name") in RUNTIME_TOOLS and t.get("name") not in seen:
-                    rows.append(t)
-                    seen.add(t.get("name"))
+    rows = _runtime_html_rows(tools, report_dir)
     if not rows:
         return ""
-    cards = []
-    for t in rows:
-        summary = _runtime_card_summary(t["name"], t.get("metrics"))
-        summary_html = f'<div class="rtsum">{_esc(summary)}</div>' if summary else ""
-        btn = (f'<button type="button" class="runtime-run" '
-               f'data-tool="{_esc(t["name"])}" '
-               f'id="runruntime-{_esc(t["name"])}">Run</button>'
-               if run_enabled else "")
-        cards.append(
-            f'<div class="rtcard"><b>{_esc(_RUNTIME_LABELS.get(t["name"], t["name"]))}</b> '
-            f'<span class="dim">{_esc(t.get("status", ""))} · '
-            f'{t.get("findings", 0)} findings</span>'
-            f'{summary_html}{btn}</div>'
-        )
+    cards = [_runtime_tool_card(t, run_enabled) for t in rows]
     return (
         '<div class="runtime"><h2>Runtime</h2>'
         + "".join(cards)

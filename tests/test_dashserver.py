@@ -699,7 +699,7 @@ def test_run_runtime_all_runs_every_runtime_tool(tmp_path: Path):
          "prev_total": 0, "loc": None, "score": None, "grade": None,
          "profile": "default", "repo": "therepo",
          "file": "history/1.json", "ts_display": "x"}]), encoding="utf-8")
-    (tmp_path / "thererepo" if False else tmp_path / "therepo").mkdir()
+    (tmp_path / "therepo").mkdir()
     argvs: list[list[str]] = []
 
     def build(repo, name, profile, tool=None):
