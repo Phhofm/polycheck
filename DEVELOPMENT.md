@@ -262,11 +262,27 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
 (push after Phase 3+4 batches, still no tag/publish).
 
 ### Next in this run (autonomous)
-- Phase 3 — LLM review on polycheck itself via OPENROUTER (qwen4-
-   35b-a3b remote; dive or bundle, verify findings before fixing).
-- Phase 4 — deep self-scan + triage/fix iterations toward A-range;
-   baseline the LOW tail, fix real CRIT/HIGH/MEDIUM, the 8 pre-
-   existing mypy errors, then push and update this log.
+3. ~~Phase 3~~ SHIPPED (2026-12-22 late): OpenRouter bundle review
+   (qwen/qwen4-35b-a3b, 12 suggestions, validation 3/0/9) — 4 verified
+   + fixed test-first: dashboard truncation notice (D1), adapter-count
+   consistency test vs the registry, public renames for cross-module
+   private imports, diff-surface help disambiguation. The 5 structural
+   suggestions (seed-per-adapter, dashboard web/ split, base.py
+   policy extraction, suppress command, app consolidation) + 3 feature
+   ideas (docs layout, metrics ratchet, fixable pipeline) are recorded
+   as backlog, deliberately not auto-fixed.
+4. Phase 4 IN PROGRESS: deep self-scan 2026-12-22 17:58 (21 tools, 0
+   failed, 4315 findings, score 84/B): 16 HIGH ALL triaged real and
+   FIXED (axe select-name in our own generated dashboards — product
+   UI must pass its own a11y tool; S1192 x8 literals to constants;
+   S3776 x7 complexity functions phase-extracted; S5797 dead test
+   ternary). MEDIUMs: sonarless 6 fixed (S1244 float asserts →
+   pytest.approx, S3358 nested ternaries), markdownlint 16 fixed
+   live-verified with markdownlint-cli2. Remaining: scb-check 105
+   (dup 55 + erosion 50 — the pre-refactor snapshot; fresh scan will
+   re-measure), lighthouse 6 (dashboard UX), then the LOW tail
+   baseline. mypy is CLEAN on the whole repo now (the 8 pre-existing
+   test-file errors fixed — gate table honest again). Suite 661.
 
 --- (the original handoff plan follows; Phases 1+2 shipped above) ---
 
