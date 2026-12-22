@@ -124,3 +124,28 @@ def test_concentration_hints_reach_cli_and_markdown(tmp_path: Path, monkeypatch)
         .read_text(encoding="utf-8")
     assert "### Concentration hints" in report
     assert "android" in report
+
+
+def _gitleaks_finding(path: str):
+    from polycheck.finding import Severity
+
+    return make_finding("generic-api-key", file=path, tool="gitleaks",
+                        severity=Severity.CRITICAL)
+
+
+def test_gitleaks_hint_for_test_fixture_clusters(tmp_path: Path):
+    """Field case (ionic-vue, 2026-12-22): gitleaks CRITICALs clustered
+    in committed *.spec.ts test files — fake secrets in fixtures. The
+    repo-side allowlist is a .gitleaksignore paths entry; the hint
+    names it. Test clusters are NOT the build-tree case (they are
+    tracked, small) so this hint has its own tighter floor."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    findings = [_gitleaks_finding(f"src/x{i}.spec.ts") for i in range(12)]
+    hints = concentration_hints(findings, tmp_path)
+    assert any(".gitleaksignore" in h and "spec.ts" in h for h in hints), hints
+
+
+def test_no_gitleaks_hint_when_findings_spread_over_src(tmp_path: Path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    findings = [_gitleaks_finding(f"src/m{i}.ts") for i in range(12)]
+    assert concentration_hints(findings, tmp_path) == []

@@ -13,6 +13,7 @@ legitimately concentrated in ``src/`` must stay quiet.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -78,6 +79,30 @@ def _build_share_hint(tool: str, counter: Counter, total: int) -> str | None:
     )
 
 
+_TEST_FILE_RE = re.compile(
+    r"(^|/)(test|tests|spec|specs|fixtures|__tests__)(/|\.|_|-)"
+    r"|\.(spec|test)\.(ts|tsx|js|jsx|mjs|cjs|py)$",
+)
+
+
+def _test_share_hint(tool: str, counter: Counter, total: int) -> str | None:
+    """The test-fixture hint: findings concentrated in committed test
+    files (field case: gitleaks CRITICALs on fake secrets in *.spec.ts
+    fixtures — the repo-side allowlist is a .gitleaksignore paths
+    entry). CRITICAL clusters are small, so the floor is tight (10)."""
+    if tool != "gitleaks" or total < 10:
+        return None
+    match = {p: n for p, n in counter.items() if _TEST_FILE_RE.search(p)}
+    if sum(match.values()) / total < _MIN_SHARE:
+        return None
+    example = Counter(match).most_common(1)[0][0]
+    return (
+        f"gitleaks: {round(100 * sum(match.values()) / total)}% of "
+        f"{total} findings sit in test files (e.g. {example}) — likely "
+        "fixture strings; a paths entry in .gitleaksignore allowlists "
+        "them repo-side")
+
+
 def concentration_hints(findings: list, repo: Path) -> list[str]:
     """Hints for tools whose findings concentrate in unscannable trees."""
     by_tool = _counts_by_tool(findings)
@@ -86,6 +111,10 @@ def concentration_hints(findings: list, repo: Path) -> list[str]:
     hints: list[str] = []
     for tool, counter in sorted(by_tool.items()):
         total = sum(counter.values())
+        hint = _test_share_hint(tool, counter, total)
+        if hint:
+            hints.append(hint)
+            continue
         if total < _MIN_COUNT:
             continue
         hint = (_ignored_share_hint(tool, counter, total, ignored)
