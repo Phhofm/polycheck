@@ -2182,3 +2182,25 @@ _fmt_duration renders s → m:ss → h:mm:ss → d h:mm in the history rows
 and the stateline ("took 4:12"); live views format client-side via a
 shared fmtElapsed JS (dashboard scanlive panel + hub progress row).
 606 tests green.
+
+## Field test: ionic-vue (2026-12-22) — findings from the first production scan
+
+First production-repo scan (default profile) paid off immediately:
+
+- cspell flooded 81,413 findings: ~75k from BUILD ARTIFACTS (minified
+  bundles under client/android + client/ios public/, H5P content),
+  ~6k from German prose/code. Fix lives in the REPO, not polycheck:
+  cspell.json with imported @cspell/dict-de-de (npm i -D; cspell-cli
+  does NOT bundle a German dictionary — verified empirically) +
+  ignorePaths for the build dirs + 38 curated product/team words.
+  Result: cspell 81,413 → 1,163 (-98.6 %), whole scan 84,475 → 4,227,
+  wall time 177 s (first entry with recorded elapsed_sec).
+- Second field finding: eslint errors instantly with an EMPTY message
+  in the report — repo has a legacy .eslintrc.cjs and NO local eslint
+  (npx resolves eslint v10, which removed legacy-config support).
+  Improvement candidate for the adapter: carry a short error hint
+  into the report's tool message (it has the stderr in the raised
+  RuntimeError but the report shows "").
+
+Backlog candidates from the field: cspell adapter could hint at
+config when findings explode with no cspell.json present.
