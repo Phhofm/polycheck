@@ -995,3 +995,18 @@ def test_runtime_delta_compares_against_previous_runtime_scan(tmp_path: Path):
         f"runtime delta must compare against the previous runtime scan, "
         f"got new={second['new']} (compared against the static index)")
     assert second["fixed"] == 0
+
+
+def test_projects_index_carries_the_system_card(tmp_path: Path):
+    """The projects hub is the serve-mode entry page — the System card
+    (resources, model, SonarQube readiness) belongs here too, and its
+    JS degrades honestly on a static open."""
+    from polycheck.dashboard import generate_projects_index
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")
+    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    assert 'id="syscard"' in html
+    assert "refreshSystem" in html
+    assert ".syscard{" in html  # the system CSS travels with the card

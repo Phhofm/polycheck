@@ -327,7 +327,12 @@ function refreshSystem() {
           ? 'sonarless binary missing (deep scans skip it)'
           : 'Docker not running — deep sonarless scans will skip');
     }
-  }).catch(function() {});
+  }).catch(function() {
+    var model = document.getElementById('sysmodel');
+    if (model) model.textContent = 'no server — static page';
+    var sq = document.getElementById('ssq');
+    if (sq) sq.textContent = 'unknown (no server)';
+  });
 }
 function modelAction(action, btn) {
   btn.disabled = true;
@@ -1332,12 +1337,14 @@ def generate_projects_index(root: Path) -> Path | None:
   .nsmactions button{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
     font-family:var(--sans);font-size:12px;padding:7px 14px;cursor:pointer}}
   #nsmcancel{{background:none;border:1px solid var(--line);color:var(--muted)}}
+{_SYSTEM_CSS}
 </style>
 </head>
 <body>
 <div class="wrap">
 <div class="wordmark">polycheck</div>
 <div class="sub">projects with scan history — open a project dashboard</div>
+{_SYSCARD_HTML}
 <div class="newscan">
   <div class="nstitle">New scan</div>
   <form id="nsform">
@@ -1520,6 +1527,9 @@ def generate_projects_index(root: Path) -> Path | None:
     }});
   }});
 }})();
+</script>
+<script>
+{_SYSTEM_JS}
 </script>
 </body>
 </html>
