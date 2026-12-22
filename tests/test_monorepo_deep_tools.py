@@ -138,6 +138,63 @@ def test_axe_runs_each_web_package(tmp_path: Path, monkeypatch):
     assert [f.rule for f in findings] == ["button-name"]
 
 
+def test_lighthouse_partial_failure_keeps_good_packages(tmp_path, monkeypatch):
+    """One broken package must not discard the other packages' results:
+    the good package's findings survive, the failure becomes its own
+    named finding (D1: a failed audit never reads as clean); only when
+    EVERY package fails does the run raise."""
+    repo = _ionic_like(tmp_path)
+    bad = repo / "landingpage"
+    bad.mkdir()
+    (bad / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    fixture = json.loads(
+        (Path(__file__).parent / "resources" / "lighthouse-fixture.json")
+        .read_text(encoding="utf-8"))
+    calls: list[Path | None] = []
+
+    def fake_run(argv, **kwargs):
+        cwd = kwargs.get("cwd")
+        calls.append(cwd)
+        if cwd == repo / "landingpage":
+            return subprocess.CompletedProcess(argv, 1, "", "Runtime error")
+        out = next(a for a in argv if a.startswith("--output-path="))
+        Path(out.split("=", 1)[1]).write_text(
+            json.dumps(fixture), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(lighthouse.subprocess, "run", fake_run)
+    findings = LighthouseTool().run(repo)
+
+    assert len(calls) == 2
+    real = [f for f in findings if f.rule != "lighthouse-runtime-error"]
+    assert real, "the good package's findings must survive"
+    errors = [f for f in findings if f.rule == "lighthouse-runtime-error"]
+    assert len(errors) == 1 and "landingpage" in errors[0].message
+
+
+def test_axe_partial_failure_keeps_good_packages(tmp_path, monkeypatch):
+    repo = _ionic_like(tmp_path)
+    bad = repo / "landingpage"
+    bad.mkdir()
+    (bad / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+
+    def fake_run(argv, **kwargs):
+        if kwargs.get("cwd") == repo / "landingpage":
+            return subprocess.CompletedProcess(argv, 1, "", "driver crashed")
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps(_AXE_PAYLOAD), "")
+
+    monkeypatch.setattr(axe_core.subprocess, "run", fake_run)
+    findings = __import__(
+        "polycheck.tools.axe_core", fromlist=["AxeCoreTool"]
+    ).AxeCoreTool().run(repo)
+
+    assert [f.rule for f in findings if f.rule != "axe-core-runtime-error"] \
+        == ["button-name"]
+    errors = [f for f in findings if f.rule == "axe-core-runtime-error"]
+    assert len(errors) == 1 and "landingpage" in errors[0].message
+
+
 def test_runtime_url_config_runs_once_not_per_package(
         tmp_path: Path, monkeypatch):
     """An explicitly configured URL names the app to audit: one run, not
@@ -162,6 +219,27 @@ def test_runtime_url_config_runs_once_not_per_package(
         repo)
 
     assert len(calls) == 1, "configured URL audits one target, not N copies"
+
+
+def test_web_app_packages_skips_nested_packages(tmp_path: Path):
+    """Capacitor-style repos carry copies of the built app inside
+    android/ and ios/ plus subpage dirs (public/privacy) — auditing
+    each copy duplicates the real package's findings and multiplies a
+    HEAVY run. Only the top-most package per tree counts (the sonarless
+    adapter excludes android/ios build outputs for the same reason)."""
+    repo = _ionic_like(tmp_path)
+    landing = repo / "landingpage"
+    landing.mkdir()
+    (landing / "package.json").write_text(
+        json.dumps({"scripts": {"dev": "astro dev"}}), encoding="utf-8")
+    (landing / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    for nested in ("client/public/privacy",
+                   "client/android/app/src/main/assets/public",
+                   "client/ios/App/App/public"):
+        d = repo / nested
+        d.mkdir(parents=True)
+        (d / "index.html").write_text("<h1>copy</h1>", encoding="utf-8")
+    assert web_app_packages(repo) == [Path("client"), Path("landingpage")]
 
 
 # --- serving the built app (runtime URL workflow) -------------------------

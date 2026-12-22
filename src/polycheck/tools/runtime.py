@@ -16,6 +16,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .base import discover_subpackages
+
 _WEB_SCRIPT_KEYS = ("serve", "build", "start", "dev")
 
 
@@ -42,14 +44,23 @@ def web_app_packages(repo: Path) -> list[Path]:
     for the runtime adapters in a monorepo: lighthouse/axe-core audit
     each package's own surface, not only the repo root's. Uses the same
     pruned walk as the manifest-anchored adapters (node_modules/dist
-    never count)."""
-    from .base import discover_subpackages
-
-    return [
+    never count). Nested packages are dropped: Capacitor-style repos
+    copy the built app into android/ and ios/ and ship subpage dirs
+    (public/privacy) — auditing each copy duplicates the top-most
+    package's findings and multiplies a HEAVY run (the sonarless
+    adapter excludes android/ios build outputs for the same reason)."""
+    found = [
         sub for sub in discover_subpackages(repo, ("package.json",
                                                    "index.html"))
         if is_web_app(repo / sub)
     ]
+    dropped = {
+        sub for sub in found
+        if any(other != sub
+               and str(sub).startswith(str(other).rstrip("/") + "/")
+               for other in found)
+    }
+    return [sub for sub in found if sub not in dropped]
 
 
 def built_app_dir(pkg: Path) -> Path | None:

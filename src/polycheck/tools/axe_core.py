@@ -87,15 +87,40 @@ class AxeCoreTool(Tool):
                 if shutdown:
                     shutdown()
         findings: list[Finding] = []
-        for sub in web_app_packages(repo):
+        errors: list[str] = []
+        packages = web_app_packages(repo)
+        for sub in packages:
             pkg = repo / sub
             url, shutdown = resolve_runtime_target(pkg, cfg)
             try:
                 findings.extend(self._run_url(pkg, url))
+            except Exception as exc:  # noqa: BLE001 — partial failure:
+                # one broken package must not discard the others' results;
+                # the failure becomes its own named finding (D1: a failed
+                # audit never reads as clean). All-failed raises below.
+                errors.append(f"{sub}: {exc}")
             finally:
                 if shutdown:
                     shutdown()
+        if errors and len(errors) == len(packages):
+            raise RuntimeError("; ".join(errors))
+        findings.extend(self._error_finding(e) for e in errors)
         return findings
+
+    def _error_finding(self, error: str) -> Finding:
+        return Finding(
+            tool=self.name,
+            rule="axe-core-runtime-error",
+            severity=Severity.MEDIUM,
+            category=self.category,
+            message=f"axe-core could not audit {error}",
+            file=error.split(":")[0] + "/",
+            line=0,
+            column=0,
+            fixable=False,
+            fix_command=None,
+            doc_url=None,
+        )
 
     def _run_url(self, cwd: Path, url: str) -> list[Finding]:
         argv = [
