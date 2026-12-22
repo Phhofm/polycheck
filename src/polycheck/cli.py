@@ -190,7 +190,8 @@ def run(
 
     written = _write_reports(cfg, repo, findings, results, coverage=coverage)
     _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
-                            profile_spec, elapsed_sec=scan_elapsed)
+                            profile_spec, elapsed_sec=scan_elapsed,
+                            planned_tools=tool)
     _print_summary(results, findings, written)
     _print_diagnostics(results, coverage, repo, tool, profile_spec, findings=findings)
 
@@ -256,7 +257,8 @@ def _print_diagnostics(results, coverage, repo, tool, profile_spec,
 
 
 def _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
-                            profile_spec, elapsed_sec=None):
+                            profile_spec, elapsed_sec=None,
+                            planned_tools=None):
     """History snapshot + static dashboard after every run — never breaks
     the scan over cosmetics (a dashboard failure prints a dim note)."""
     try:
@@ -270,7 +272,13 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
             repo=repo.name,
             repo_path=str(repo),
             elapsed_sec=elapsed_sec,
+            planned_tools=planned_tools,
         )
+        if entry is None:
+            console.print(
+                "[dim]nothing ran (no applicable tools) — no snapshot "
+                "written[/dim]")
+            return
         generate_dashboard(report_dir, project=repo.name)
         if entry.get("lane") == "runtime":
             from .dashboard import generate_runtime_page

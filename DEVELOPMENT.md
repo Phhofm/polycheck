@@ -2292,3 +2292,33 @@ severity-help literal duplicated across run/baseline/diff (S1192 —
 consolidated into _SEVERITY_HELP; a direct payoff of the CLI parity
 work). All fixed, proof rescan: mypy 6 → 1 → 0 for those sites,
 S1192 3 → 0.
+
+## Field bug: ghost snapshot from a runtime attempt (2026-12-22, fixed)
+
+The ionic-vue deep rescan (15:13) was followed one minute later by a
+GHOST entry (15:14): 0 tools, 0 findings, fixed=17681 — the runtime
+"Scan" attempt recorded a 0-candidate snapshot into the STATIC lane
+because lane detection looked only at EXECUTED results (empty when
+all planned tools were not-applicable). The findings dashboard then
+showed a fake clean state.
+
+Fixed (test-first, 625 tests green):
+- snapshot_history takes planned_tools (the CLI --tool list) — an
+  all-runtime plan records into the runtime lane even when its tools
+  end up not-applicable.
+- A scan whose plan was EMPTY (zero candidates, no results, no
+  runtime plan) writes NO snapshot and returns None; the CLI prints
+  "nothing ran (no applicable tools)".
+- The polluted ionic history was repaired (ghost entry + snapshot
+  removed; backup at ionic-vue-new-history-backup-20261222).
+
+Second field finding from the same run: the deep profile ran WITHOUT
+its four signature tools — lychee ran, but coverage/lighthouse/
+axe-core were not even in the plan. Root cause: root-only
+applicability checks (coverage: tests/ + tool.pytest at the repo
+root; lighthouse/axe: is_web_app at the root) — the same monorepo
+gap eslint had. ionic's test suite and web app live in client/.
+TOP BACKLOG: monorepo discovery for coverage/lighthouse/axe-core
+(the discover_subpackages pattern), plus the runtime-URL workflow
+(runtime tools need a served app; a static build has no URL — field
+confirmed: "no runtime tool run when i scan with runtime tools").

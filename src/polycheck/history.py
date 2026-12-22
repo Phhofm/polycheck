@@ -98,21 +98,39 @@ def snapshot_history(
     repo: str = "",
     repo_path: str = "",
     elapsed_sec: float | None = None,
-) -> dict:
+    planned_tools: list[str] | None = None,
+) -> dict | None:
     """Append a snapshot + index entry; returns the index entry.
 
     ``elapsed_sec`` is the scan's total wall time, recorded in the
     entry so the dashboard can show how long each scan took.
 
+    ``planned_tools`` is the tool set the run INTENDED to run (the
+    CLI's --tool list) — an all-runtime plan records into the runtime
+    lane even when its tools end up not-applicable, so a runtime
+    attempt can never displace the findings dashboard's history.
+
+    Returns ``None`` (and writes nothing) when the plan was empty —
+    a zero-candidate scan has no data; an empty snapshot would read as
+    a ghost clean scan (field bug: the findings dashboard showed a
+    fake clean state after a runtime attempt whose tools were not
+    applicable).
+
     Lane split: a run whose tools are ALL runtime analyzers
     (RUNTIME_TOOLS — a dashboard runtime "Run" button does exactly
     that) records into runtime-index.json + runtime-history/ so it can
     never displace the static findings dashboard's latest state."""
+    if coverage is not None and not coverage.get("candidates") and not results \
+            and not (planned_tools and all(t in RUNTIME_TOOLS
+                                           for t in planned_tools)):
+        return None
     report_dir = Path(report_dir)
     results = list(results)
     lane = ("runtime"
-            if results and all(r.tool in RUNTIME_TOOLS
-                               for r in results)
+            if (planned_tools and all(t in RUNTIME_TOOLS
+                                      for t in planned_tools))
+            or (results and all(r.tool in RUNTIME_TOOLS
+                                for r in results))
             else "static")
     if lane == "runtime":
         history_dir = report_dir / "runtime-history"

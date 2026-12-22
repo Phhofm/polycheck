@@ -1209,3 +1209,46 @@ def test_dashboard_shows_tool_hints_on_ok_rows(tmp_path: Path):
     generate_dashboard(d, project="proj")
     html = (d / "dashboard.html").read_text(encoding="utf-8")
     assert '<div class="treason">no cspell.json — add one</div>' in html
+
+
+def test_runtime_planned_run_never_pollutes_static_history(tmp_path: Path):
+    """A runtime-button run whose tools ended up not-applicable produced
+    a 0-tool snapshot into the STATIC lane (field bug: the ionic-vue
+    dashboard showed a ghost clean scan). The planned tool set decides
+    the lane — even when nothing ran."""
+    from polycheck.history import (snapshot_history, load_index,
+                                   load_runtime_index)
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")  # real baseline scan
+
+    entry = snapshot_history(
+        d, [], [], {"profile": "deep", "candidates": 0, "ran": 0,
+                    "tools": []},
+        repo="proj", repo_path="src", profile="deep",
+        planned_tools=["lighthouse", "axe-core"])
+
+    assert entry["lane"] == "runtime"
+    assert load_runtime_index(d)[-1]["ts"] == entry["ts"]
+    # the static index is untouched by the runtime attempt
+    assert len(load_index(d)) == 1
+
+
+def test_empty_scan_without_plan_skips_snapshot(tmp_path: Path):
+    """A scan whose plan was EMPTY (zero candidate tools) writes no
+    snapshot at all — an empty findings entry is a ghost, not history."""
+    from polycheck.history import snapshot_history, load_index
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")
+    before = len(load_index(d))
+
+    out = snapshot_history(
+        d, [], [], {"profile": "default", "candidates": 0, "ran": 0,
+                    "tools": []},
+        repo="proj")
+
+    assert out is None
+    assert len(load_index(d)) == before
