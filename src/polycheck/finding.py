@@ -138,3 +138,27 @@ def fingerprint(tool: str, rule: str, file: str | None, line: int | None, column
     first constructing a full ``Finding``.
     """
     return f"{tool}|{rule}|{file or ''}|{line or 0}|{column or 0}"
+
+
+def npm_audit_group_key(message: str) -> tuple[str, str]:
+    """(package, range) from an npm-audit message like
+    "tar <=8.0.1: advisory GHSA-..." — the one parse for the markdown
+    table and the dashboard's grouped view."""
+    pkg = message.split(" ", 1)[0]
+    rest = message.split(" ", 1)[1] if " " in message else ""
+    rng = rest.split(": ", 1)[0]
+    return pkg, rng
+
+
+def group_npm_audit(findings: list[Finding]) -> dict[tuple[str, str],
+                                                        list[Finding]]:
+    """npm-audit advisories grouped by package+range — one source for
+    the markdown table and the dashboard's grouped view (a 500-row
+    audit flood reads as ~10 package groups; field case: ionic-vue's
+    per-GHSA × per-subproject advisory list)."""
+    groups: dict[tuple[str, str], list[Finding]] = {}
+    for f in findings:
+        if f.tool != "npm-audit":
+            continue
+        groups.setdefault(npm_audit_group_key(f.message), []).append(f)
+    return groups

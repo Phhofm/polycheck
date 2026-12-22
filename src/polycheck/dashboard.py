@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .finding import npm_audit_group_key
 from .history import (
     RUNTIME_TOOLS,
     STATE_RESCAN_CLEAN,
@@ -127,6 +128,35 @@ def _findings_rows(snapshot: dict, cap: int = 600) -> list[dict]:
     rest = [f for f in snapshot["findings"] if f["severity"] not in ("CRITICAL", "HIGH")]
     rest.sort(key=lambda f: (SEV_ORDER.get(f["severity"], 9), f["tool"], f["file"] or ""))
     return (rows + rest)[:cap]
+
+
+def _dependency_groups_html(snapshot: dict) -> str:
+    """The grouped dependency view (the markdown report has it too):
+    npm-audit advisories by package+range with advisory count, worst
+    severity, and the fix command — a 500-row flood reads as ~10 rows
+    instead of burying the findings table."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for row in snapshot.get("findings", []):
+        if row.get("tool") != "npm-audit":
+            continue
+        groups.setdefault(npm_audit_group_key(row.get("message", "")),
+                          []).append(row)
+    if not groups:
+        return ""
+    rows = []
+    for (pkg, rng), group in sorted(groups.items()):
+        max_sev = max((g["severity"] for g in group), key=SEV_ORDER.get)
+        fix = next((r["fix_command"] for r in group if r.get("fix_command")),
+                   "manual — no automatic fix available")
+        rows.append(
+            f"<tr><td>{_esc(pkg)}</td><td>{_esc(rng)}</td>"
+            f"<td>{len(group)}</td><td>{max_sev}</td><td>{_esc(fix)}</td></tr>")
+    return (
+        '<div id="depgroups"><h2>Dependency vulnerabilities '
+        '(npm-audit, grouped)</h2><table class="deptable">'
+        "<tr><th>package</th><th>range</th><th>advisories</th>"
+        "<th>worst</th><th>fix</th></tr>"
+        + "".join(rows) + "</table></div>")
 
 
 def _truncation_note(snapshot: dict, cap: int = 600) -> str:
@@ -301,6 +331,7 @@ def _dashboard_ctx(
         "triage_prompt": _triage_prompt(report_abs),
         "finding_rows": _finding_rows_html(rows),
         "findings_note": _truncation_note(snap),
+        "depgroups": _dependency_groups_html(snap),
         "tool_rows": _tool_rows_html(tools),
         "data": data,
     })
@@ -973,6 +1004,7 @@ def _dashboard_doc(ctx: dict) -> str:
     filter_chips = ctx["filter_chips"]
     finding_rows = ctx["finding_rows"]
     findings_note = ctx["findings_note"]
+    depgroups = ctx["depgroups"]
     triage_prompt = ctx["triage_prompt"]
     report_abs = ctx["report_abs"]
     data = ctx["data"]
@@ -1198,6 +1230,7 @@ def _dashboard_doc(ctx: dict) -> str:
   {frags["run_log"]}
 </div>
 <div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
+{depgroups}
 <div class="filters">{filter_chips}</div>
 <table id="ftable">
   <tr><th>sev</th><th>tool · rule</th><th>location</th><th>message</th></tr>

@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from ..diagnostics import concentration_hints
-from ..finding import Category, Severity
+from ..finding import Category, Severity, group_npm_audit
 from ..runner import ToolResult
 
 # Severity → emoji + label, used in the summary table.
@@ -224,15 +224,7 @@ def _dependency_section(findings: list) -> list[str]:
     """npm-audit advisories grouped by package+range — a 500-row audit
     flood reads as ~10 package rows with the fix command each (field
     case: ionic-vue's per-GHSA × per-subproject advisory list)."""
-    groups: dict[tuple[str, str], list] = {}
-    for f in findings:
-        if f.tool != "npm-audit":
-            continue
-        msg = f.message
-        pkg = msg.split(" ", 1)[0]
-        rest = msg.split(" ", 1)[1] if " " in msg else ""
-        rng = rest.split(": ", 1)[0]
-        groups.setdefault((pkg, rng), []).append(f)
+    groups = group_npm_audit(findings)
     if not groups:
         return []
     lines = [

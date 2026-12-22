@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import make_finding
 
 from polycheck.dashboard import (
     _triage_prompt,
@@ -1399,3 +1401,33 @@ def test_findings_dashboard_carries_no_review_page_css(tmp_path: Path):
                  "#rvrun", "#rvload"):
         assert dead not in css, f"dead review css: {dead}"
     assert ".rvitem" in css  # the teaser's items stay
+
+
+def test_dashboard_groups_the_npm_audit_flood(tmp_path: Path):
+    """The markdown report groups npm-audit advisories by package+range
+    (a 500-row flood reads as ~10 groups) — the findings dashboard gets
+    the same grouped section, once, with the fix command."""
+    from polycheck.dashboard import generate_dashboard
+
+    findings = [
+        Finding(
+            tool="npm-audit", rule=f"GHSA-{i}", severity=Severity.CRITICAL,
+            category=Category.SECURITY,
+            message=f"tar <=8.0.1: advisory GHSA-{i}", file="tar", line=0,
+            column=0, fixable=True,
+            fix_command="npm install tar@latest", doc_url=None)
+        for i in range(10)
+    ] + [make_finding(f"GHSA-9{i}", tool="npm-audit", file="vite",
+                      severity=Severity.HIGH,
+                      message=f"vite 8.3.0 - 8.3.6: advisory GHSA-9{i}")
+         for i in range(2)]
+    project = tmp_path / "proj"
+    snapshot_history(project, findings, [_fake_result("npm-audit")],
+                     None, "default", repo="web", repo_path=str(tmp_path))
+    html = generate_dashboard(project, project="proj").read_text(
+        encoding="utf-8")
+    assert "Dependency vulnerabilities" in html
+    # the group section appears once, not per advisory
+    assert html.count("Dependency vulnerabilities") == 1
+    # grouped rows carry the package and its advisory count
+    assert re.search(r"tar.*\b10\b", html) or ">tar<" in html
