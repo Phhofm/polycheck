@@ -10,6 +10,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from ..diagnostics import concentration_hints
 from ..finding import Category, Severity
 from ..runner import ToolResult
 
@@ -43,7 +44,7 @@ def render(
     lines.extend(_track_section(findings))
     if coverage is not None:
         lines.extend(_coverage_section(coverage))
-    lines.extend(_tool_execution_section(results, findings))
+    lines.extend(_tool_execution_section(results, findings, repo))
     lines.extend(_metrics_section(results))
     lines.extend(_findings_sections(findings))
 
@@ -181,7 +182,8 @@ def _category_section(findings: list) -> list[str]:
     return lines
 
 
-def _tool_execution_section(results: list, findings: list) -> list[str]:
+def _tool_execution_section(results: list, findings: list,
+                            repo: Path) -> list[str]:
     """Generate the tool execution table — with the per-tool severity
     breakdown and the post-dedupe finding counts (the report's own
     truth), not the raw tool-reported counts."""
@@ -209,6 +211,10 @@ def _tool_execution_section(results: list, findings: list) -> list[str]:
         for r in results:
             if r.error:
                 lines.append(f"- **{r.tool}**: `{r.error}`")
+    hints = concentration_hints(findings, repo)
+    if hints:
+        lines.extend(["", "### Concentration hints", ""])
+        lines.extend(f"- {h}" for h in hints)
     lines.append("")
     return lines
 

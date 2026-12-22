@@ -187,7 +187,7 @@ def run(
     _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
                             profile_spec, elapsed_sec=scan_elapsed)
     _print_summary(results, findings, written)
-    _print_diagnostics(results, coverage, repo, tool, profile_spec)
+    _print_diagnostics(results, coverage, repo, tool, profile_spec, findings=findings)
 
     gate = effective_fail_on(profile_spec, fail_on)
     raise typer.Exit(code=_exit_code(findings, gate))
@@ -225,9 +225,18 @@ def _finalize_findings(cfg, repo, findings, profile_spec, *, no_dedupe, diff):
     return findings
 
 
-def _print_diagnostics(results, coverage, repo, tool, profile_spec) -> None:
-    """Failed tools, incomplete coverage, and missing analyzers — printed
+def _print_diagnostics(results, coverage, repo, tool, profile_spec,
+                       findings=None) -> None:
+    """Failed tools, incomplete coverage, missing analyzers — printed
     after the summary, never affecting the exit code."""
+    if findings:
+        from .diagnostics import concentration_hints
+
+        hints = concentration_hints(findings, repo)
+        if hints:
+            console.print("[bold]Concentration hints[/bold]")
+            for h in hints:
+                console.print(f"  [yellow]•[/yellow] {h}")
     failed = [r for r in results if r.status in ("error", "timeout")]
     if failed:
         _print_failures(failed)

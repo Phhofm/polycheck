@@ -2251,16 +2251,25 @@ Shipped (test-first, 617 tests green):
   ignorePaths, and product words belong there" when findings > 500
   and no cspell.json/cspell.config.yaml exists.
 
-Backlog from the same field data (design sketched, not yet built):
+Backlog from the same field data:
 - npm-audit grouping in the markdown reporter: group advisories by
   package + affected subprojects (500 rows → ~10 groups), each with
   the installed version and the fix command.
-- Artifact-concentration diagnostic: generic post-scan check — when
-  ≥70 % of one tool's findings sit in files that git check-ignore
-  flags (committed builds; the iter_source_files filter already
-  knows how) or in a single directory, print a diagnostic naming the
-  dir + the exclusion mechanism (cspell.json ignorePaths /
-  sonar-project.properties / .eslintrc ignorePatterns / .depcheckrc).
-  Would have caught the PDF.js and cspell floods generically.
 - gitleaks allowlist hint: when gitleaks CRITICALs cluster in
   *.spec.ts files, hint at .gitleaksignore (repo-side allowlist).
+
+DONE 2026-12-22 (test-first, 622 tests green): the artifact-
+concentration diagnostic — new polycheck/diagnostics.py,
+concentration_hints(findings, repo). Fires when ≥70 % (and ≥100
+findings) of a tool's findings sit in git check-ignore-flagged files
+(committed builds, --no-index) or under build-output directory names
+(public/dist/build/out/vendor/generated/node_modules/bundle/
+coverage/target). Deliberately NO generic single-dir heuristic — a
+tool legitimately concentrated in src/ stays quiet. Each hint names
+share, an example path, and the tool's own exclusion mechanism
+(eslint→ignorePatterns, cspell→cspell.json, sonarless→
+sonar-project.properties, depcheck→.depcheckrc, tsc→exclude,
+gitleaks→.gitleaksignore). Surfaces in the CLI diagnostics section
+and the markdown report ("### Concentration hints"). Would have
+caught both field floods (PDF.js 99 %-concentration, cspell no-config)
+generically.
