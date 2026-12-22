@@ -222,6 +222,9 @@ def _final_json_forced(messages: list) -> list[dict]:
 class DiveReview:
     """One map-then-dive review session."""
 
+    # the conversation so far; assigned in run(), read by the helpers
+    messages: list[dict]
+
     def __init__(self, repo: Path, report_dir: Path, base_url: str, model: str,
                  api_key: str = "", temperature: float = 1.0,
                  max_turns: int = MAX_TURNS,
