@@ -449,7 +449,8 @@ def test_run_runtime_rejects_unknown_tool_and_project(tmp_path: Path):
         ({"project": "webproj", "tool": "curl"}, "unknown runtime tool"),
         ({"project": "nope", "tool": "lighthouse"}, "unknown project"),
     ):
-        _expect_run_error(port, payload, expect)
+        error = _run_error(port, payload)
+        assert error is not None and expect in error
 
 
 def _mk_project(tmp_path: Path, name: str = "webproj",
@@ -503,7 +504,8 @@ def test_review_endpoint_validation(tmp_path: Path):
           "model": ""}, "model id is required"),
     ]
     for payload, expect in cases:
-        _expect_run_error(port, payload, expect, path="/api/review")
+        error = _run_error(port, payload, path="/api/review")
+        assert error is not None and expect in error
 
 
 def test_review_models_endpoint_proxies_and_validates(tmp_path: Path):
@@ -754,20 +756,20 @@ def test_default_command_omits_runtime_url_when_unset(tmp_path: Path):
     assert "--runtime-url" not in argv
 
 
-def _expect_run_error(port: int, payload: dict, expect: str,
-                      path: str = "/api/run-runtime") -> None:
-    """POST and expect the 400 body's error to contain `expect` — the
-    reject-cases of the run-runtime and review endpoints share it."""
+def _run_error(port: int, payload: dict,
+               path: str = "/api/run-runtime") -> str | None:
+    """POST and return the error body's message (None on success) —
+    the reject-cases of the run-runtime and review endpoints share it;
+    the tests keep their own assert so the expectation stays visible."""
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=5)
-        raised = None
+        return None
     except urllib.error.HTTPError as exc:
-        raised = json.loads(exc.read())["error"]
-    assert raised is not None and expect in raised, (payload, raised)
+        return json.loads(exc.read())["error"]
 
 
 def _runtime_url_get(port: int) -> dict:
