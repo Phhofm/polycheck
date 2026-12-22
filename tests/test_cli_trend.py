@@ -17,6 +17,12 @@ def _write_index(tmp_path: Path, entries: list[dict]) -> None:
     )
 
 
+def _grade(score: int | None) -> str | None:
+    if score == 100:
+        return "A"
+    return "B" if score and score >= 75 else None
+
+
 def _entry(ts: str, total: int, score: int | None, new: int = 0,
            fixed: int = 0, profile: str = "default") -> dict:
     return {
@@ -25,8 +31,8 @@ def _entry(ts: str, total: int, score: int | None, new: int = 0,
         "total": total, "by_severity": {}, "tools": [],
         "new": new, "fixed": fixed, "prev_total": 0,
         "loc": 1000,
-        "score": score, "grade": "A" if score == 100 else
-        ("B" if score and score >= 75 else None),
+        "score": score,
+        "grade": _grade(score),
     }
 
 

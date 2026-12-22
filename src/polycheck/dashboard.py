@@ -586,10 +586,13 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
         '<div class="dim">Static page — runtime scans run from the GUI '
         '(polycheck dashboard --serve).</div>')
     syscard = _SYSCARD_HTML if run_enabled else ""
-    empty = ('<div class="rtcard dim">no runtime results yet — hit Run on '
-             'a tool above</div>' if not cards and run_enabled else
-             ('' if cards else
-              '<div class="rtcard dim">no runtime results recorded</div>'))
+    if cards:
+        empty = ""
+    elif run_enabled:
+        empty = ('<div class="rtcard dim">no runtime results yet — hit '
+                 'Run on a tool above</div>')
+    else:
+        empty = '<div class="rtcard dim">no runtime results recorded</div>'
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

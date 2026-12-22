@@ -1184,7 +1184,7 @@ def test_snapshot_records_elapsed_and_dashboard_shows_it(tmp_path: Path):
     d.mkdir()
     snapshot_history(d, [], [], None, repo="proj", elapsed_sec=252.4)
     entry = load_index(d)[-1]
-    assert entry["elapsed_sec"] == 252.4
+    assert entry["elapsed_sec"] == pytest.approx(252.4)
 
     generate_dashboard(d, project="proj")
     html = (d / "dashboard.html").read_text(encoding="utf-8")

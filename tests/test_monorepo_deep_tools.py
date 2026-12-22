@@ -16,6 +16,8 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 from polycheck.detect import detect
 from polycheck.tools import axe_core, lighthouse
 from polycheck.tools.coverage import CoverageTool
@@ -392,7 +394,7 @@ def test_coverage_runs_each_python_package(tmp_path: Path, monkeypatch):
     assert files == {"server/mod.py", "tools/mod.py"}, (
         "per-package findings must carry the subpackage prefix")
     metrics = tool.scan_metrics or {}
-    assert metrics["coverage_percent"] == 50.0
+    assert metrics["coverage_percent"] == pytest.approx(50.0)
     assert metrics["files_uncovered"] == 2
 
 
