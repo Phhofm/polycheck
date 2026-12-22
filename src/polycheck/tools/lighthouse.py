@@ -30,7 +30,7 @@ from pathlib import Path
 
 from ..finding import Category, Finding, Severity
 from .base import Tool, npm_bin_available
-from .runtime import is_web_app, resolve_runtime_target, url_path
+from .runtime import resolve_runtime_target, url_path, web_app_packages
 
 _CHROME_CANDIDATES = ("google-chrome", "google-chrome-stable", "chromium",
                       "chromium-browser", "chrome")
@@ -72,15 +72,15 @@ class LighthouseTool(Tool):
     installer = None  # runs via npx; Chrome is a system prerequisite
 
     def is_applicable(self, repo: Path) -> bool:
-        # mirrors detect's web language (shared helper — one source of
-        # truth for "does this repo have a served web surface")
-        return is_web_app(repo)
+        # any package with a served web surface — root or subpackage
+        return bool(web_app_packages(repo))
 
     def not_applicable_reason(self, repo: Path) -> str | None:
         return self._not_applicable(
             repo,
-            "no web app surface at the repo root (no index.html; the "
-            "runtime lane audits the built app)",
+            "no served web app surface (no index.html; the "
+            "runtime lane audits the built app) at the repo root "
+            "or in any subpackage",
         )
 
     def is_installed(self) -> bool:
@@ -92,36 +92,57 @@ class LighthouseTool(Tool):
         return "npx lighthouse (Node/npm present is enough; Chrome required)"
 
     def run(self, repo: Path) -> list[Finding]:
-        url, shutdown = resolve_runtime_target(
-            repo, getattr(self.config, "runtime", None) if self.config else None)
-        try:
-            with tempfile.NamedTemporaryFile(
-                suffix=".json", delete=False
-            ) as fh:
-                out_path = fh.name
-            argv = [
-                "npx", "--yes", "lighthouse", url,
-                "--output=json", f"--output-path={out_path}",
-                "--quiet",
-                "--chrome-flags=--headless=new --no-sandbox "
-                "--disable-dev-shm-usage",
-                "--only-categories=" + ",".join(_CATEGORIES),
-                *self.extra_args(),
-            ]
-            out = subprocess.run(
-                argv, cwd=repo, capture_output=True, text=True, timeout=600
+        cfg = (getattr(self.config, "runtime", None)
+               if self.config else None) or {}
+        # A configured URL names THE app to audit: one run, never one
+        # per discovered package against the same target.
+        if cfg.get("url"):
+            url, shutdown = resolve_runtime_target(repo, cfg)
+            try:
+                return self._run_url(repo, url)
+            finally:
+                if shutdown:
+                    shutdown()
+        findings: list[Finding] = []
+        for sub in web_app_packages(repo):
+            pkg = repo / sub
+            url, shutdown = resolve_runtime_target(pkg, cfg)
+            try:
+                # per-package metrics overwrite: the last package wins
+                # (single-metric keys cannot be merged across packages)
+                findings.extend(self._run_url(pkg, url))
+            finally:
+                if shutdown:
+                    shutdown()
+        return findings
+
+    def _run_url(self, cwd: Path, url: str) -> list[Finding]:
+        with tempfile.NamedTemporaryFile(
+            suffix=".json", delete=False
+        ) as fh:
+            out_path = fh.name
+        argv = [
+            "npx", "--yes", "lighthouse", url,
+            "--output=json", f"--output-path={out_path}",
+            "--quiet",
+            "--chrome-flags=--headless=new --no-sandbox "
+            "--disable-dev-shm-usage",
+            "--only-categories=" + ",".join(_CATEGORIES),
+            *self.extra_args(),
+        ]
+        out = subprocess.run(
+            argv, cwd=cwd, capture_output=True, text=True, timeout=600
+        )
+        if out.returncode != 0:
+            raise RuntimeError(
+                f"lighthouse failed (rc {out.returncode}): "
+                f"{(out.stderr or out.stdout or '').strip()[:300]}"
             )
-            if out.returncode != 0:
-                raise RuntimeError(
-                    f"lighthouse failed (rc {out.returncode}): "
-                    f"{(out.stderr or out.stdout or '').strip()[:300]}"
-                )
-            report = json.loads(Path(out_path).read_text(encoding="utf-8"))
+        report = json.loads(Path(out_path).read_text(encoding="utf-8"))
+        try:
             return self._parse(report, url)
         finally:
             Path(out_path).unlink(missing_ok=True)
-            if shutdown:
-                shutdown()
 
     def _parse(self, report: dict, url: str) -> list[Finding]:
         runtime_error = (report.get("runtimeError") or {}).get("message")

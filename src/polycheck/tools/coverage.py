@@ -12,7 +12,15 @@ far too slow for the default scan and pointless in the fast pr gate
 failing tests — test failures are pytest's business; this adapter
 reports coverage only. Requires ``coverage`` and ``pytest`` in the
 environment polycheck runs from (the user's, not polycheck's venv).
+
+Universal candidacy (monorepo field case, 2026-12-22): a deep scan of
+a no-Python repo must show the coverage row with an honest
+not-applicable reason, never silence. Applicability and execution are
+per package: every directory with a Python manifest (root reported as
+``.``) that holds tests/ or test/ (or declares tool.pytest) gets its
+own suite run with ``--source`` scoped to that package.
 """
+
 from __future__ import annotations
 
 import json
@@ -22,22 +30,47 @@ import tempfile
 from pathlib import Path
 
 from ..finding import Category, Finding, Severity
-from .base import Tool, all_on_path
+from .base import Tool, all_on_path, discover_subpackages, prefix_subpackage
+
+_PY_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg",
+               "tox.ini", "pytest.ini")
 
 
 class CoverageTool(Tool):
     name = "coverage"
     category = Category.TEST_COVERAGE
     languages = ["python"]
+    universal = True  # deep scans show the row (or its reason) everywhere
 
     def is_applicable(self, repo: Path) -> bool:
-        """Applicable when the repo has tests to measure."""
-        return (
-            (repo / "tests").is_dir()
-            or (repo / "test").is_dir()
-            or "tool.pytest" in (repo / "pyproject.toml").read_text(
-                encoding="utf-8", errors="ignore"
-            )
+        """Applicable when any package (root or subpackage) has tests
+        to measure."""
+        return bool(self._test_packages(repo))
+
+    def not_applicable_reason(self, repo: Path) -> str | None:
+        return self._not_applicable(
+            repo,
+            "no Python test suite (tests/ or test/ directory, or "
+            "tool.pytest in pyproject.toml) at the repo root or in "
+            "any subpackage",
+        )
+
+    def _test_packages(self, repo: Path) -> list[Path]:
+        """Packages (repo-relative, root as ``.``) with a Python test
+        suite. The root always gets the historical root-only check; a
+        root without a manifest but with tests/ still qualifies."""
+        subs = discover_subpackages(repo, _PY_MARKERS)
+        if Path(".") not in subs:
+            subs.append(Path("."))
+        return [sub for sub in subs if self._has_py_tests(repo / sub)]
+
+    @staticmethod
+    def _has_py_tests(pkg: Path) -> bool:
+        if (pkg / "tests").is_dir() or (pkg / "test").is_dir():
+            return True
+        pyproject = pkg / "pyproject.toml"
+        return pyproject.is_file() and "tool.pytest" in pyproject.read_text(
+            encoding="utf-8", errors="ignore"
         )
 
     def is_installed(self) -> bool:
@@ -88,15 +121,36 @@ class CoverageTool(Tool):
 
     def run(self, repo: Path) -> list[Finding]:
         findings: list[Finding] = []
+        statements = covered = 0.0
+        files_uncovered = 0
+        for sub in self._test_packages(repo):
+            batch, pkg = self._run_package(repo / sub)
+            prefix_subpackage(batch, sub)
+            findings.extend(batch)
+            statements += pkg.get("num_statements", 0)
+            covered += pkg.get("covered_lines", 0)
+            files_uncovered += pkg.get("files_uncovered", 0)
+        self.scan_metrics = {
+            "coverage_percent": round(
+                100.0 * covered / statements if statements else 0.0, 1),
+            "files_uncovered": files_uncovered,
+        }
+        return findings
+
+    def _run_package(self, pkg: Path) -> tuple[list[Finding], dict]:
+        """Run one package's suite under coverage; returns (findings,
+        totals) with the package's statement totals for aggregation."""
+        findings: list[Finding] = []
         tmp = Path(tempfile.mkdtemp(prefix="polycheck-cov-"))
-        data_file = repo / ".coverage"
+        data_file = pkg / ".coverage"
         # config may be None when the adapter is instantiated directly
         # (verify-tools, smoke tests): fall back to the runner default.
         timeout = getattr(self.config, "timeout", None) or 600
         try:
             suite = subprocess.run(
-                ["coverage", "run", "--source", str(repo), "-m", "pytest", "-q"],
-                cwd=repo,
+                ["coverage", "run", "--source", str(pkg), "-m", "pytest",
+                 "-q"],
+                cwd=pkg,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -110,7 +164,7 @@ class CoverageTool(Tool):
             report = tmp / "coverage.json"
             subprocess.run(
                 ["coverage", "json", "-o", str(report)],
-                cwd=repo,
+                cwd=pkg,
                 capture_output=True,
                 text=True,
                 timeout=120,
@@ -119,22 +173,17 @@ class CoverageTool(Tool):
             data = json.loads(report.read_text(encoding="utf-8"))
 
             totals = data.get("totals", {})
-            self.scan_metrics = {
-                "coverage_percent": round(
-                    float(totals.get("percent_covered", 0.0)), 1
-                ),
-                "files_uncovered": sum(
-                    1
-                    for f in data.get("files", {}).values()
-                    if f.get("summary", {}).get("missing_lines", 0) > 0
-                ),
-            }
+            totals["files_uncovered"] = sum(
+                1
+                for f in data.get("files", {}).values()
+                if f.get("summary", {}).get("missing_lines", 0) > 0
+            )
 
             for rel, entry in sorted(data.get("files", {}).items()):
                 finding = self._uncovered_finding(rel, entry)
                 if finding is not None:
                     findings.append(finding)
-            return findings
+            return findings, totals
         finally:
             data_file.unlink(missing_ok=True)
             shutil.rmtree(tmp, ignore_errors=True)

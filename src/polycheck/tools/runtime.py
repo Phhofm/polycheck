@@ -37,6 +37,21 @@ def is_web_app(repo: Path) -> bool:
     return any(k in scripts for k in _WEB_SCRIPT_KEYS)
 
 
+def web_app_packages(repo: Path) -> list[Path]:
+    """Subpackages with a served web surface (the root reported as ``.``),
+    for the runtime adapters in a monorepo: lighthouse/axe-core audit
+    each package's own surface, not only the repo root's. Uses the same
+    pruned walk as the manifest-anchored adapters (node_modules/dist
+    never count)."""
+    from .base import discover_subpackages
+
+    return [
+        sub for sub in discover_subpackages(repo, ("package.json",
+                                                   "index.html"))
+        if is_web_app(repo / sub)
+    ]
+
+
 def resolve_runtime_target(
     repo: Path, runtime: dict[str, Any] | None,
 ) -> tuple[str, Callable[[], None] | None]:
