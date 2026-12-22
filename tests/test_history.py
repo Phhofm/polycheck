@@ -1006,7 +1006,9 @@ def test_projects_index_carries_the_system_card(tmp_path: Path):
     d = tmp_path / "proj"
     d.mkdir()
     snapshot_history(d, [], [], None, repo="proj")
-    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    index_page = generate_projects_index(tmp_path)
+    assert index_page is not None
+    html = index_page.read_text(encoding="utf-8")
     assert 'id="syscard"' in html
     assert "refreshSystem" in html
     assert ".syscard{" in html  # the system CSS travels with the card
@@ -1041,7 +1043,9 @@ def test_new_scan_form_offers_default_and_deep_only(tmp_path: Path):
     d = tmp_path / "proj"
     d.mkdir()
     snapshot_history(d, [], [], None, repo="proj")
-    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    index_page = generate_projects_index(tmp_path)
+    assert index_page is not None
+    html = index_page.read_text(encoding="utf-8")
     assert 'value="pr"' not in html
     assert 'value="deep"' in html and 'value="default"' in html
 
@@ -1106,7 +1110,9 @@ def test_projects_hub_states_the_rhythm(tmp_path: Path):
     d = tmp_path / "proj"
     d.mkdir()
     snapshot_history(d, [], [], None, repo="proj")
-    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    index_page = generate_projects_index(tmp_path)
+    assert index_page is not None
+    html = index_page.read_text(encoding="utf-8")
     assert "pr gates every push" in html
 
 
@@ -1141,7 +1147,9 @@ def test_hub_live_progress_shows_elapsed(tmp_path: Path):
     d = tmp_path / "proj"
     d.mkdir()
     snapshot_history(d, [], [], None, repo="proj")
-    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    index_page = generate_projects_index(tmp_path)
+    assert index_page is not None
+    html = index_page.read_text(encoding="utf-8")
     assert "fmtElapsed" in html
 
 
@@ -1165,6 +1173,7 @@ def test_all_pages_carry_the_polycheck_favicon(tmp_path: Path):
         "index": generate_projects_index(tmp_path),
     }
     for name, path in pages.items():
+        assert path is not None, name
         html = path.read_text(encoding="utf-8")
         assert "data:image/svg+xml" in html, f"{name} lacks the favicon"
         assert 'href="data:,"' not in html, f"{name} kept the empty icon"

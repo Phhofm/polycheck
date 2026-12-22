@@ -81,6 +81,11 @@ from .runner import (
 from .tools.base import Tool
 from .verify import HEAVY_TOOLS, verify_tools
 
+_SEVERITY_HELP = (
+    "Minimum severity to keep (INFO, LOW, MEDIUM, HIGH, CRITICAL)"
+)
+
+
 # Auto-discover all bundled tools on import so the CLI is ready to go.
 default_registry.discover()
 
@@ -120,7 +125,7 @@ def run(
     severity: str = typer.Option(
         None,
         "--severity",
-        help="Minimum severity to keep (INFO, LOW, MEDIUM, HIGH, CRITICAL)",
+        help=_SEVERITY_HELP,
     ),
     config: Path = typer.Option(
         None, "--config", "-c", help="Path to a .polycheck.yml"
@@ -338,7 +343,7 @@ def baseline(
     severity: str = typer.Option(
         None,
         "--severity",
-        help="Minimum severity to keep (INFO, LOW, MEDIUM, HIGH, CRITICAL)",
+        help=_SEVERITY_HELP,
     ),
     config: Path = typer.Option(
         None, "--config", "-c", help="Path to a .polycheck.yml"
@@ -445,7 +450,7 @@ def diff_against(
     severity: str = typer.Option(
         None,
         "--severity",
-        help="Minimum severity to keep (INFO, LOW, MEDIUM, HIGH, CRITICAL)",
+        help=_SEVERITY_HELP,
     ),
     config: Path = typer.Option(
         None, "--config", "-c", help="Path to a .polycheck.yml"

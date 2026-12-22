@@ -2280,3 +2280,15 @@ The markdown report gained "Dependency vulnerabilities (npm-audit,
 grouped)": one row per package+range with advisory count, max
 severity, and the fix command — the 500-row advisory flood (per-GHSA ×
 per-subproject) reads as ~10 package rows. 623 tests green.
+
+## Self-scan dogfood loop (2026-12-22, evening)
+
+The polycheck default self-scan (57.9 s, first entry with recorded
+elapsed_sec, score 85/B) caught six real findings in TODAY's own
+changes — the loop working end to end: 5× mypy union-attr on
+generate_projects_index's Path | None return in the new tests,
+1× list.append-as-expression in the app test's Popen stub, and the
+severity-help literal duplicated across run/baseline/diff (S1192 —
+consolidated into _SEVERITY_HELP; a direct payoff of the CLI parity
+work). All fixed, proof rescan: mypy 6 → 1 → 0 for those sites,
+S1192 3 → 0.

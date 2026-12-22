@@ -46,9 +46,11 @@ def test_app_spawns_server_then_opens_browser(tmp_path: Path, monkeypatch):
     spawned: list[tuple] = []
     _probe_sequence([False, True, True], monkeypatch)
     monkeypatch.setattr("webbrowser.open", opened.append)
-    monkeypatch.setattr(subprocess, "Popen",
-                        lambda argv, **k: spawned.append(argv)
-                        or type("P", (), {"poll": lambda s: 0})())
+    def fake_popen(argv, **kwargs):
+        spawned.append(argv)
+        return type("P", (), {"poll": lambda s: 0})()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     monkeypatch.setattr("time.sleep", lambda s: None)
 
     result = CliRunner().invoke(
