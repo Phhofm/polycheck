@@ -545,11 +545,8 @@ def diff_against(
 
     ok, _ = _git(repo, ["rev-parse", "--git-dir"])
     if not ok:
-        console.print(
-            "[red]polycheck diff needs a git repository "
-            "(it scans the --since ref from a worktree).[/red]"
-        )
-        raise typer.Exit(code=2)
+        _fail("polycheck diff needs a git repository "
+             "(it scans the --since ref from a worktree).", 2)
 
     runner = Runner(repo=repo, config=cfg, registry=default_registry)
     findings, _results, _coverage = runner.run_with_coverage(
@@ -564,11 +561,7 @@ def diff_against(
         ok, err = _git(repo, ["worktree", "add", "--detach",
                               str(worktree), since])
         if not ok:
-            console.print(
-                f"[red]cannot resolve --since '{escape(since)}': "
-                f"{err}[/red]"
-            )
-            raise typer.Exit(code=2)
+            _fail(f"cannot resolve --since '{escape(since)}': {err}", 2)
         try:
             ref_runner = Runner(repo=worktree, config=cfg,
                                 registry=default_registry)
@@ -1103,10 +1096,9 @@ def _review_dive(repo: Path, rcfg: dict, snapshot: dict | None,
     from .review_dive import DiveReview, ensure_local_server
 
     if not base_url_val or not model_val:
-        console.print("[red]dive needs base_url and model too — "
-                      "review.base_url / review.model in .polycheck.yml "
-                      "or --flags.[/red]")
-        raise typer.Exit(code=2)
+        _fail("dive needs base_url and model too — "
+             "review.base_url / review.model in .polycheck.yml "
+             "or --flags.", 2)
     base_url_val, stop_server, server_pid = ensure_local_server(
         rcfg.get("local") or {}, base_url_override=base_url_val)
     stop_after = bool((rcfg.get("local") or {}).get("stop_after", False))
@@ -1153,12 +1145,10 @@ def _review_bundle(repo: Path, rcfg: dict, bundle: dict, report_path: Path,
 
     api_key = os.environ.get("POLYCHECK_REVIEW_API_KEY")
     if api_key is None:
-        console.print(
-            "[red]POLYCHECK_REVIEW_API_KEY is not set — set it to the API "
-            "key, or to an empty string for keyless local endpoints "
-            "(Ollama, llama.cpp). It is read via environment only, never "
-            "via argv or config.[/red]")
-        raise typer.Exit(code=2)
+        _fail("POLYCHECK_REVIEW_API_KEY is not set — set it to the API "
+             "key, or to an empty string for keyless local endpoints "
+             "(Ollama, llama.cpp). It is read via environment only, never "
+             "via argv or config.", 2)
 
     system, user = build_messages(bundle, str(rcfg.get("extra_notes", "")))
     temperature = float(rcfg.get("temperature", 0.2))

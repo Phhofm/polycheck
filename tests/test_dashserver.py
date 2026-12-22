@@ -449,16 +449,7 @@ def test_run_runtime_rejects_unknown_tool_and_project(tmp_path: Path):
         ({"project": "webproj", "tool": "curl"}, "unknown runtime tool"),
         ({"project": "nope", "tool": "lighthouse"}, "unknown project"),
     ):
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/run-runtime",
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"})
-        try:
-            urllib.request.urlopen(req, timeout=5)
-            raised = None
-        except urllib.error.HTTPError as exc:
-            raised = json.loads(exc.read())["error"]
-        assert raised is not None and expect in raised, (payload, raised)
+        _expect_run_error(port, payload, expect)
 
 
 def _mk_project(tmp_path: Path, name: str = "webproj",
@@ -512,16 +503,7 @@ def test_review_endpoint_validation(tmp_path: Path):
           "model": ""}, "model id is required"),
     ]
     for payload, expect in cases:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/review",
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"})
-        try:
-            urllib.request.urlopen(req, timeout=5)
-            raised = None
-        except urllib.error.HTTPError as exc:
-            raised = json.loads(exc.read())["error"]
-        assert raised is not None and expect in raised, (payload, raised)
+        _expect_run_error(port, payload, expect, path="/api/review")
 
 
 def test_review_models_endpoint_proxies_and_validates(tmp_path: Path):
@@ -770,6 +752,22 @@ def test_default_command_omits_runtime_url_when_unset(tmp_path: Path):
     argv = JobRunner(tmp_path)._default_command(
         _Path("/repo"), "proj", "deep", tool="lighthouse")
     assert "--runtime-url" not in argv
+
+
+def _expect_run_error(port: int, payload: dict, expect: str,
+                      path: str = "/api/run-runtime") -> None:
+    """POST and expect the 400 body's error to contain `expect` — the
+    reject-cases of the run-runtime and review endpoints share it."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=5)
+        raised = None
+    except urllib.error.HTTPError as exc:
+        raised = json.loads(exc.read())["error"]
+    assert raised is not None and expect in raised, (payload, raised)
 
 
 def _runtime_url_get(port: int) -> dict:
