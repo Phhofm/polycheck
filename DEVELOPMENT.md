@@ -2204,3 +2204,10 @@ First production-repo scan (default profile) paid off immediately:
 
 Backlog candidates from the field: cspell adapter could hint at
 config when findings explode with no cspell.json present.
+
+## Session: favicon (2026-12-22)
+
+The amber brand square is now the tab icon — inline SVG data URI on
+all four generated pages (dashboard, review, runtime, projects index),
+replacing the empty-favicon placeholder hack. No file request, works
+on static pages. 607 tests green.

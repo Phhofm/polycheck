@@ -34,6 +34,16 @@ def _esc(s: Any) -> str:
     return html_mod.escape(str(s), quote=True)
 
 
+# The brand square as the tab icon — inline SVG, no extra request, so
+# it also works on statically opened pages.
+_FAVICON = (
+    '<link rel="icon" '
+    'href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' '
+    "viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' "
+    "rx='6' fill='%23f0b429'/%3E%3C/svg%3E\">"
+)
+
+
 def _js(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 
@@ -527,7 +537,7 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
+{_FAVICON}
 <title>Runtime — {_esc(project) if project else "project"}</title>
 <style>{_RUNTIME_PAGE_CSS}{_SYSTEM_CSS}
 .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
@@ -813,7 +823,7 @@ def _dashboard_doc(ctx: dict) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
+{_FAVICON}
 <title>polycheck — {_esc(project or "scan")}</title>
 <style>
   :root{{
@@ -1344,7 +1354,7 @@ def generate_projects_index(root: Path) -> Path | None:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
+{_FAVICON}
 <title>polycheck — projects</title>
 <style>
   :root{{

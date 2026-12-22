@@ -12,7 +12,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .dashboard import _SYSCARD_HTML, _SYSTEM_CSS, _SYSTEM_JS, _esc
+from .dashboard import (
+    _FAVICON,
+    _SYSCARD_HTML,
+    _SYSTEM_CSS,
+    _SYSTEM_JS,
+    _esc,
+)
 from .history import _rescan_possible
 
 _REVIEW_CATEGORIES = {"architecture", "structure", "consolidation", "docs",
@@ -416,6 +422,8 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
         '<div class="dim">Static page — run reviews from the GUI '
         '(polycheck dashboard --serve).</div>')
     doc = (REVIEW_PAGE_TEMPLATE
+           .replace('<meta charset="utf-8">',
+                    '<meta charset="utf-8">' + _FAVICON)
            .replace("__TITLE__", _esc(project or "project"))
            .replace("__SYSCARD__", _SYSCARD_HTML if run_enabled else "")
            .replace("__SYSTEM_JS__", _SYSTEM_JS if run_enabled else "")

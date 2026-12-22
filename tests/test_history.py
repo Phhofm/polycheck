@@ -1143,3 +1143,28 @@ def test_hub_live_progress_shows_elapsed(tmp_path: Path):
     snapshot_history(d, [], [], None, repo="proj")
     html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
     assert "fmtElapsed" in html
+
+
+def test_all_pages_carry_the_polycheck_favicon(tmp_path: Path):
+    """The amber brand square is the favicon — inline SVG, no extra
+    file request, on every generated page (also static ones)."""
+    from polycheck.dashboard import (
+        generate_dashboard,
+        generate_projects_index,
+        generate_runtime_page,
+    )
+    from polycheck.review_page import generate_review_page
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj", repo_path="src")
+    pages = {
+        "dashboard": generate_dashboard(d, project="proj"),
+        "review": generate_review_page(d),
+        "runtime": generate_runtime_page(d),
+        "index": generate_projects_index(tmp_path),
+    }
+    for name, path in pages.items():
+        html = path.read_text(encoding="utf-8")
+        assert "data:image/svg+xml" in html, f"{name} lacks the favicon"
+        assert 'href="data:,"' not in html, f"{name} kept the empty icon"
