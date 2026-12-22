@@ -169,3 +169,83 @@ def test_doctor_fail_on_missing_exits_one(monkeypatch):
     result = CliRunner().invoke(app, ["doctor", "--fail-on-missing"])
     assert result.exit_code == 1
     assert "missing-python" in result.output
+
+
+def _setup_registry(monkeypatch):
+    reg = ToolRegistry()
+
+    class _Ready(Tool):
+        name = "ready-tool"
+        category = Category.LINT
+        languages = []
+
+        def is_applicable(self, repo):
+            return True
+
+        def is_installed(self):
+            return True
+
+        def run(self, repo):
+            return []
+
+    class _Missing(Tool):
+        name = "missing-tool"
+        category = Category.LINT
+        languages = []
+
+        def is_applicable(self, repo):
+            return True
+
+        def is_installed(self):
+            return False
+
+        def run(self, repo):
+            return []
+
+    reg.register(_Ready)
+    reg.register(_Missing)
+    monkeypatch.setattr("polycheck.cli.default_registry", reg)
+
+
+def test_setup_composes_readiness_and_project_init(tmp_path: Path,
+                                                   monkeypatch):
+    """One command on a fresh machine: the doctor's readiness summary,
+    the missing tools' install commands as NEXT STEPS (never executed),
+    then the project-scope init writes."""
+    _setup_registry(monkeypatch)
+    from typer.testing import CliRunner
+
+    from polycheck.cli import app
+
+    result = CliRunner().invoke(app, ["setup", str(tmp_path), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "missing-tool" in result.output, result.output
+    assert "1/2" in result.output, result.output
+    assert (tmp_path / ".kilo" / "commands" / "polycheck.md").exists(), (
+        "setup must compose the project-scope init writes")
+
+
+def test_setup_never_runs_package_managers(tmp_path: Path, monkeypatch):
+    """The consent split: setup composes doctor's READ-ONLY plan and
+    init's file writes — package-manager installs stay with the user
+    (the remote-script class is printed for the human, never piped)."""
+    import subprocess
+
+    _setup_registry(monkeypatch)
+    from typer.testing import CliRunner
+
+    from polycheck.cli import app
+
+    ran: list = []
+    real_run = subprocess.run
+
+    def _recording_run(argv, **kwargs):
+        ran.append(argv)
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", _recording_run)
+    result = CliRunner().invoke(app, ["setup", str(tmp_path), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert not any(
+        argv and isinstance(argv, list) and argv[0] in ("pipx", "pip", "npm")
+        for argv in ran), ran

@@ -1481,6 +1481,52 @@ def _doctor_table(fail_on_missing: bool) -> None:
     console.print("\n[green]Doctor complete.[/green]")
 
 
+@app.command(name="setup")
+def setup(
+    path: Path = typer.Argument(
+        Path("."), exists=True, file_okay=False, dir_okay=True,
+        resolve_path=True,
+        help="Repository to set up (default: current directory)",
+    ),
+    yes: bool = typer.Option(
+        False, "-y", "--yes",
+        help="Write the init files without an interactive confirmation "
+        "prompt.",
+    ),
+) -> None:
+    """One command on a fresh machine: the doctor's readiness summary,
+    the missing analyzers' install commands as next steps, then the
+    project-scope init writes.
+
+    The consent split holds: package-manager installs stay with the
+    user (polycheck never pipes install scripts — the remote-script
+    class is printed for the human to run), setup itself only writes
+    the workflow/config files."""
+    from .readiness import readiness
+
+    cfg = Config.load_tolerant(path)
+    payload = readiness(default_registry, repo=path, config=cfg)
+    installed = payload["summary"]["installed"]
+    missing = [t for t in payload["tools"] if not t["installed"]]
+    total = installed + len(missing)
+    console.print(f"[bold]polycheck setup[/bold] — {path}")
+    console.print(f"readiness: {installed}/{total} bundled analyzers "
+                  "installed")
+    if missing:
+        console.print(
+            "[bold]Missing analyzers — their install commands (run them "
+            "yourself; polycheck never pipes install scripts):[/bold]")
+        for t in missing:
+            hint = t.get("install_hint") or "see the tool's docs"
+            console.print(f"  [cyan]{t['name']}[/cyan]: {hint}")
+    plan = build_plan(
+        hosts=_init_hosts(None), scope="project",
+        project_root=path.resolve(), home=Path.home().resolve(),
+        include_workflows=True, include_mcp=True, include_agents=True,
+        git_hook=None)
+    _print_plan(plan, _init_hosts(None), "project", False, yes, False)
+
+
 @app.command(name="install")
 def install_cmd(
     tool: list[str] = typer.Argument(
