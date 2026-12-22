@@ -65,7 +65,13 @@ def test_non_array_payload_is_a_loud_failure():
 
 
 def test_is_applicable_needs_a_web_surface(tmp_path: Path):
-    assert AxeCoreTool().is_applicable(tmp_path) is False
+    tool = AxeCoreTool()
+    assert tool.is_applicable(tmp_path) is False
+    # a dev script alone no longer qualifies: serving a dir without
+    # index.html would 404 the audit — a PAGE (own or built) is required
     (tmp_path / "package.json").write_text(
         json.dumps({"scripts": {"dev": "vite"}}), encoding="utf-8")
-    assert AxeCoreTool().is_applicable(tmp_path) is True
+    reason = tool.not_applicable_reason(tmp_path)
+    assert reason and "index.html" in reason
+    (tmp_path / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    assert tool.is_applicable(tmp_path) is True

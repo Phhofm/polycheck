@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .tools.base import iter_source_files
-from .tools.runtime import web_app_packages
+from .tools.runtime import web_app_candidates
 
 
 @dataclass(frozen=True)
@@ -97,13 +97,16 @@ def detect(repo: Path) -> list[Language]:
 
 def _detect_web_app(repo: Path, found: list[Language]) -> None:
     """The runtime lane (lighthouse, axe-core) only makes sense on a
-    deployable web surface — see tools/runtime.is_web_app. Monorepos
-    carry the surface in a subpackage (ionic-style: client/), so any
-    web-app package counts, not just the root's."""
+    deployable web surface — see tools/runtime.web_app_candidates.
+    Monorepos carry the surface in a subpackage (ionic-style: client/),
+    so any web-app package counts, not just the root's. The audit list
+    itself is stricter (a page must exist — web_app_packages); a
+    script-only backend then gets an honest not-applicable row instead
+    of silence."""
     slug = "web"
     if any(lang.slug == slug for lang in found):
         return
-    if not web_app_packages(repo):
+    if not web_app_candidates(repo):
         return
     web = next((lang for lang in LANGUAGES if lang.slug == slug), None)
     if web is not None:

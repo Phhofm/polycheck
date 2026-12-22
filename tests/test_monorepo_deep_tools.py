@@ -242,6 +242,26 @@ def test_web_app_packages_skips_nested_packages(tmp_path: Path):
     assert web_app_packages(repo) == [Path("client"), Path("landingpage")]
 
 
+def test_web_app_packages_needs_a_page_not_just_a_start_script(tmp_path):
+    """A NestJS-style API backend has start/build scripts but no page
+    to audit — lighthouse against an API is noise. A package counts
+    when it HAS a page: its own index.html or a built dist/build one."""
+    server = tmp_path / "server"
+    server.mkdir()
+    (server / "package.json").write_text(
+        json.dumps({"scripts": {"start": "nest start",
+                                "build": "nest build"}}), encoding="utf-8")
+    assert web_app_packages(tmp_path) == []
+
+
+def test_web_app_packages_built_page_counts_without_scripts(tmp_path: Path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    assert web_app_packages(tmp_path) == [Path(".")]
+
+
 # --- serving the built app (runtime URL workflow) -------------------------
 
 def test_resolve_runtime_target_serves_the_built_app(tmp_path: Path):

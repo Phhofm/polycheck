@@ -39,20 +39,32 @@ def is_web_app(repo: Path) -> bool:
     return any(k in scripts for k in _WEB_SCRIPT_KEYS)
 
 
-def web_app_packages(repo: Path) -> list[Path]:
-    """Subpackages with a served web surface (the root reported as ``.``),
-    for the runtime adapters in a monorepo: lighthouse/axe-core audit
-    each package's own surface, not only the repo root's. Uses the same
-    pruned walk as the manifest-anchored adapters (node_modules/dist
-    never count). Nested packages are dropped: Capacitor-style repos
-    copy the built app into android/ and ios/ and ship subpage dirs
-    (public/privacy) — auditing each copy duplicates the top-most
-    package's findings and multiplies a HEAVY run (the sonarless
-    adapter excludes android/ios build outputs for the same reason)."""
-    found = [
+def web_app_candidates(repo: Path) -> list[Path]:
+    """Packages that LOOK like web apps (serve/build/start/dev script or
+    an index.html) — the broad signal for detect's ``web`` language.
+    The audit list (``web_app_packages``) is stricter: a page must
+    exist, because lighthouse against an API backend is noise."""
+    return [
         sub for sub in discover_subpackages(repo, ("package.json",
                                                    "index.html"))
         if is_web_app(repo / sub)
+    ]
+
+
+def web_app_packages(repo: Path) -> list[Path]:
+    """The runtime adapters' audit targets (repo-relative, root as
+    ``.``): packages that actually HAVE a page — their own index.html
+    or a built dist/build one. start/build scripts alone don't make an
+    API backend a lighthouse target. Nested packages are dropped:
+    Capacitor-style repos copy the built app into android/ and ios/
+    and ship subpage dirs (public/privacy) — auditing each copy
+    duplicates the top-most package's findings and multiplies a HEAVY
+    run (the sonarless adapter excludes android/ios build outputs for
+    the same reason)."""
+    found = [
+        sub for sub in discover_subpackages(repo, ("package.json",
+                                                   "index.html"))
+        if _has_page(repo / sub)
     ]
     dropped = {
         sub for sub in found
@@ -61,6 +73,13 @@ def web_app_packages(repo: Path) -> list[Path]:
                for other in found)
     }
     return [sub for sub in found if sub not in dropped]
+
+
+def _has_page(pkg: Path) -> bool:
+    """A package counts as auditable when it HAS a page: its own
+    index.html or a built dist/build one. start/build scripts alone
+    don't make an API backend a lighthouse target."""
+    return (pkg / "index.html").is_file() or built_app_dir(pkg) is not None
 
 
 def built_app_dir(pkg: Path) -> Path | None:
