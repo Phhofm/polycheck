@@ -2171,3 +2171,14 @@ stay three (REJECTED experiment stands): pr cannot see sub-HIGH debt
 pr-only between deep passes accumulates invisible debt; default is
 the cheap sweep that keeps deltas honest (profile switches make the
 next delta noisy by design — deep-only tools report as "new" once).
+
+## Session: scan duration visibility (2026-12-22, after the first field scan)
+
+First field scan (ionic-vue, default profile) landed — cspell 81,413
+findings confirmed the config-noise prediction (baseline candidate
+#1). User-requested elapsed/duration features shipped: snapshot_history
+records elapsed_sec (CLI measures wall time around run_with_coverage);
+_fmt_duration renders s → m:ss → h:mm:ss → d h:mm in the history rows
+and the stateline ("took 4:12"); live views format client-side via a
+shared fmtElapsed JS (dashboard scanlive panel + hub progress row).
+606 tests green.

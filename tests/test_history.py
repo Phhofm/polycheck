@@ -1108,3 +1108,38 @@ def test_projects_hub_states_the_rhythm(tmp_path: Path):
     snapshot_history(d, [], [], None, repo="proj")
     html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
     assert "pr gates every push" in html
+
+
+def test_snapshot_records_elapsed_and_dashboard_shows_it(tmp_path: Path):
+    """Total wall time per scan: recorded in the index entry, humanized
+    in the history rows (s → m:ss → h:mm:ss → d h:mm) and the
+    stateline. Live views format client-side (fmtElapsed)."""
+    from polycheck.dashboard import _fmt_duration, generate_dashboard
+    from polycheck.history import load_index, snapshot_history
+
+    assert _fmt_duration(42) == "0:42"
+    assert _fmt_duration(252.4) == "4:12"
+    assert _fmt_duration(3725) == "1:02:05"
+    assert _fmt_duration(90061) == "1d 1:01"
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj", elapsed_sec=252.4)
+    entry = load_index(d)[-1]
+    assert entry["elapsed_sec"] == 252.4
+
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert "4:12" in html          # history row shows the duration
+    assert "took 4:12" in html     # stateline
+    assert "fmtElapsed" in html    # live view formats client-side
+
+
+def test_hub_live_progress_shows_elapsed(tmp_path: Path):
+    from polycheck.dashboard import generate_projects_index
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")
+    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    assert "fmtElapsed" in html

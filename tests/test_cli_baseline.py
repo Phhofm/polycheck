@@ -204,3 +204,21 @@ def test_profile_default_is_an_explicit_alias(tmp_path: Path, monkeypatch):
                  "--tool", "stub", "--fail-on", "CRITICAL"])
 
     assert result.exit_code == 0, result.output
+
+
+def test_run_records_total_wall_time(tmp_path: Path, monkeypatch):
+    """Every scan records its total wall time in the index entry — the
+    dashboard shows how long each scan took."""
+    import json as _json
+
+    _register(monkeypatch)
+    result = CliRunner().invoke(
+        _app(), ["run", str(tmp_path), "--tool", "stub",
+                 "--fail-on", "CRITICAL"])
+
+    assert result.exit_code == 0, result.output
+    index = _json.loads(
+        (tmp_path / "polycheck-reports" / "scan-index.json")
+        .read_text(encoding="utf-8"))
+    assert isinstance(index[-1].get("elapsed_sec"), (int, float))
+    assert index[-1]["elapsed_sec"] >= 0

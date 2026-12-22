@@ -169,19 +169,23 @@ def run(
 
     runner = Runner(repo=repo, config=cfg, registry=default_registry)
 
+    import time
+    scan_started = time.monotonic()
     findings, results, coverage = runner.run_with_coverage(
         parallel=parallel,
         tools=tool or None,
         profile=profile_spec,
         progress=_print_progress,
     )
+    scan_elapsed = time.monotonic() - scan_started
 
     findings = _finalize_findings(
         cfg, repo, findings, profile_spec, no_dedupe=no_dedupe, diff=diff
     )
 
     written = _write_reports(cfg, repo, findings, results, coverage=coverage)
-    _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec)
+    _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
+                            profile_spec, elapsed_sec=scan_elapsed)
     _print_summary(results, findings, written)
     _print_diagnostics(results, coverage, repo, tool, profile_spec)
 
@@ -237,7 +241,8 @@ def _print_diagnostics(results, coverage, repo, tool, profile_spec) -> None:
         _print_missing(not_run)
 
 
-def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec):
+def _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
+                            profile_spec, elapsed_sec=None):
     """History snapshot + static dashboard after every run — never breaks
     the scan over cosmetics (a dashboard failure prints a dim note)."""
     try:
@@ -250,6 +255,7 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage, profile_spec
             profile=profile_spec.name if profile_spec else None,
             repo=repo.name,
             repo_path=str(repo),
+            elapsed_sec=elapsed_sec,
         )
         generate_dashboard(report_dir, project=repo.name)
         if entry.get("lane") == "runtime":

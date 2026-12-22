@@ -119,6 +119,21 @@ def _findings_rows(snapshot: dict, cap: int = 600) -> list[dict]:
     return (rows + rest)[:cap]
 
 
+def _fmt_duration(seconds: float | None) -> str:
+    """Humanized scan duration: s → m:ss → h:mm:ss → d h:mm."""
+    if seconds is None:
+        return "—"
+    total = max(0, int(round(seconds)))
+    days, rem = divmod(total, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}:{minutes:02d}"
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
 def _ring_svg(score: int) -> str:
     """Lighthouse-style rating ring for the dashboard hero."""
     import math
@@ -235,6 +250,9 @@ def _dashboard_ctx(
     has_history = len(index) > 1 or any(e["total"] for e in index[:-1])
     state_info = compute_state(report_dir, snap, index)
     has_baseline = (report_dir / BASELINE_FILENAME).exists()
+    entry = (index[-1] if ts is None
+             else next((e for e in index if e["ts"] == ts), index[-1]))
+    elapsed = entry.get("elapsed_sec")
     label, action = _next_action(total, state_info, has_baseline, has_history)
     sev = snap.get("by_severity", {})
     counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
@@ -256,6 +274,7 @@ def _dashboard_ctx(
         "grade": score_info["grade"],
         "ok_n": ok_n, "err_n": err_n, "na_n": na_n,
         "report_abs": report_abs,
+        "elapsed": elapsed,
         "run_log": run_log.exists(),
         "triage_prompt": _triage_prompt(report_abs),
         "finding_rows": _finding_rows_html(rows),
@@ -718,7 +737,7 @@ def _history_ctx(
     """History table rows and the severity filter chips."""
     hist_rows = list(reversed(index[-12:]))
     hist_html = "\n".join(
-        f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}</a></td>'
+        f'<tr><td class="mono"><a class="hlink" href="{"../../" if nested else ""}history/{_esc(e["ts"])}/dashboard.html">{_esc(e["ts_display"])}{f" · {_fmt_duration(e.get('elapsed_sec'))}" if e.get("elapsed_sec") else ""}</a></td>'
         f'<td class="mono">{_esc(e["profile"])}</td>'
         f'<td class="num">{e.get("score") if e.get("score") is not None else "—"}</td>'
         f'<td class="num">{e["total"]}</td><td class="num">{e.get("by_severity", {}).get("CRITICAL", 0)}</td>'
@@ -952,7 +971,7 @@ def _dashboard_doc(ctx: dict) -> str:
   <div class="hero-left">
     {hist_banner}
     <div class="total">{total:,} <small>findings</small></div>
-    <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b> · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
+    <p class="stateline">Scan #{len(index)} · Last scan <b>{_esc(snap["ts_display"])}</b>{f" · took {_fmt_duration(ctx['elapsed'])}" if ctx.get("elapsed") else ""} · {_esc(snap["profile"])} profile · {len(tools)} tools</p>
 {_SYSCARD_HTML}
 <script>
 {_SYSTEM_JS}
@@ -1032,6 +1051,16 @@ def _dashboard_doc(ctx: dict) -> str:
 </div>
 <script>window.__PC_DATA__ = {_js(data)};</script>
 <script>
+function fmtElapsed(sec) {{
+  var s = Math.max(0, Math.round(sec || 0));
+  var d = Math.floor(s / 86400); s %= 86400;
+  var h = Math.floor(s / 3600); s %= 3600;
+  var m = Math.floor(s / 60); s %= 60;
+  var pad = function(n) {{ return (n < 10 ? "0" : "") + n; }};
+  var core = pad(m) + ":" + pad(s);
+  if (h || d) core = pad(h) + ":" + core;
+  return (d ? d + "d " : "") + core;
+}}
 var PC = window.__PC_DATA__;
 document.querySelectorAll('.fchip').forEach(function(b){{
   b.addEventListener('click', function(){{
@@ -1190,7 +1219,7 @@ function pollScan(jobId){{
         var pct = p.planned.length ? Math.round(p.done.length / p.planned.length * 100) : 0;
         document.getElementById('slpct').textContent = pct + '%';
         document.getElementById('slfill').style.width = pct + '%';
-        document.getElementById('slelapsed').textContent = (p.elapsed_sec || 0) + 's';
+        document.getElementById('slelapsed').textContent = fmtElapsed(p.elapsed_sec);
         var rows = '';
         var currentShown = false;
         p.planned.forEach(function(name){{
@@ -1438,6 +1467,16 @@ def generate_projects_index(root: Path) -> Path | None:
 </div>
 </div>
 <script>
+function fmtElapsed(sec) {{
+  var s = Math.max(0, Math.round(sec || 0));
+  var d = Math.floor(s / 86400); s %= 86400;
+  var h = Math.floor(s / 3600); s %= 3600;
+  var m = Math.floor(s / 60); s %= 60;
+  var pad = function(n) {{ return (n < 10 ? "0" : "") + n; }};
+  var core = pad(m) + ":" + pad(s);
+  if (h || d) core = pad(h) + ":" + core;
+  return (d ? d + "d " : "") + core;
+}}
 (function(){{
   var form = document.getElementById('nsform');
   var status = document.getElementById('nsstatus');
@@ -1527,6 +1566,14 @@ def generate_projects_index(root: Path) -> Path | None:
   function renderProgress(p){{
     var box = document.getElementById('nsprogress');
     box.classList.remove('hidden');
+    var elapsed = document.getElementById('nselapsed');
+    if (!elapsed) {{
+      elapsed = document.createElement('div');
+      elapsed.id = 'nselapsed';
+      elapsed.className = 'prow run';
+      box.insertBefore(elapsed, box.firstChild);
+    }}
+    elapsed.textContent = '⏱ ' + fmtElapsed(p.elapsed_sec) + ' elapsed';
     var doneNames = {{}};
     p.done.forEach(function(x){{ doneNames[x.tool] = x; }});
     var running = null;

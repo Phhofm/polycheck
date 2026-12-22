@@ -97,8 +97,12 @@ def snapshot_history(
     profile: str | None = None,
     repo: str = "",
     repo_path: str = "",
+    elapsed_sec: float | None = None,
 ) -> dict:
     """Append a snapshot + index entry; returns the index entry.
+
+    ``elapsed_sec`` is the scan's total wall time, recorded in the
+    entry so the dashboard can show how long each scan took.
 
     Lane split: a run whose tools are ALL runtime analyzers
     (RUNTIME_TOOLS — a dashboard runtime "Run" button does exactly
@@ -146,6 +150,8 @@ def snapshot_history(
         report_dir, snap, by_sev, repo, repo_path,
         index_file=None if lane == "static" else index_file)
     entry["lane"] = lane
+    if elapsed_sec is not None:
+        entry["elapsed_sec"] = round(elapsed_sec, 1)
     if lane == "runtime":
         entry["file"] = f"runtime-history/{ts}.json"
     index = load_runtime_index(report_dir) if lane == "runtime" \
