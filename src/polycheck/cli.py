@@ -141,7 +141,9 @@ def run(
         False,
         "--diff",
         help="Only report findings that are new since the last "
-        "`polycheck baseline` (reports everything when no baseline exists).",
+        "`polycheck baseline` snapshot (reports everything when no "
+        "baseline exists). Not the git-ref comparison — that is "
+        "`polycheck diff --since <ref>`.",
     ),
     install: bool = typer.Option(
         False,
@@ -502,6 +504,10 @@ def diff_against(
     ),
 ) -> None:
     """Diff the current findings against a git ref — no baseline needed.
+
+    Not the same word as `run --diff`: that flag filters a scan against
+    a saved `polycheck baseline` snapshot; this command re-scans two git
+    refs and diffs them.
 
     Both scans run with the same tool plan (same config, same profile),
     the ref's code from a temporary worktree. The delta uses the
