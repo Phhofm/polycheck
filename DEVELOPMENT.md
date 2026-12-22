@@ -2351,3 +2351,26 @@ rvbundle.checked logic is unchanged. Also logged: the findings
 dashboard carries dead review JS/CSS (rvload/rvrun/rvbase/rvkey/
 rvdive handlers without HTML elements — the form lives on
 review.html since the lanes split); cleanup candidate.
+
+## State-machine semantics fix (2026-12-22, self-found)
+
+_fixed_state fired "fixed" on new==0 alone — two consecutive scans
+with IDENTICAL findings showed a fake "fixed" state while nothing was
+resolved. Now: fixed requires new==0 AND fixed>0 (net progress).
+Test-first, 629 green.
+
+## Improvement backlog (prioritized, from the ionic-vue deep-scan field run)
+
+1. Monorepo discovery for coverage/lighthouse/axe-core (TOP — the deep
+   profile ran WITHOUT its four signature tools on ionic-vue: coverage
+   looks for tests/ + tool.pytest at the repo root, lighthouse/axe via
+   is_web_app at the root; ionic's test suite and web app live in
+   client/. The discover_subpackages pattern from the eslint fix is
+   the template; coverage must also RUN per subpackage.)
+2. Runtime URL workflow (two field sources): lighthouse/axe need a
+   served app; a static build has no URL — the runtime lane should
+   take a per-project app URL (or serve the build dir).
+3. Dashboard-side grouped dependency view (markdown has it; the
+   findings table caps at 600 rows).
+4. Dead review JS/CSS cleanup on the findings dashboard.
+5. gitleaks .gitleaksignore hint (CRITICALs clustering in *.spec.ts).

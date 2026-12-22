@@ -333,14 +333,16 @@ def compute_state(report_dir: Path, snap: dict, index: list[dict]) -> dict:
 def _fixed_state(
     report_dir: Path, snap: dict, index: list[dict],
 ) -> dict | None:
-    """'fixed' when a previous scan had findings and none recur."""
+    """'fixed' when the previous problems are GONE — net progress:
+    nothing new recurred AND findings were actually resolved (identical
+    consecutive scans are 'findings open', not a fake fixed state)."""
     if len(index) < 2:
         return None
     prev = _entry_findings(report_dir, index[-2])
     if not prev:
         return None
-    new, _ = delta_content_keys(snap.get("findings", []), prev)
-    if new == 0:
+    new, fixed = delta_content_keys(snap.get("findings", []), prev)
+    if new == 0 and fixed > 0:
         return {"state": "fixed", "escalation": False}
     return None
 

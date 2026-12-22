@@ -3,8 +3,8 @@ serialization. The HTTP layer is thin glue over these."""
 from __future__ import annotations
 
 import json
-import sys
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -822,7 +822,6 @@ def test_start_review_sets_empty_api_key_for_keyless(tmp_path: Path):
     """Local keyless endpoints (llama.cpp) need the var set to an EMPTY
     string — the credential guard refuses an UNSET var. Field case: a
     GUI bundle review in local mode died instantly on the guard."""
-    import sys
 
     captured: dict = {}
 

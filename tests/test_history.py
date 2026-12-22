@@ -1216,8 +1216,7 @@ def test_runtime_planned_run_never_pollutes_static_history(tmp_path: Path):
     a 0-tool snapshot into the STATIC lane (field bug: the ionic-vue
     dashboard showed a ghost clean scan). The planned tool set decides
     the lane — even when nothing ran."""
-    from polycheck.history import (snapshot_history, load_index,
-                                   load_runtime_index)
+    from polycheck.history import load_index, load_runtime_index, snapshot_history
 
     d = tmp_path / "proj"
     d.mkdir()
@@ -1238,7 +1237,7 @@ def test_runtime_planned_run_never_pollutes_static_history(tmp_path: Path):
 def test_empty_scan_without_plan_skips_snapshot(tmp_path: Path):
     """A scan whose plan was EMPTY (zero candidate tools) writes no
     snapshot at all — an empty findings entry is a ghost, not history."""
-    from polycheck.history import snapshot_history, load_index
+    from polycheck.history import load_index, snapshot_history
 
     d = tmp_path / "proj"
     d.mkdir()
@@ -1257,8 +1256,8 @@ def test_empty_scan_without_plan_skips_snapshot(tmp_path: Path):
 def test_review_mode_selector_is_mutually_exclusive(tmp_path: Path):
     """Deep dive and bundle mode are one choice, not two independent
     checkboxes (field finding: both selectable at once)."""
-    from polycheck.review_page import generate_review_page
     from polycheck.history import snapshot_history
+    from polycheck.review_page import generate_review_page
 
     d = tmp_path / "proj"
     d.mkdir()
@@ -1270,3 +1269,26 @@ def test_review_mode_selector_is_mutually_exclusive(tmp_path: Path):
     assert 'document.getElementById("rvbundle").checked' in html
     # the submit handler still keys on the bundle radio
     assert 'document.getElementById("rvbundle").checked' in html
+
+
+def test_fixed_state_requires_net_progress(tmp_path: Path):
+    """'fixed' means the previous problems GONE — not merely 'nothing
+    new'. Two scans with identical findings (new=0, fixed=0) must stay
+    'findings open', not show a fake fixed state."""
+    from conftest import make_finding
+
+    from polycheck.history import compute_state
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    f1 = make_finding("F401", file="a.py", tool="ruff")
+    f2 = make_finding("E501", file="b.py", tool="ruff")
+    snapshot_history(d, [f1, f2], [], None, repo="proj")
+    snap2_entry = snapshot_history(d, [f1, f2], [], None, repo="proj")
+    snap2 = __import__("json").loads(
+        (d / snap2_entry["file"]).read_text(encoding="utf-8"))
+    index = __import__("json").loads(
+        (d / "scan-index.json").read_text(encoding="utf-8"))
+
+    state = compute_state(d, snap2, index)
+    assert state["state"] == "findings open"
