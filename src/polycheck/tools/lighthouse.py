@@ -78,9 +78,10 @@ class LighthouseTool(Tool):
     def not_applicable_reason(self, repo: Path) -> str | None:
         return self._not_applicable(
             repo,
-            "no served web app surface (no index.html; the "
-            "runtime lane audits the built app) at the repo root "
-            "or in any subpackage",
+            "no served web app surface — no index.html and no "
+            "package.json with a serve/build/start/dev script at the "
+            "repo root or in any subpackage; the runtime lane audits "
+            "the built app",
         )
 
     def is_installed(self) -> bool:

@@ -162,10 +162,19 @@ def run(
         "or 'deep' (all tools incl. heavy ones, no gate). Default: full "
         "scan with the MEDIUM gate.",
     ),
+    runtime_url: str = typer.Option(
+        None,
+        "--runtime-url",
+        help="The served app URL the runtime tools (lighthouse, axe-core) "
+        "audit — overrides the config's runtime.url (dashboard per-project "
+        "setting travels here).",
+    ),
 ) -> None:
     """Run all applicable tools and write reports."""
     cfg, repo, profile_spec = _prepare_scan(
         path, config, severity, report_dir, profile, output=output)
+    if runtime_url:
+        cfg.runtime["url"] = runtime_url
 
     _print_detected_languages(repo)
 

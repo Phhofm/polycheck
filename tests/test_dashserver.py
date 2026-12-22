@@ -745,6 +745,99 @@ def test_default_command_runtime_all_expands_tools(tmp_path: Path):
     assert pairs == list(RUNTIME_TOOLS)
 
 
+def test_default_command_carries_the_project_runtime_url(tmp_path: Path):
+    """A per-project app URL (persisted in the project's report dir)
+    travels to the child scan as --runtime-url — never by writing into
+    the (possibly read-only) repo."""
+    from pathlib import Path as _Path
+
+    from polycheck.dashserver import JobRunner
+
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "runtime.json").write_text(
+        json.dumps({"url": "http://127.0.0.1:8173"}), encoding="utf-8")
+    argv = JobRunner(tmp_path)._default_command(
+        _Path("/repo"), "proj", "deep", tool="lighthouse")
+    assert argv[argv.index("--runtime-url") + 1] == "http://127.0.0.1:8173"
+
+
+def test_default_command_omits_runtime_url_when_unset(tmp_path: Path):
+    from pathlib import Path as _Path
+
+    from polycheck.dashserver import JobRunner
+
+    (tmp_path / "proj").mkdir()
+    argv = JobRunner(tmp_path)._default_command(
+        _Path("/repo"), "proj", "deep", tool="lighthouse")
+    assert "--runtime-url" not in argv
+
+
+def test_runtime_url_roundtrip(tmp_path: Path):
+    """GET/POST /api/runtime-url: the Runtime lane's per-project app
+    URL, persisted in the project's report dir, validated (http/https
+    only — a LAN dev server is the normal case, unlike the review
+    endpoint's loopback-only plain-http rule)."""
+    (tmp_path / "webproj").mkdir()
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def _get():
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/runtime-url"
+                f"?project=webproj", timeout=5) as resp:
+            return json.loads(resp.read())
+
+    def _post(payload):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/runtime-url",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return json.loads(resp.read()), resp.status
+        except urllib.error.HTTPError as exc:
+            return json.loads(exc.read()), exc.code
+
+    try:
+        assert _get() == {"ok": True, "url": ""}
+        body, code = _post({"project": "webproj",
+                            "url": "http://127.0.0.1:8173"})
+        assert code == 200 and body["ok"] is True
+        assert _get() == {"ok": True, "url": "http://127.0.0.1:8173"}
+        assert json.loads(
+            (tmp_path / "webproj" / "runtime.json").read_text())
+        body, code = _post({"project": "webproj", "url": "ftp://nope"})
+        assert code == 400 and body["ok"] is False
+        body, code = _post({"project": "webproj", "url": ""})
+        assert code == 200 and body["ok"] is True   # empty clears it
+        assert _get() == {"ok": True, "url": ""}
+    finally:
+        httpd.shutdown()
+
+
+def test_runtime_page_carries_the_url_field(tmp_path: Path):
+    from polycheck.dashboard import generate_runtime_page
+
+    (tmp_path / "scan-index.json").write_text(json.dumps([
+        {"ts": "1", "repo_path": "/tmp/somewhere", "tools": []}]),
+        encoding="utf-8")
+    html = generate_runtime_page(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    assert 'id="rturl"' in html
+    assert "/api/runtime-url" in html
+
+
+def test_runtime_page_url_field_hidden_without_history(tmp_path: Path):
+    """A static page (no scan history → no GUI jobs) has nothing to
+    save into: the URL field stays off it."""
+    from polycheck.dashboard import generate_runtime_page
+
+    html = generate_runtime_page(tmp_path, project="py").read_text(
+        encoding="utf-8")
+    assert 'id="rturl"' not in html
+
+
 def test_api_system_reports_sonarless_status(tmp_path: Path, monkeypatch):
     """The System card's SonarQube row reads /api/system's sonarless
     field — display-only, the container lifecycle stays with the

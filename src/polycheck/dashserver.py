@@ -42,9 +42,11 @@ from pathlib import Path
 
 from . import __version__
 from .dashboard import (
+    RUNTIME_URL_FILE,
     generate_dashboard,
     generate_projects_index,
     generate_runtime_page,
+    load_runtime_url,
 )
 from .history import RUNTIME_TOOLS
 from .review_page import generate_review_page
@@ -153,6 +155,22 @@ def validate_scan_request(root: Path, payload: dict) -> tuple[Path, str, str]:
             f"invalid project name: {name!r} (letters, digits, dot, dash, underscore)"
         )
     return repo, name, profile
+
+
+def validate_runtime_url(url: str) -> str:
+    """Scheme + host hygiene for a per-project app URL: http/https only
+    (a LAN dev server is the normal runtime target, unlike the review
+    endpoint's loopback-only plain-http rule), non-empty host."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"runtime URL must be an http(s) URL: {url!r}")
+    if not parsed.hostname:
+        raise ValueError(f"runtime URL has no host: {url!r}")
+    if len(url) > 2000:
+        raise ValueError("runtime URL implausibly long")
+    return url.strip().rstrip("/")
 
 
 def validate_runtime_request(root: Path, payload: dict) -> tuple[Path, str, str]:
@@ -297,6 +315,9 @@ class JobRunner:
                 argv += ["--tool", rt]
         elif tool:
             argv += ["--tool", tool]
+        url = load_runtime_url(self.root / name)
+        if url:
+            argv += ["--runtime-url", url]
         return argv
 
     def start(self, repo: Path, name: str, profile: str,
@@ -589,6 +610,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._refresh_dashboard()
         if self.path == "/api/system":
             return self._api_system()
+        if self.path.startswith("/api/runtime-url"):
+            return self._api_runtime_url()
         if self.path.startswith("/api/review/progress"):
             return self._api_review_progress()
         if self.path.startswith("/api/browse"):
@@ -714,6 +737,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._api_stop()
         if self.path == "/api/run-runtime":
             return self._api_run_runtime()
+        if self.path == "/api/runtime-url":
+            return self._api_runtime_url_save()
         if self.path == "/api/review":
             return self._api_review()
         if self.path == "/api/review/model":
@@ -758,6 +783,43 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._json({"ok": False, "error": str(exc)}, code=400)
         except RuntimeError as exc:
             self._json({"ok": False, "error": str(exc)}, code=409)
+
+    def _api_runtime_url(self):
+        """The Runtime lane's per-project app URL (GET)."""
+        from urllib.parse import parse_qs, urlparse
+
+        qs = parse_qs(urlparse(self.path).query)
+        name = (qs.get("project") or [""])[0]
+        if not NAME_RE.match(name):
+            return self._json({"ok": False, "error": "invalid project"},
+                              code=400)
+        self._json({"ok": True,
+                    "url": load_runtime_url(self.root / name)})
+
+    def _api_runtime_url_save(self):
+        """Persist (or clear, with an empty url) the per-project app
+        URL in the project's report dir — never inside the repo."""
+        length = int(self.headers.get("Content-Length", 0))
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        name = str(payload.get("project") or "")
+        if not NAME_RE.match(name):
+            return self._json({"ok": False, "error": "invalid project"},
+                              code=400)
+        raw = str(payload.get("url") or "").strip()
+        try:
+            url = validate_runtime_url(raw) if raw else ""
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, code=400)
+        report_dir = self.root / name
+        if not report_dir.is_dir():
+            return self._json({"ok": False, "error": "unknown project"},
+                              code=400)
+        try:
+            (report_dir / RUNTIME_URL_FILE).write_text(
+                json.dumps({"url": url}), encoding="utf-8")
+        except OSError as exc:
+            return self._json({"ok": False, "error": str(exc)}, code=500)
+        self._json({"ok": True, "url": url})
 
     def _api_review_progress(self):
         """Live state of the map-then-dive review: phase, current file,

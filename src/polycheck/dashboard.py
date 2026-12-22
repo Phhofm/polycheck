@@ -488,6 +488,38 @@ def _runtime_scan_button(run_enabled: bool, project: str) -> str:
     )
 
 
+RUNTIME_URL_FILE = "runtime.json"  # lives in the report dir, never the repo
+
+
+def load_runtime_url(report_dir: Path) -> str:
+    """The project's persisted runtime app URL (report dir, never the
+    repo — a repo may be read-only), or '' when unset."""
+    try:
+        data = json.loads(
+            (Path(report_dir) / RUNTIME_URL_FILE).read_text(
+                encoding="utf-8"))
+        return str(data.get("url") or "")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return ""
+
+
+def _runtime_url_card(run_enabled: bool, project: str, url: str) -> str:
+    """The Runtime lane's per-project app URL field. Only on live pages
+    (a static page has no API to save into and no project to save for)."""
+    if not run_enabled or not project:
+        return ""
+    return (
+        '<div class="rtcard"><b>App URL</b> — the served app the runtime '
+        'tools audit. Empty: polycheck serves the built app (dist/, '
+        'build/) or the project directory itself.<br>'
+        f'<input id="rturl" type="url" placeholder="http://127.0.0.1:8173" '
+        f'value="{_esc(url)}" style="margin-top:6px;padding:4px 8px;'
+        f'background:var(--bg);color:var(--fg);border:1px solid var(--border);'
+        f'font-family:var(--sans);font-size:12px;width:60%">'
+        '<button type="button" class="runtime-run" id="rturlsave">'
+        'Save</button> <span id="rturlstatus" class="dim"></span></div>')
+
+
 def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
     """The Runtime lane view (runtime.html): the runtime tools (Run
     buttons in serve mode, System card) plus one card per runtime scan
@@ -555,6 +587,7 @@ font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-to
 {syscard}
 <h2>Runtime tools</h2>
 {_runtime_scan_button(run_enabled, project)}
+{_runtime_url_card(run_enabled, project, load_runtime_url(report_dir))}
 {tools_section}
 <h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
 <p class="dim">Runtime scans audit the BUILT app (Lighthouse: Core Web Vitals
@@ -576,6 +609,15 @@ if (runall) runall.addEventListener('click', function() {{
     pollRuntime(d.job.id);
   }}).catch(function() {{ runall.disabled = false;
     st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+}});
+var rturl = document.getElementById('rturl');
+if (rturl) document.getElementById('rturlsave').addEventListener('click', function() {{
+  var st = document.getElementById('rturlstatus');
+  fetch('/api/runtime-url', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{project: PC.project, url: rturl.value}})}})
+  .then(function(r) {{ return r.json(); }}).then(function(d) {{
+    st.textContent = d.ok ? 'Saved.' : 'Error: ' + (d.error || 'failed'); }})
+  .catch(function() {{ st.textContent = 'GUI server not running'; }});
 }});
 document.querySelectorAll('.runtime-run').forEach(function(b) {{
   b.addEventListener('click', function() {{

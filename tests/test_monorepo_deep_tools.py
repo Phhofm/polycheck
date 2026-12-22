@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import json
 import subprocess
+import urllib.request
 from pathlib import Path
 
 from polycheck.detect import detect
 from polycheck.tools import axe_core, lighthouse
 from polycheck.tools.coverage import CoverageTool
 from polycheck.tools.lighthouse import LighthouseTool
-from polycheck.tools.runtime import web_app_packages
+from polycheck.tools.runtime import (
+    resolve_runtime_target,
+    web_app_packages,
+)
 
 _AXE_PAYLOAD = [
     {"url": "http://127.0.0.1:1/index.html",
@@ -158,6 +162,80 @@ def test_runtime_url_config_runs_once_not_per_package(
         repo)
 
     assert len(calls) == 1, "configured URL audits one target, not N copies"
+
+
+# --- serving the built app (runtime URL workflow) -------------------------
+
+def test_resolve_runtime_target_serves_the_built_app(tmp_path: Path):
+    """A built app (dist/index.html) is the auditable surface — the
+    package root's Vite dev index cannot execute without its dev
+    server (field case: ionic-vue-new's lighthouse run died on
+    'Runtime error' while serving client/ directly)."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<h1>built</h1>", encoding="utf-8")
+    url, shutdown = resolve_runtime_target(tmp_path, None)
+    try:
+        body = urllib.request.urlopen(url, timeout=5).read()
+        assert b"built" in body
+    finally:
+        if shutdown:
+            shutdown()
+
+
+def test_resolve_runtime_target_without_build_serves_the_package(
+        tmp_path: Path):
+    (tmp_path / "index.html").write_text("<h1>src</h1>", encoding="utf-8")
+    url, shutdown = resolve_runtime_target(tmp_path, None)
+    try:
+        body = urllib.request.urlopen(url, timeout=5).read()
+        assert b"src" in body
+    finally:
+        if shutdown:
+            shutdown()
+
+
+# --- per-project runtime URL ----------------------------------------------
+
+def test_run_runtime_url_flag_reaches_the_adapters(
+        tmp_path: Path, monkeypatch):
+    """`polycheck run --runtime-url <url>` overrides the config's
+    runtime.url so a dashboard-configured app URL reaches the runtime
+    adapters without touching the repo's .polycheck.yml."""
+    from typer.testing import CliRunner
+
+    from polycheck.cli import app
+    from polycheck.finding import Category
+    from polycheck.registry import ToolRegistry
+    from polycheck.tools.base import Tool
+
+    seen: list[dict] = []
+
+    class _Probe(Tool):
+        name = "probe"
+        category = Category.LINT
+        languages: list = []
+        universal = True
+
+        def is_applicable(self, repo):
+            return True
+
+        def is_installed(self):
+            return True
+
+        def run(self, repo):
+            runtime = getattr(self.config, "runtime", None) or {}
+            seen.append(dict(runtime))
+            return []
+
+    registry = ToolRegistry()
+    registry.register(_Probe)
+    monkeypatch.setattr("polycheck.cli.default_registry", registry)
+    result = CliRunner().invoke(
+        app, ["run", str(tmp_path),
+              "--runtime-url", "http://127.0.0.1:8173"])
+    assert result.exit_code == 0, result.output
+    assert seen == [{"url": "http://127.0.0.1:8173"}]
 
 
 # --- coverage: universal candidacy + subpackage discovery -----------------

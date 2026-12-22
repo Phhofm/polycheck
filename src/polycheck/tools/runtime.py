@@ -52,18 +52,35 @@ def web_app_packages(repo: Path) -> list[Path]:
     ]
 
 
+def built_app_dir(pkg: Path) -> Path | None:
+    """The package's BUILT app directory, when one exists: dist/ or
+    build/ holding an index.html. Serving the built app beats serving
+    the package root — a Vite dev index references /src/*.ts that no
+    static server can execute (field case: ionic-vue-new's lighthouse
+    run died on 'Runtime error' against client/ directly)."""
+    for name in ("dist", "build"):
+        candidate = pkg / name / "index.html"
+        if candidate.is_file():
+            return (pkg / name).resolve()
+    return None
+
+
 def resolve_runtime_target(
     repo: Path, runtime: dict[str, Any] | None,
 ) -> tuple[str, Callable[[], None] | None]:
     """Return ``(url, shutdown)``. ``shutdown`` is None when the URL was
     user-configured (polycheck then owns nothing); otherwise it stops
-    the temporary static server — call it in a ``finally``."""
+    the temporary static server — call it in a ``finally``. Without a
+    configured URL the built app (dist/, build/) is served when present,
+    else the directory itself."""
     cfg = runtime or {}
     if cfg.get("url"):
         return str(cfg["url"]).rstrip("/"), None
-    serve_dir = repo / str(cfg.get("serve_dir", "."))
-    serve_dir = serve_dir.resolve()
-    if not serve_dir.is_dir():
+    explicit = cfg.get("serve_dir")
+    serve_dir = (
+        (repo / str(explicit)).resolve() if explicit
+        else built_app_dir(repo))
+    if serve_dir is None or not serve_dir.is_dir():
         serve_dir = repo.resolve()
     port = int(cfg.get("port", 0)) or _free_port()
     page = str(cfg.get("page", "index.html")).lstrip("/")
