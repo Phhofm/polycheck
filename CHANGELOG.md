@@ -51,8 +51,8 @@ Added — self-test round + LLM-context export:
     dashboard gains "Copy findings as markdown" (renders the embedded
     findings table to markdown).
   * **polycheck on itself, full pass**: deep static scan (18/18 tools)
-    + live qwen4 deep-dive (12 suggestions, validation 5/7/0, score
-    100) — see DEVELOPMENT.md for the contention-stress data point.
+    + live qwen4 deep-dive (12 suggestions, validation 5/7/0, score 100) — see DEVELOPMENT.md for the
+    contention-stress data point.
 
 Fixed — two release blockers the self-test caught:
 
@@ -65,7 +65,7 @@ Fixed — two release blockers the self-test caught:
     Template guard test added.
   * Unused parameters (review_score/validation, load_reviews/limit),
     self-import in dashserver (PYTHONPATH pinning now resolves the
-    package via __file__), nested ternary in history, float-equality
+    package via `__file__`), nested ternary in history, float-equality
     assertions in the review-score test, empty-stub comments in the
     fake HTTP handlers (sonarless S1186).
   * Docs drift the dive caught: DOCS.md claimed the runtime adapters

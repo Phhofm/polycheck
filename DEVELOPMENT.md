@@ -10,7 +10,7 @@ State (2026-12-21, end of the CUDA/model session): **0.3.48 release
 candidate on dev/runtime-lane — pushed to dev (NOT main), NOT
 tagged/published.** Tag v0.3.48 only on Philip's explicit go. 567
 tests green, ruff/mypy clean. pipx installs from the LOCAL checkout
-(pipx install --force <repo>) — branch-independent.
+(pipx install --force `<repo>`) — branch-independent.
 
 THE session finding: the whole local review lane ran CPU-only for
 weeks — the unsloth llama.cpp build (b13171, variant cuda13-newer)
@@ -114,7 +114,7 @@ most already existed (System card with CPU/VRAM/RAM/disk + model
 load/unload in serve mode; snapshot version in the page header;
 sonarless readiness row since this morning). One real gap fixed:
 `/api/system` now carries `server_version`, and the System card shows
-"server v<ver>" — making version drift between the serving code and
+"server v`<ver>`" — making version drift between the serving code and
 the recorded scan snapshots visible (the exact stale-pipx failure
 mode hit the same morning). Decision on SonarQube container state:
 NOT probed — polycheck delegates the container lifecycle to the
@@ -262,9 +262,9 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
 (push after Phase 3+4 batches, still no tag/publish).
 
 ### Next in this run (autonomous)
-3. Phase 3 — LLM review on polycheck itself via OPENROUTER (qwen4-
+- Phase 3 — LLM review on polycheck itself via OPENROUTER (qwen4-
    35b-a3b remote; dive or bundle, verify findings before fixing).
-4. Phase 4 — deep self-scan + triage/fix iterations toward A-range;
+- Phase 4 — deep self-scan + triage/fix iterations toward A-range;
    baseline the LOW tail, fix real CRIT/HIGH/MEDIUM, the 8 pre-
    existing mypy errors, then push and update this log.
 
@@ -366,7 +366,7 @@ scan-index.json: one rich table row per scan (oldest first: #, when,
 profile, score, total, new, fixed) + a latest-state line. Exit 1 with
 an honest message when there is no history.
 
-**polycheck diff --since <ref> (commit 616be2c).** New CLI command:
+**polycheck diff --since `<ref>` (commit 616be2c).** New CLI command:
 scans the repo NOW and at the given git tag/branch/commit (temporary
 detached worktree, removed in finally), both with the same tool plan,
 and reports the delta with the location-tolerant content identity
@@ -484,7 +484,7 @@ language → seeded verifier):
    collided with our if-bool-return — 1:1 porting double-flags);
    live-probe a per-rule fixture; re-derive the seeded expected count
    (sloppy.ts may trip new rules).
- 7. Dashboard/browser tests: API-level tests exist; NO automated browser
+7. Dashboard/browser tests: API-level tests exist; NO automated browser
    tests today. Add pytest-playwright smoke suite (load, filter chips,
    row detail, rescan disable) — verified manually via Playwright MCP
    2026-12-18 (all green, evidence in session).
@@ -2226,9 +2226,9 @@ die nächste Runde released ist).
 
 User question: how would anyone debug a tool that errors/warns inside
 a GUI scan? Answer found in code: the JobRunner already wrote full
-logs to <projects-root>/logs/<project>-<jobid>.log, but nothing
+logs to `<projects-root>`/logs/`<project>`-`<jobid>`.log, but nothing
 surfaced them. Now: on job end (done/failed/stopped), the log is
-copied to <project>/run-latest.log, and the dashboard's copybar gains
+copied to `<project>`/run-latest.log, and the dashboard's copybar gains
 a "Download run log" link ONLY when the file exists (no dead links on
 CLI-only scans). Static pages link the sibling file directly — no
 server needed. Stopped jobs keep their partial log.
@@ -2312,7 +2312,7 @@ next delta noisy by design — deep-only tools report as "new" once).
 
 First field scan (ionic-vue, default profile) landed — cspell 81,413
 findings confirmed the config-noise prediction (baseline candidate
-#1). User-requested elapsed/duration features shipped: snapshot_history
+candidate 1). User-requested elapsed/duration features shipped: snapshot_history
 records elapsed_sec (CLI measures wall time around run_with_coverage);
 _fmt_duration renders s → m:ss → h:mm:ss → d h:mm in the history rows
 and the stateline ("took 4:12"); live views format client-side via a
@@ -2355,7 +2355,7 @@ test-first (612 tests green):
 
 1. binary_command never saw the subpackage's own node_modules —
    npx fetched the latest eslint 10 against a legacy-config repo.
-   Now: prefer <pkg>/node_modules/.bin when a cwd is given.
+   Now: prefer `<pkg>`/node_modules/.bin when a cwd is given.
 2. eslint 8 rejects --no-warn-ignored (a 9+ flag) as an unknown
    option → exit 2. Now: the adapter reads the installed eslint major
    and adapts its flags. Version support: 8 and 9+ both work.
@@ -2425,7 +2425,7 @@ changes — the loop working end to end: 5× mypy union-attr on
 generate_projects_index's Path | None return in the new tests,
 1× list.append-as-expression in the app test's Popen stub, and the
 severity-help literal duplicated across run/baseline/diff (S1192 —
-consolidated into _SEVERITY_HELP; a direct payoff of the CLI parity
+consolidated into `_SEVERITY_HELP`; a direct payoff of the CLI parity
 work). All fixed, proof rescan: mypy 6 → 1 → 0 for those sites,
 S1192 3 → 0.
 
