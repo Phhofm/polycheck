@@ -1221,6 +1221,78 @@ def dashboard_cmd(
     console.print(f"[green]projects index written:[/green] {out}")
 
 
+@app.command(name="app")
+def app_cmd(
+    path: Path = typer.Argument(
+        Path("."), exists=True, file_okay=False, dir_okay=True, resolve_path=True
+    ),
+    port: int = typer.Option(8137, "--port", help="Port for the dashboard server."),
+) -> None:
+    """Open polycheck like an app: ensure the dashboard server runs,
+    then open the browser.
+
+    Reuses an already-running instance (never spawns a second one);
+    otherwise starts the GUI detached (log in /tmp) and opens the
+    browser as soon as it answers. Also reports the SonarQube
+    (sonarless) readiness the deep profile depends on."""
+    import os
+    import time
+    import webbrowser
+
+    from .dashserver import _polycheck_gui_on, _sonarless_status
+
+    url = f"http://127.0.0.1:{port}"
+    if _polycheck_gui_on(port):
+        console.print(f"[green]Dashboard already running[/green] — {url}")
+        webbrowser.open(url)
+        _print_sonarless_line(_sonarless_status())
+        return
+    log = Path(tempfile.gettempdir()) / f"polycheck-gui-{port}.log"
+    pkg_parent = str(Path(__file__).parent.parent)
+    env = {**os.environ,
+           "PYTHONPATH": pkg_parent + os.pathsep + os.environ.get("PYTHONPATH", ""),
+           "PYTHONUNBUFFERED": "1"}
+    with open(log, "ab") as fh:
+        subprocess.Popen(
+            [sys.executable, "-m", "polycheck", "dashboard", str(path),
+             "--serve", "--port", str(port)],
+            stdout=fh, stderr=subprocess.STDOUT,
+            start_new_session=True, env=env)
+    console.print(f"[dim]starting dashboard (log: {log})…[/dim]")
+    for _ in range(20):
+        if _polycheck_gui_on(port):
+            console.print(f"[green]Dashboard running[/green] — {url}")
+            webbrowser.open(url)
+            _print_sonarless_line(_sonarless_status())
+            return
+        time.sleep(0.5)
+    console.print(
+        f"[red]the dashboard did not come up on port {port} — see "
+        f"{log}[/red]"
+    )
+    raise typer.Exit(code=1)
+
+
+def _print_sonarless_line(status: dict) -> None:
+    if not status.get("docker"):
+        console.print(
+            "[yellow]SonarQube (sonarless):[/yellow] Docker is not running "
+            "— deep scans will skip it."
+        )
+        return
+    if not status.get("installed"):
+        console.print(
+            "[yellow]SonarQube (sonarless):[/yellow] the sonarless binary "
+            "is not installed — deep scans will skip it (see polycheck "
+            "verify-tools)."
+        )
+        return
+    console.print(
+        "[green]SonarQube (sonarless) ready[/green] — deep scans start "
+        "the container on demand."
+    )
+
+
 @app.command(name="prompt")
 def show_prompt(
     plain: bool = typer.Option(

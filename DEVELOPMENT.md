@@ -107,6 +107,39 @@ dev/runtime-lane, so dev pushes trigger nothing).
 - bf-cache note: the HF cache leftover on the SSD was deleted
    (2026-12-21); the server uses the plain model dir only.
 
+## Session: graceful GUI lifecycle + runtime scan-all + polycheck app (2026-12-22)
+
+Three user-requested UX gaps, test-first, 593 tests green:
+
+- **Graceful port handling**: a second `dashboard --serve` no longer
+  tracebacks with EADDRINUSE. `make_server` probes the busy port —
+  a polycheck GUI answers → `GuiAlreadyRunningError` → serve prints
+  the URL and exits 0; anything else → `PortTakenError` → honest
+  `--port` hint, exit 2. Decision: NO automatic kill/restart — killing
+  another instance is a destructive action; `polycheck app` is the
+  explicit replacement path.
+- **Runtime "Scan" button**: `/api/run-runtime` accepts `tool: "all"`
+  (allowlisted alongside lighthouse/axe-core); `JobRunner` expands it
+  to one `--tool` flag per RUNTIME_TOOLS entry, so the run stays a
+  pure runtime-lane job (runtime history, never the findings lane).
+  Non-applicable runtime tools report honest not-applicable rows.
+  runtime.html gets one "Scan — all runtime tools" button; the
+  per-tool Run buttons stay. More runtime tools: deliberately not
+  added now — each needs the Chrome/npx ecosystem; queue only when a
+  field repo actually needs one.
+- **`polycheck app`**: ensures the GUI (reuse running instance, else
+  spawn detached `python -m polycheck dashboard --serve` with the
+  JobRunner's PYTHONPATH pinning, bounded 10s readiness probe, log in
+  /tmp), then opens the browser; reports sonarless readiness. The
+  System card gained a SonarQube row via /api/system's new
+  `sonarless` field — display-only BY DECISION: the sonarless binary
+  owns its container lifecycle (deep scans start it on demand); a
+  polycheck-managed Start button would duplicate that and risk
+  fighting the binary's own docker-clean.
+- Naming guard: the new command is `app_cmd` with
+  `@app.command(name="app")` — a function named `app` shadows the
+  Typer instance and breaks every later decorator.
+
 ## Review triage: qwen4-local dive 17:00 (2026-12-21, score 100)
 
 11 suggestions, 2 confirmed / 9 uncertain. Fixed same-session: the ONE

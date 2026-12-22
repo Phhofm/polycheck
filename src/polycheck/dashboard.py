@@ -267,6 +267,7 @@ _SYSCARD_HTML = """<div class="syscard" id="syscard">
   <div class="sysbar">VRAM <div class="pbar"><div class="pfill" id="srvram"></div></div><span id="svram" class="mono"></span></div>
   <div class="sysbar">RAM <div class="pbar"><div class="pfill" id="sram"></div></div><span id="sramv" class="mono"></span></div>
   <div class="sysbar">Disk <div class="pbar"><div class="pfill" id="sdisk"></div></div><span id="sdiskv" class="mono"></span></div>
+  <div class="sysbar">SonarQube <span id="ssq" class="mono"></span></div>
 </div>"""
 
 _SYSTEM_CSS = """
@@ -315,6 +316,14 @@ function refreshSystem() {
     unloadBtn.classList.toggle('hidden', !d.local_model_loaded);
     loadBtn.onclick = function() { modelAction('load', loadBtn); };
     unloadBtn.onclick = function() { modelAction('unload', unloadBtn); };
+    var sq = document.getElementById('ssq');
+    if (sq && d.sonarless) {
+      sq.textContent = d.sonarless.docker && d.sonarless.installed
+        ? 'ready — deep scans start it on demand'
+        : (d.sonarless.docker
+          ? 'sonarless binary missing (deep scans skip it)'
+          : 'Docker not running — deep sonarless scans will skip');
+    }
   }).catch(function() {});
 }
 function modelAction(action, btn) {
@@ -394,6 +403,19 @@ def _runtime_scan_card(entry: dict, snap: dict) -> str:
         + "</div>")
 
 
+def _runtime_scan_button(run_enabled: bool, project: str) -> str:
+    """One Scan button for the whole runtime lane — runs every runtime
+    tool in a single job, like the Findings lane's Rescan. The
+    per-tool Run buttons stay for targeted runs."""
+    if not run_enabled:
+        return ""
+    return (
+        '<button type="button" class="runtime-run" id="runruntime-all" '
+        'style="margin:0 0 10px">Scan — all runtime tools</button>'
+        '<span id="runtimestatus" class="dim"></span>'
+    )
+
+
 def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
     """The Runtime lane view (runtime.html): the runtime tools (Run
     buttons in serve mode, System card) plus one card per runtime scan
@@ -460,6 +482,7 @@ font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-to
 </nav></header>
 {syscard}
 <h2>Runtime tools</h2>
+{_runtime_scan_button(run_enabled, project)}
 {tools_section}
 <h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
 <p class="dim">Runtime scans audit the BUILT app (Lighthouse: Core Web Vitals
@@ -469,6 +492,19 @@ here and never displace the static findings dashboard's history.</p>
 {static_note}
 <script>var PC = {{project: {json.dumps(project, ensure_ascii=False)}}};</script>
 <script>{_SYSTEM_JS}
+var runall = document.getElementById('runruntime-all');
+if (runall) runall.addEventListener('click', function() {{
+  var st = document.getElementById('runtimestatus');
+  runall.disabled = true;
+  st.textContent = 'Runtime scan starting…';
+  fetch('/api/run-runtime', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{project: PC.project, tool: 'all'}})}})
+  .then(function(r) {{ return r.json(); }}).then(function(d) {{
+    if (!d.ok) {{ runall.disabled = false; st.textContent = 'Error: ' + (d.error || 'failed'); return; }}
+    pollRuntime(d.job.id);
+  }}).catch(function() {{ runall.disabled = false;
+    st.textContent = 'GUI server not running — polycheck dashboard --serve'; }});
+}});
 document.querySelectorAll('.runtime-run').forEach(function(b) {{
   b.addEventListener('click', function() {{
     b.disabled = true;

@@ -635,3 +635,131 @@ def test_api_system_reports_cpu(tmp_path: Path):
         assert cpu is None or (0.0 <= cpu["percent"] <= 100.0)
     finally:
         httpd.shutdown()
+
+
+# --------------------------------------------------------------------------
+# graceful port handling (2026-12-22): a second `dashboard --serve` must
+# report the running instance instead of a traceback.
+
+
+def test_make_server_raises_gui_already_running(tmp_path: Path):
+    from polycheck.dashserver import GuiAlreadyRunningError
+
+    httpd = make_server(tmp_path, port=0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        make_server(tmp_path, port=port)
+        raised = None
+    except GuiAlreadyRunningError as exc:
+        raised = exc
+    assert raised is not None and raised.port == port
+    httpd.shutdown()
+
+
+def test_make_server_raises_port_taken_for_foreign_port(tmp_path: Path):
+    import socket
+
+    from polycheck.dashserver import PortTakenError
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    port = s.getsockname()[1]
+    try:
+        with pytest.raises(PortTakenError):
+            make_server(tmp_path, port=port)
+    finally:
+        s.close()
+
+
+def test_serve_returns_gracefully_when_gui_running(tmp_path: Path, capsys):
+    from polycheck.dashserver import serve
+
+    httpd = make_server(tmp_path, port=0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        serve(tmp_path, port=port)  # must return, not block
+    finally:
+        httpd.shutdown()
+    out = capsys.readouterr().out
+    assert "already running" in out
+    assert str(port) in out
+
+
+def test_run_runtime_all_runs_every_runtime_tool(tmp_path: Path):
+    """The Runtime lane's Scan button: tool 'all' expands to the whole
+    runtime toolset in one job — one click, all applicable analyzers."""
+    (tmp_path / "webproj").mkdir()
+    (tmp_path / "webproj" / "scan-index.json").write_text(json.dumps([
+        {"ts": "1", "repo_path": str(tmp_path / "therepo"),
+         "total": 0, "by_severity": {}, "tools": [], "new": [], "fixed": [],
+         "prev_total": 0, "loc": None, "score": None, "grade": None,
+         "profile": "default", "repo": "therepo",
+         "file": "history/1.json", "ts_display": "x"}]), encoding="utf-8")
+    (tmp_path / "thererepo" if False else tmp_path / "therepo").mkdir()
+    argvs: list[list[str]] = []
+
+    def build(repo, name, profile, tool=None):
+        argv = [sys.executable, "-c", "print('ok')"]
+        argvs.append(argv)
+        return argv
+
+    httpd = make_server(tmp_path, port=0,
+                        runner=JobRunner(tmp_path, command_builder=build))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/run-runtime",
+        data=json.dumps({"project": "webproj", "tool": "all"}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        body = json.loads(resp.read())
+    assert body["ok"] is True
+    job = body["job"]["id"]
+    deadline = time.time() + 5
+    status = None
+    while time.time() < deadline:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/jobs", timeout=5) as resp:
+            jobs = json.loads(resp.read())["jobs"]
+        status = next(j["status"] for j in jobs if j["id"] == job)
+        if status == "done":
+            break
+        time.sleep(0.1)
+    assert status == "done"
+    httpd.shutdown()
+
+
+def test_default_command_runtime_all_expands_tools(tmp_path: Path):
+    """tool='all' → one --tool flag per runtime tool, so the scan stays
+    a runtime-lane run (all results runtime → runtime history)."""
+    from polycheck.dashserver import JobRunner
+    from polycheck.history import RUNTIME_TOOLS
+
+    argv = JobRunner(tmp_path)._default_command(
+        tmp_path / "r", "proj", "deep", tool="all")
+    pairs = [argv[i + 1] for i, a in enumerate(argv) if a == "--tool"]
+    assert pairs == list(RUNTIME_TOOLS)
+
+
+def test_api_system_reports_sonarless_status(tmp_path: Path, monkeypatch):
+    """The System card's SonarQube row reads /api/system's sonarless
+    field — display-only, the container lifecycle stays with the
+    sonarless binary."""
+    from polycheck import dashserver
+
+    monkeypatch.setattr(dashserver, "_sonarless_status",
+                        lambda: {"docker": True, "installed": False})
+    httpd = make_server(tmp_path, port=0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/system", timeout=5) as resp:
+            body = json.loads(resp.read())
+    finally:
+        httpd.shutdown()
+    assert body["ok"] is True
+    assert body["sonarless"] == {"docker": True, "installed": False}

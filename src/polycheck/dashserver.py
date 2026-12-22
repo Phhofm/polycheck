@@ -24,6 +24,7 @@ is built like one):
 """
 from __future__ import annotations
 
+import errno
 import functools
 import json
 import os
@@ -163,7 +164,7 @@ def validate_runtime_request(root: Path, payload: dict) -> tuple[Path, str, str]
     """
     name = str(payload.get("project") or "")
     tool = str(payload.get("tool") or "")
-    if tool not in RUNTIME_TOOLS:
+    if tool not in (*RUNTIME_TOOLS, "all"):
         raise ValueError(f"unknown runtime tool: {tool!r}")
     repo = _project_repo_or_error(Path(root), name)
     return repo, name, tool
@@ -288,7 +289,12 @@ class JobRunner:
                 "--report-dir", str(self.root / name)]
         if profile and profile != "default":
             argv += ["--profile", profile]
-        if tool:
+        if tool == "all":
+            # one --tool flag per runtime tool: the scan stays a pure
+            # runtime run (all results runtime → runtime lane history)
+            for rt in RUNTIME_TOOLS:
+                argv += ["--tool", rt]
+        elif tool:
             argv += ["--tool", tool]
         return argv
 
@@ -433,15 +439,55 @@ class JobRunner:
 
 def make_server(root: Path, port: int = 8137, runner: JobRunner | None = None,
                 binary: str | None = None):
-    """Build the GUI server (tests pass port=0 and their own runner)."""
+    """Build the GUI server (tests pass port=0 and their own runner).
+
+    A busy port never crashes with a raw traceback: when the thing
+    already serving the port IS a polycheck dashboard, GuiAlreadyRunningError
+    says so; any other occupant becomes PortTakenError."""
     from http.server import ThreadingHTTPServer
 
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     the_runner: JobRunner = runner if runner is not None else JobRunner(root, binary=binary)
-    return ThreadingHTTPServer(
-        ("127.0.0.1", port), functools.partial(DashboardHandler, root, the_runner)
-    )
+    try:
+        return ThreadingHTTPServer(
+            ("127.0.0.1", port), functools.partial(DashboardHandler, root, the_runner)
+        )
+    except OSError as exc:
+        if getattr(exc, "errno", None) == errno.EADDRINUSE:
+            if _polycheck_gui_on(port):
+                raise GuiAlreadyRunningError(port) from exc
+            raise PortTakenError(port) from exc
+        raise
+
+
+class GuiAlreadyRunningError(RuntimeError):
+    """The port is served by an existing polycheck dashboard."""
+
+    def __init__(self, port: int) -> None:
+        super().__init__(f"polycheck dashboard already running on port {port}")
+        self.port = port
+
+
+class PortTakenError(RuntimeError):
+    """The port is in use by a non-polycheck program."""
+
+    def __init__(self, port: int) -> None:
+        super().__init__(f"port {port} is in use by another program")
+        self.port = port
+
+
+def _polycheck_gui_on(port: int) -> bool:
+    """True when http://127.0.0.1:<port>/api/system answers like the
+    polycheck GUI (200 + ok:true). A heuristic — another program that
+    answers exactly like that would be misidentified, which is
+    harmless: the user gets 'already running' plus the URL either way."""
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/system", timeout=2) as resp:
+            return resp.status == 200 and bool(json.loads(resp.read()).get("ok"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
 
 
 def _cpu_percent() -> dict | None:
@@ -465,6 +511,21 @@ def _cpu_percent() -> dict | None:
     if delta <= 0:
         return None
     return {"percent": round(100.0 * (1.0 - idle_delta / delta), 1)}
+
+
+def _sonarless_status() -> dict:
+    """SonarQube (sonarless) readiness for the System card: docker up
+    and the sonarless binary installed. The container lifecycle stays
+    with the sonarless binary itself — deep scans start it on demand;
+    this is display-only."""
+    try:
+        from .tools.sonarless import SonarlessTool, _docker_available
+
+        docker = _docker_available()
+        installed = SonarlessTool().is_installed()
+    except Exception:  # noqa: BLE001 — a status probe must never 500 the card
+        return {"docker": False, "installed": False}
+    return {"docker": docker, "installed": installed}
 
 
 class DashboardHandler(SimpleHTTPRequestHandler):
@@ -799,6 +860,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "disk": {"used": disk.used, "total": disk.total},
             "vram": vram,
             "local_model_loaded": loaded,
+            "sonarless": _sonarless_status(),
         })
 
 
@@ -842,8 +904,26 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
 
 def serve(root: Path, port: int = 8137, binary: str | None = None) -> None:
-    """Blocking: run the GUI server until Ctrl+C."""
-    httpd = make_server(root, port=port, binary=binary)
+    """Blocking: run the GUI server until Ctrl+C.
+
+    A second `dashboard --serve` never tracebacks: when this GUI is
+    already up it says so and returns (the user's goal — a dashboard —
+    is already satisfied); a foreign port occupant gets an honest
+    pointer to --port instead."""
+    try:
+        httpd = make_server(root, port=port, binary=binary)
+    except GuiAlreadyRunningError as exc:
+        print(
+            f"polycheck dashboard is already running — "
+            f"http://127.0.0.1:{exc.port}"
+        )
+        return
+    except PortTakenError as exc:
+        print(
+            f"port {exc.port} is in use by another program — pick another: "
+            "polycheck dashboard --serve --port <port>"
+        )
+        raise SystemExit(2) from None
     print(
         f"polycheck dashboard GUI — http://127.0.0.1:{port} "
         "(localhost only; Ctrl+C to stop)"

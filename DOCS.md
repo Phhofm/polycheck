@@ -137,8 +137,18 @@ polycheck mcp                              # start the MCP server
 polycheck detected                         # show the languages polycheck detects here
 polycheck dashboard <report-dir>           # generate dashboard.html from scan history
 polycheck dashboard <root> --serve         # interactive GUI server (New scan form, port 8137)
+polycheck app [PATH]                       # ensure the server runs, then open the browser
+polycheck trend [PATH]                     # score/findings trend over the scan history
+polycheck baseline [PATH] --profile pr     # snapshot findings as the diff baseline (same flags as run)
+polycheck diff [PATH] --since v1.0         # findings delta against a git tag (worktree scan, gate on new)
 polycheck explain <tool>                   # install hints for one tool
 ```
+
+A second `dashboard --serve` never crashes: when the GUI is already up
+it reports the URL and exits cleanly (`polycheck app` reuses it too);
+a port held by another program gets a `--port` hint. The System card
+shows SonarQube (sonarless) readiness — deep scans start the container
+on demand, the status is display-only.
 
 ---
 
