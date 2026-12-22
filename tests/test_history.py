@@ -1252,3 +1252,21 @@ def test_empty_scan_without_plan_skips_snapshot(tmp_path: Path):
 
     assert out is None
     assert len(load_index(d)) == before
+
+
+def test_review_mode_selector_is_mutually_exclusive(tmp_path: Path):
+    """Deep dive and bundle mode are one choice, not two independent
+    checkboxes (field finding: both selectable at once)."""
+    from polycheck.review_page import generate_review_page
+    from polycheck.history import snapshot_history
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj", repo_path="src")
+    html = generate_review_page(d).read_text(encoding="utf-8")
+    assert '<input type="radio" name="rvmode" id="rvdive" checked>' in html
+    assert '<input type="radio" name="rvmode" id="rvbundle">' in html
+    # the submit handler still keys on the bundle radio
+    assert 'document.getElementById("rvbundle").checked' in html
+    # the submit handler still keys on the bundle radio
+    assert 'document.getElementById("rvbundle").checked' in html

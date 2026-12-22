@@ -2341,3 +2341,13 @@ Two follow-ups from the same incident:
   candidates) writes no reports and no snapshot. The ionic report
   files were repaired from the deep snapshot (17,681 findings
   restored), so the re-run review reads real data.
+
+## UI fix: review mode selector (2026-12-22)
+
+Field finding: deep dive and bundle mode were two independent
+checkboxes (both selectable at once). Now a radio pair
+(name="rvmode", dive default) — the submit handler's
+rvbundle.checked logic is unchanged. Also logged: the findings
+dashboard carries dead review JS/CSS (rvload/rvrun/rvbase/rvkey/
+rvdive handlers without HTML elements — the form lives on
+review.html since the lanes split); cleanup candidate.
