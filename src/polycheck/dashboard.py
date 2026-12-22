@@ -753,7 +753,8 @@ def _rescan_html(snap: dict, historical: bool) -> str:
         )
         return (
             '<button type="button" id="rescanbtn">Rescan</button>'
-            f'<select id="rescanprofile" class="rescanprofile">{options}</select>'
+            f'<select id="rescanprofile" class="rescanprofile" '
+            f'aria-label="Profile for the rescan">{options}</select>'
             '<span id="rescanstatus" class="dim"></span>'
         )
     return ""
@@ -1506,7 +1507,7 @@ def generate_projects_index(root: Path) -> Path | None:
   <form id="nsform">
     <input id="nsrepo" type="text" placeholder="pick a folder with the Browse button, or paste a path" autocomplete="off">
     <button type="button" id="nsbrowse">Browse…</button>
-    <select id="nsprofile">
+    <select id="nsprofile" aria-label="Scan profile">
       <option value="deep" selected>deep — first pass, everything incl. link checks</option>
       <option value="default">default — whole repo, MEDIUM gate</option>
     </select>

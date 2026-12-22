@@ -128,6 +128,32 @@ def test_dashboard_no_truncation_note_when_everything_fits(tmp_path: Path):
     assert "showing " not in html
 
 
+def test_dashboard_selects_have_accessible_names(tmp_path: Path):
+    """axe-core flagged our own generated dashboard (HIGH select-name):
+    a <select> without an accessible name is unusable for screen
+    readers — the product's own UI must pass its own a11y tool."""
+    from polycheck.dashboard import (
+        generate_dashboard,
+        generate_projects_index,
+        generate_runtime_page,
+    )
+
+    project = tmp_path / "proj"
+    snapshot_history(project, [_finding("ruff", "F401")],
+                     [_fake_result("ruff")], None, "default", repo="web",
+                     repo_path=str(tmp_path))
+    dash = generate_dashboard(project, project="proj").read_text(
+        encoding="utf-8")
+    assert 'aria-label="Profile for the rescan"' in dash
+    index_path = generate_projects_index(tmp_path)
+    assert index_path is not None
+    assert 'aria-label="Scan profile"' in index_path.read_text(
+        encoding="utf-8")
+    runtime = generate_runtime_page(project, project="proj").read_text(
+        encoding="utf-8")
+    assert "<select" not in runtime  # the runtime lane has no select
+
+
 def test_dashboard_generation_embeds_truth_and_state(tmp_path: Path):
     findings = [
         _finding("cargo-audit", "RUSTSEC-X", file="Cargo.lock", severity=Severity.CRITICAL),
