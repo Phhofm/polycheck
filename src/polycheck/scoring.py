@@ -78,7 +78,7 @@ def _triviality_cap(repo_loc: int | None, score: int) -> int:
     return score
 
 
-def _score_for_page(
+def score_for_page(
     report_dir: Path, snap: dict, historical: bool,
 ) -> dict:
     """The page's score: the untriaged state against the CURRENT baseline

@@ -363,7 +363,7 @@ def _baselined_state(report_dir: Path, snap: dict) -> dict | None:
     return None
 
 
-def _rescan_possible(report_dir: Path) -> bool:
+def rescan_possible(report_dir: Path) -> bool:
     """A review can run when the project's scan history records the repo
     path (the GUI starts jobs against it)."""
     index = load_index(report_dir)

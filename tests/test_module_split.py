@@ -18,7 +18,7 @@ def test_scoring_module_exists_and_is_documented():
         assert needle in scoring.__doc__, f"docstring lacks {needle!r}"
     for name in ("score_from_snapshot", "SEV_ORDER", "SEV_SHORT",
                  "_grade", "_severity_cap", "_triviality_cap",
-                 "_score_for_page"):
+                 "score_for_page"):
         assert hasattr(scoring, name), name
 
 

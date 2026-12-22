@@ -20,14 +20,14 @@ from typing import Any
 from .history import (
     RUNTIME_TOOLS,
     STATE_RESCAN_CLEAN,
-    _rescan_possible,
     compute_state,
     ingest_report_json,
     load_index,
     load_runtime_index,
+    rescan_possible,
 )
 from .runner import BASELINE_FILENAME
-from .scoring import SEV_ORDER, SEV_SHORT, _score_for_page
+from .scoring import SEV_ORDER, SEV_SHORT, score_for_page
 
 
 def _esc(s: Any) -> str:
@@ -127,6 +127,19 @@ def _findings_rows(snapshot: dict, cap: int = 600) -> list[dict]:
     rest = [f for f in snapshot["findings"] if f["severity"] not in ("CRITICAL", "HIGH")]
     rest.sort(key=lambda f: (SEV_ORDER.get(f["severity"], 9), f["tool"], f["file"] or ""))
     return (rows + rest)[:cap]
+
+
+def _truncation_note(snapshot: dict, cap: int = 600) -> str:
+    """The table shows a capped slice of the findings — say so instead
+    of showing a quietly partial list (D1: silent nothing)."""
+    total = len(snapshot.get("findings", []))
+    shown = min(total, cap)
+    if total <= shown:
+        return ""
+    return (
+        f'<div class="dim" id="truncation-note">showing {shown} of {total} '
+        "findings — CRITICAL/HIGH are always in full; the full list is in "
+        "polycheck-report.json and window.__PC_DATA__</div>")
 
 
 def _fmt_duration(seconds: float | None) -> str:
@@ -267,7 +280,7 @@ def _dashboard_ctx(
     sev = snap.get("by_severity", {})
     counts = {k: sev.get(k, 0) for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")}
     rows = _findings_rows(snap)
-    score_info = _score_for_page(report_dir, snap, historical)
+    score_info = score_for_page(report_dir, snap, historical)
     report_abs = str(report_dir.resolve())
     run_log = report_dir / "run-latest.log"
     tools = snap.get("tools", [])
@@ -288,6 +301,7 @@ def _dashboard_ctx(
         "run_log": run_log.exists(),
         "triage_prompt": _triage_prompt(report_abs),
         "finding_rows": _finding_rows_html(rows),
+        "findings_note": _truncation_note(snap),
         "tool_rows": _tool_rows_html(tools),
         "data": data,
     })
@@ -527,7 +541,7 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
     violation counts. The runtime scans never touch the findings
     dashboard's data; this page is where they live."""
     report_dir = Path(report_dir)
-    run_enabled = _rescan_possible(report_dir)
+    run_enabled = rescan_possible(report_dir)
     index = load_runtime_index(report_dir)
     cards: list[str] = []
     for entry in reversed(index):
@@ -769,7 +783,7 @@ def _chrome_ctx(
         f'this is not the current state — <a href="../../dashboard.html">open the current dashboard</a></div>'
         if historical else ""
     )
-    score = _score_for_page(report_dir, snap, historical)["score"]
+    score = score_for_page(report_dir, snap, historical)["score"]
     if state_info is None:
         state_info = compute_state(report_dir, snap, index)
     return {
@@ -857,6 +871,7 @@ def _dashboard_doc(ctx: dict) -> str:
     rows = ctx["rows"]
     filter_chips = ctx["filter_chips"]
     finding_rows = ctx["finding_rows"]
+    findings_note = ctx["findings_note"]
     triage_prompt = ctx["triage_prompt"]
     report_abs = ctx["report_abs"]
     data = ctx["data"]
@@ -1100,6 +1115,7 @@ def _dashboard_doc(ctx: dict) -> str:
   <tr><th>sev</th><th>tool · rule</th><th>location</th><th>message</th></tr>
   {finding_rows}
 </table>
+{findings_note}
 <footer>
   generated from scan history · static page, no server · open findings = not baselined ·
   for LLMs and scripts: window.__PC_DATA__ or polycheck-report.json

@@ -19,7 +19,7 @@ from .dashboard import (
     _SYSTEM_JS,
     _esc,
 )
-from .history import _rescan_possible
+from .history import rescan_possible
 
 _REVIEW_CATEGORIES = {"architecture", "structure", "consolidation", "docs",
                       "api", "ux", "workflow"}
@@ -382,7 +382,7 @@ def generate_review_page(report_dir: Path, project: str = "") -> Path:
     One view per analysis lane — the findings dashboard stays lean."""
     report_dir = Path(report_dir)
     local = LOCAL_REVIEW_DEFAULTS
-    run_enabled = _rescan_possible(report_dir)
+    run_enabled = rescan_possible(report_dir)
     cards = _review_history_cards(report_dir)
     form = ""
     if run_enabled:

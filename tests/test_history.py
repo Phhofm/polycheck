@@ -102,6 +102,31 @@ def test_snapshot_delta_ignores_line_shift(tmp_path: Path):
     assert (entry["new"], entry["fixed"]) == (0, 0)
 
 
+def test_dashboard_notes_findings_truncation(tmp_path: Path):
+    """The findings table caps the embed at 600 rows (CRITICAL/HIGH
+    always in full) — a repo with thousands of findings must SAY so,
+    never show a quietly partial table (D1: silent nothing)."""
+    from polycheck.dashboard import generate_dashboard
+
+    findings = [_finding("ruff", "F401", file=f"f{i}.py")
+                for i in range(700)]
+    snapshot_history(tmp_path, findings, [_fake_result("ruff")],
+                     None, "default", repo="web")
+    html = generate_dashboard(tmp_path, project="web").read_text(
+        encoding="utf-8")
+    assert "showing 600 of 700 findings" in html
+
+
+def test_dashboard_no_truncation_note_when_everything_fits(tmp_path: Path):
+    from polycheck.dashboard import generate_dashboard
+
+    snapshot_history(tmp_path, [_finding("ruff", "F401")],
+                     [_fake_result("ruff")], None, "default", repo="web")
+    html = generate_dashboard(tmp_path, project="web").read_text(
+        encoding="utf-8")
+    assert "showing " not in html
+
+
 def test_dashboard_generation_embeds_truth_and_state(tmp_path: Path):
     findings = [
         _finding("cargo-audit", "RUSTSEC-X", file="Cargo.lock", severity=Severity.CRITICAL),
