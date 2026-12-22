@@ -1044,3 +1044,23 @@ def test_new_scan_form_offers_default_and_deep_only(tmp_path: Path):
     html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
     assert 'value="pr"' not in html
     assert 'value="deep"' in html and 'value="default"' in html
+
+
+def test_rescan_offers_profile_choice(tmp_path: Path):
+    """Rescan repeats the recorded profile by default — but the user can
+    pick another one (deep after a default onboarding, pr for the
+    Day-2 gate) right at the button."""
+    from polycheck.dashboard import generate_dashboard
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj", repo_path="src",
+                     profile="default")
+    generate_dashboard(d, project="proj")
+    html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert 'id="rescanprofile"' in html
+    assert 'value="default" selected' in html
+    assert 'value="deep"' in html and 'value="pr"' in html
+    assert "rescanprofile" in html.replace('id="rescanprofile"', "", 1)
+    # the click handler reads the picker, falling back to the recorded profile
+    assert "|| {}).value || PC.profile" in html

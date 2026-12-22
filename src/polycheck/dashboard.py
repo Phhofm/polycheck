@@ -622,11 +622,20 @@ def _runtime_html(tools: list[dict], run_enabled: bool, report_dir=None) -> str:
 
 
 def _rescan_html(snap: dict, historical: bool) -> str:
-    """The Rescan button + status span; hidden for archive pages and
-    repos without a recorded path (the server cannot rescan those)."""
+    """The Rescan control: button + profile picker (preselected to the
+    scan's own profile — a default-onboarded project can step up to
+    deep here, a deep project can drop to the fast Day-2 pr gate) +
+    status span; hidden for archive pages and repos without a recorded
+    path (the server cannot rescan those)."""
     if snap.get("repo_path") and not historical:
+        recorded = snap.get("profile") or "default"
+        options = "".join(
+            f'<option value="{p}"{" selected" if p == recorded else ""}>{p}</option>'
+            for p in ("deep", "default", "pr")
+        )
         return (
             '<button type="button" id="rescanbtn">Rescan</button>'
+            f'<select id="rescanprofile" class="rescanprofile">{options}</select>'
             '<span id="rescanstatus" class="dim"></span>'
         )
     return ""
@@ -826,6 +835,8 @@ def _dashboard_doc(ctx: dict) -> str:
     border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;padding:10px}}
   #rescanbtn{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
     font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
+  .rescanprofile{{background:var(--bg);border:1px solid var(--line);color:var(--text);
+    font-family:var(--mono);font-size:11px;padding:5px 8px;margin-right:8px}}
   .runtime{{margin-top:6px}}
   .rtcard{{border:1px solid var(--line);padding:10px 12px;margin-bottom:8px}}
   .rtcard b{{font-size:13px}}
@@ -1096,7 +1107,9 @@ if (rescanbtn) rescanbtn.addEventListener('click', function(){{
   st.textContent = 'Starting rescan…';
   rescanbtn.disabled = true;
   fetch('/api/new-scan', {{method:'POST', headers:{{'Content-Type':'application/json'}},
-    body: JSON.stringify({{repo_path: PC.repo_path, profile: PC.profile, name: PC.project}})}})
+    body: JSON.stringify({{repo_path: PC.repo_path,
+      profile: (document.getElementById('rescanprofile') || {{}}).value || PC.profile,
+      name: PC.project}})}})
   .then(function(r){{ return r.json(); }}).then(function(d){{
     if (!d.ok) {{ st.textContent = 'Error: ' + (d.error || 'failed'); rescanbtn.disabled = false; return; }}
     activeJobId = d.job.id;

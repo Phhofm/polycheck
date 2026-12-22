@@ -2120,3 +2120,11 @@ machine snapshot of an ITERATIVE loop: fixed = new==0 vs previous scan
 (new findings may appear while old ones disappear → back to findings
 open), rescan clean = 0 findings, triaged/baselined = every current
 fingerprint in the baseline.
+
+## Session: rescan profile picker (2026-12-22)
+
+Rescan hard-coded PC.profile (the last scan's profile) — a project
+onboarded with default could not step up to deep without the New-scan
+detour. Now the Rescan button carries a profile picker (deep/default/
+pr, preselected to the scan's own profile); the click posts the picker
+value, falling back to the recorded profile. 599 tests green.
