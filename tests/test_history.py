@@ -563,6 +563,15 @@ def test_score_caps_at_99_with_any_open_finding_even_low():
     assert out["score"] == 99 and out["grade"] == "A"
 
 
+def test_score_caps_at_99_when_dilution_would_round_to_100():
+    snap = {"total": 1000, "by_severity": {"LOW": 1000}}
+    # weighted 100, 500k LOC → density 0.2 → density score 100 −
+    # round(0.4) = 100. The any-finding cap holds it at 99: the
+    # rounding artifact must not mint a perfect score.
+    out = score_from_snapshot(snap, 500000)
+    assert out["score"] == 99 and out["grade"] == "A"
+
+
 def test_score_100_requires_zero_findings_of_any_severity():
     snap = {"total": 0, "by_severity": {}}
     out = score_from_snapshot(snap, 5000)
@@ -1433,16 +1442,7 @@ def test_dashboard_groups_the_npm_audit_flood(tmp_path: Path):
     assert re.search(r"tar.*\b10\b", html) or ">tar<" in html
 
 
-def test_score_caps_at_99_with_any_open_finding_even_low():
-    """The any-finding cap: a spotless-but-for-LOW repo with enough
-    dilution would round the density score UP TO 100 — 100 is reserved
-    for zero open findings of any severity (module docstring, cap 2)."""
-    snap = {"total": 1000, "by_severity": {"LOW": 1000}}
-    # weighted 100, 500k LOC → density 0.2 → density score 100 −
-    # round(0.4) = 100. The any-finding cap holds it at 99: the
-    # rounding artifact must not mint a perfect score.
-    out = score_from_snapshot(snap, 500000)
-    assert out["score"] == 99 and out["grade"] == "A"
+
 
 
 def test_score_floors_at_zero_under_extreme_density():
