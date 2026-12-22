@@ -1431,3 +1431,29 @@ def test_dashboard_groups_the_npm_audit_flood(tmp_path: Path):
     assert html.count("Dependency vulnerabilities") == 1
     # grouped rows carry the package and its advisory count
     assert re.search(r"tar.*\b10\b", html) or ">tar<" in html
+
+
+def test_score_caps_at_99_with_any_open_finding_even_low():
+    """The any-finding cap: a spotless-but-for-LOW repo with enough
+    dilution would round the density score UP TO 100 — 100 is reserved
+    for zero open findings of any severity (module docstring, cap 2)."""
+    snap = {"total": 1000, "by_severity": {"LOW": 1000}}
+    # weighted 100, 500k LOC → density 0.2 → density score 100 −
+    # round(0.4) = 100. The any-finding cap holds it at 99: the
+    # rounding artifact must not mint a perfect score.
+    out = score_from_snapshot(snap, 500000)
+    assert out["score"] == 99 and out["grade"] == "A"
+
+
+def test_score_floors_at_zero_under_extreme_density():
+    snap = {"total": 100, "by_severity": {"CRITICAL": 10}}
+    out = score_from_snapshot(snap, 100)
+    assert out["score"] == 0 and out["grade"] == "D"
+
+
+def test_triviality_cap_never_raises_a_severity_capped_score():
+    """Cap order: severity caps first, triviality second — a CRITICAL
+    repo below 100 LOC stays D (49), it must not be promoted to B."""
+    snap = {"total": 1, "by_severity": {"CRITICAL": 1}}
+    out = score_from_snapshot(snap, 50)
+    assert out["score"] == 49 and out["grade"] == "D"
