@@ -40,6 +40,7 @@ from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
+from . import __version__
 from .dashboard import (
     generate_dashboard,
     generate_projects_index,
@@ -860,6 +861,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "disk": {"used": disk.used, "total": disk.total},
             "vram": vram,
             "local_model_loaded": loaded,
+            "server_version": __version__,
             "sonarless": _sonarless_status(),
         })
 

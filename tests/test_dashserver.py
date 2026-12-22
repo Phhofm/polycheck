@@ -763,3 +763,21 @@ def test_api_system_reports_sonarless_status(tmp_path: Path, monkeypatch):
         httpd.shutdown()
     assert body["ok"] is True
     assert body["sonarless"] == {"docker": True, "installed": False}
+
+
+def test_api_system_reports_server_version(tmp_path: Path):
+    """The System card shows the SERVING code's version — version drift
+    between the server and the recorded scan snapshots becomes visible
+    (the stale-pipx failure mode)."""
+    import polycheck
+
+    httpd = make_server(tmp_path, port=0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/system", timeout=5) as resp:
+            body = json.loads(resp.read())
+    finally:
+        httpd.shutdown()
+    assert body["server_version"] == polycheck.__version__

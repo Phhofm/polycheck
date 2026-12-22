@@ -259,6 +259,7 @@ _RUNTIME_LABELS = {"lighthouse": "Lighthouse", "axe-core": "axe-core"}
 
 _SYSCARD_HTML = """<div class="syscard" id="syscard">
   <div class="sysrow"><b>System</b>
+    <span id="sysver" class="mono"></span>
     <span id="sysmodel" class="dim">checking model…</span>
     <button type="button" id="sysload" class="hidden">Load LLM model</button>
     <button type="button" id="sysunload" class="hidden">Unload LLM model (free resources)</button>
@@ -309,6 +310,8 @@ function refreshSystem() {
     var model = document.getElementById('sysmodel');
     var loadBtn = document.getElementById('sysload');
     var unloadBtn = document.getElementById('sysunload');
+    var ver = document.getElementById('sysver');
+    if (ver && d.server_version) ver.textContent = 'server v' + d.server_version;
     model.textContent = d.local_model_loaded
       ? 'Qwen4 loaded (warm) — LLM review ready'
       : 'Qwen4 not loaded — LLM review loads it on demand';

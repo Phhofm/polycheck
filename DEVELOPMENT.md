@@ -107,6 +107,21 @@ dev/runtime-lane, so dev pushes trigger nothing).
 - bf-cache note: the HF cache leftover on the SSD was deleted
    (2026-12-21); the server uses the plain model dir only.
 
+## Session: dashboard status display (2026-12-22, later morning)
+
+User asked whether the dashboard shows version/system/health. Audit:
+most already existed (System card with CPU/VRAM/RAM/disk + model
+load/unload in serve mode; snapshot version in the page header;
+sonarless readiness row since this morning). One real gap fixed:
+`/api/system` now carries `server_version`, and the System card shows
+"server v<ver>" — making version drift between the serving code and
+the recorded scan snapshots visible (the exact stale-pipx failure
+mode hit the same morning). Decision on SonarQube container state:
+NOT probed — polycheck delegates the container lifecycle to the
+sonarless binary and never names the container; guessing an external
+tool's container naming would be brittle coupling. Docker+binary
+readiness stays the honest abstraction.
+
 ## Session: graceful GUI lifecycle + runtime scan-all + polycheck app (2026-12-22)
 
 Three user-requested UX gaps, test-first, 593 tests green:
