@@ -46,6 +46,30 @@ _COV_PAYLOAD = {
         "missing_lines": [1]}}}
 
 
+def _lh_partial(argv: list, cwd: Path | None, repo: Path
+                ) -> subprocess.CompletedProcess:
+    """The landingpage package fails (rc 1), every other package gets
+    the real lighthouse fixture report."""
+    if cwd == repo / "landingpage":
+        return subprocess.CompletedProcess(argv, 1, "", "Runtime error")
+    fixture = json.loads(
+        (Path(__file__).parent / "resources" / "lighthouse-fixture.json")
+        .read_text(encoding="utf-8"))
+    out = next(a for a in argv if a.startswith("--output-path="))
+    Path(out.split("=", 1)[1]).write_text(json.dumps(fixture), encoding="utf-8")
+    return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def _coverage_fake_run(calls: list, argv: list, **kwargs):
+    """One coverage CLI invocation: record it, and serve the fixture
+    payload when the command is `coverage json`."""
+    calls.append((argv, kwargs.get("cwd")))
+    if argv[:2] == ["coverage", "json"]:
+        out = Path(argv[argv.index("-o") + 1])
+        out.write_text(json.dumps(_COV_PAYLOAD), encoding="utf-8")
+    return subprocess.CompletedProcess(argv, 0, "", "")
+
+
 def _ionic_like(tmp_path: Path) -> Path:
     """Root is tooling-only (no web surface); the app lives in client/."""
     (tmp_path / "package.json").write_text(
@@ -149,20 +173,11 @@ def test_lighthouse_partial_failure_keeps_good_packages(tmp_path, monkeypatch):
     bad = repo / "landingpage"
     bad.mkdir()
     (bad / "index.html").write_text("<h1>x</h1>", encoding="utf-8")
-    fixture = json.loads(
-        (Path(__file__).parent / "resources" / "lighthouse-fixture.json")
-        .read_text(encoding="utf-8"))
     calls: list[Path | None] = []
 
     def fake_run(argv, **kwargs):
-        cwd = kwargs.get("cwd")
-        calls.append(cwd)
-        if cwd == repo / "landingpage":
-            return subprocess.CompletedProcess(argv, 1, "", "Runtime error")
-        out = next(a for a in argv if a.startswith("--output-path="))
-        Path(out.split("=", 1)[1]).write_text(
-            json.dumps(fixture), encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        calls.append(kwargs.get("cwd"))
+        return _lh_partial(argv, kwargs.get("cwd"), repo)
 
     monkeypatch.setattr(lighthouse.subprocess, "run", fake_run)
     findings = LighthouseTool().run(repo)
@@ -395,12 +410,7 @@ def test_coverage_runs_each_python_package(tmp_path: Path, monkeypatch):
     calls: list[tuple[list, Path | None]] = []
 
     def fake_run(argv, **kwargs):
-        calls.append((argv, kwargs.get("cwd")))
-        if argv[:2] == ["coverage", "json"]:
-            out = Path(argv[argv.index("-o") + 1])
-            out.write_text(json.dumps(_COV_PAYLOAD), encoding="utf-8")
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        return _coverage_fake_run(calls, argv, **kwargs)
 
     monkeypatch.setattr("polycheck.tools.coverage.subprocess.run", fake_run)
     tool = CoverageTool()

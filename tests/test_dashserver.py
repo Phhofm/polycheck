@@ -772,6 +772,25 @@ def test_default_command_omits_runtime_url_when_unset(tmp_path: Path):
     assert "--runtime-url" not in argv
 
 
+def _runtime_url_get(port: int) -> dict:
+    with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/api/runtime-url"
+            f"?project=webproj", timeout=5) as resp:
+        return json.loads(resp.read())
+
+
+def _runtime_url_post(port: int, payload: dict) -> tuple[dict, int]:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/runtime-url",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read()), resp.status
+    except urllib.error.HTTPError as exc:
+        return json.loads(exc.read()), exc.code
+
+
 def test_runtime_url_roundtrip(tmp_path: Path):
     """GET/POST /api/runtime-url: the Runtime lane's per-project app
     URL, persisted in the project's report dir, validated (http/https
@@ -781,37 +800,32 @@ def test_runtime_url_roundtrip(tmp_path: Path):
     httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-
-    def _get():
-        with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/api/runtime-url"
-                f"?project=webproj", timeout=5) as resp:
-            return json.loads(resp.read())
-
-    def _post(payload):
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/runtime-url",
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                return json.loads(resp.read()), resp.status
-        except urllib.error.HTTPError as exc:
-            return json.loads(exc.read()), exc.code
-
     try:
-        assert _get() == {"ok": True, "url": ""}
-        body, code = _post({"project": "webproj",
-                            "url": "http://127.0.0.1:8173"})
+        body, code = _runtime_url_post(port, {"project": "webproj",
+                                              "url": "http://127.0.0.1:8173"})
         assert code == 200 and body["ok"] is True
-        assert _get() == {"ok": True, "url": "http://127.0.0.1:8173"}
+        assert _runtime_url_get(port) == {"ok": True, "url": "http://127.0.0.1:8173"}
         assert json.loads(
             (tmp_path / "webproj" / "runtime.json").read_text())
-        body, code = _post({"project": "webproj", "url": "ftp://nope"})
-        assert code == 400 and body["ok"] is False
-        body, code = _post({"project": "webproj", "url": ""})
+        body, code = _runtime_url_post(port, {"project": "webproj",
+                                              "url": ""})
         assert code == 200 and body["ok"] is True   # empty clears it
-        assert _get() == {"ok": True, "url": ""}
+        assert _runtime_url_get(port) == {"ok": True, "url": ""}
+    finally:
+        httpd.shutdown()
+
+
+def test_runtime_url_rejects_non_http(tmp_path: Path):
+    """Scheme hygiene: ftp (or anything non-http/https) is a 400 — a
+    LAN dev server is the normal target, arbitrary schemes are not."""
+    (tmp_path / "webproj").mkdir()
+    httpd = make_server(tmp_path, port=0, runner=JobRunner(tmp_path))
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        body, code = _runtime_url_post(port, {"project": "webproj",
+                                              "url": "ftp://nope"})
+        assert code == 400 and body["ok"] is False
     finally:
         httpd.shutdown()
 

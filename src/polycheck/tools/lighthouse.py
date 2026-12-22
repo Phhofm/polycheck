@@ -104,10 +104,9 @@ class LighthouseTool(Tool):
             finally:
                 if shutdown:
                     shutdown()
-        return self._run_packages(repo, cfg, "lighthouse-runtime-error")
+        return self._run_packages(repo, cfg)
 
-    def _run_packages(self, repo: Path, cfg: dict,
-                      error_rule: str) -> list[Finding]:
+    def _run_packages(self, repo: Path, cfg: dict) -> list[Finding]:
         """One audit per web-app package (root '.' included). Partial
         failure keeps the good packages' findings: each failure becomes
         its own named finding (D1: a failed audit never reads as clean);

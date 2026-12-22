@@ -1515,6 +1515,7 @@ def generate_projects_index(root: Path) -> Path | None:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {_FAVICON}
 <title>polycheck — projects</title>
+<meta name="description" content="polycheck projects index — scan history, scores, and dashboards">
 <style>
   :root{{
     --bg:#0c0c0e; --line:#232328; --text:#e8e6e1; --muted:#8f8d86;
@@ -1532,7 +1533,7 @@ def generate_projects_index(root: Path) -> Path | None:
   .card{{display:block;border:1px solid var(--line);padding:18px 20px;text-decoration:none;color:var(--text);background:#131316}}
   .card:hover{{border-color:var(--amber)}}
   .cardwrap{{position:relative}}
-  .pdel{{position:absolute;top:6px;right:6px;width:22px;height:22px;line-height:20px;
+  .pdel{{position:absolute;top:6px;right:6px;width:26px;height:26px;line-height:24px;
     padding:0;background:none;border:1px solid transparent;color:#6b2226;
     font-size:15px;font-weight:700;cursor:pointer;border-radius:6px}}
   .pdel:hover{{color:#ff5d5d;border-color:#6b2226;background:#1c0d0f}}
@@ -1601,7 +1602,6 @@ def generate_projects_index(root: Path) -> Path | None:
 <div class="wrap">
 <div class="wordmark">polycheck</div>
 <div class="sub">projects with scan history — open a project dashboard</div>
-<meta name="description" content="polycheck projects index — scan history, scores, and dashboards">
 <main>
 {_SYSCARD_HTML}
 <div class="newscan">

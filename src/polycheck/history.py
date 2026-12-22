@@ -25,6 +25,8 @@ from .runner import BASELINE_FILENAME, load_baseline
 from .scoring import score_from_snapshot
 
 SCAN_INDEX_FILENAME = "scan-index.json"
+RUNTIME_INDEX_FILENAME = "runtime-index.json"
+RUNTIME_INDEX_PATH = Path("runtime-index.json")
 STATE_RESCAN_CLEAN = "rescan clean"
 
 RUNTIME_TOOLS = ("lighthouse", "axe-core")
@@ -148,7 +150,7 @@ def _add_repo_score(snap: dict, report_dir: Path) -> None:
 
 def _append_index_entry(report_dir: Path, entry: dict, lane: str) -> None:
     """Append the entry to its lane's index file on disk."""
-    index_file = (report_dir / "runtime-index.json" if lane == "runtime"
+    index_file = (report_dir / RUNTIME_INDEX_FILENAME if lane == "runtime"
                   else report_dir / SCAN_INDEX_FILENAME)
     index = (load_runtime_index(report_dir) if lane == "runtime"
              else load_index(report_dir))
@@ -197,7 +199,7 @@ def snapshot_history(
     lane = _snapshot_lane(results, planned_tools)
     if lane == "runtime":
         history_dir = report_dir / "runtime-history"
-        index_file = report_dir / "runtime-index.json"
+        index_file = report_dir / RUNTIME_INDEX_FILENAME
     else:
         history_dir = report_dir / "history"
         index_file = report_dir / SCAN_INDEX_FILENAME
@@ -226,7 +228,7 @@ def load_runtime_index(report_dir: Path) -> list[dict]:
     """The runtime lane's index (oldest first), tolerant of a missing
     or corrupt file — the runtime-history sibling of load_index."""
     try:
-        data = _load_index_file(report_dir, Path("runtime-index.json"))
+        data = _load_index_file(report_dir, RUNTIME_INDEX_PATH)
         return data if isinstance(data, list) else []
     except (json.JSONDecodeError, OSError):
         return []
