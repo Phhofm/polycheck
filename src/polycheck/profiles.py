@@ -69,8 +69,12 @@ class ProfileError(ValueError):
 
 
 def resolve_profile(name: str | None) -> ProfileSpec | None:
-    """Resolve a CLI/MCP profile name, or None for the default scan."""
-    if name is None:
+    """Resolve a CLI/MCP profile name, or None for the default scan.
+
+    ``"default"`` is an explicit alias for the default scan — the GUI
+    sends it as a plain string, so the CLI accepts it too (parity; a
+    profile picker must never depend on which surface it sits on)."""
+    if name in (None, "", "default"):
         return None
     spec = PROFILES.get(name)
     if spec is None:

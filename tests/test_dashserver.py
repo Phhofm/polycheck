@@ -805,3 +805,13 @@ def test_job_log_persisted_into_report_dir(tmp_path: Path):
     assert log.exists()
     assert "hello-log" in log.read_text(encoding="utf-8")
     httpd.shutdown()
+
+
+def test_validate_scan_request_accepts_default_profile(tmp_path: Path):
+    from polycheck.dashserver import validate_scan_request
+
+    (tmp_path / "repo").mkdir()
+    repo, name, profile = validate_scan_request(
+        tmp_path, {"repo_path": str(tmp_path / "repo"),
+                   "name": "repo", "profile": "default"})
+    assert profile == "default"

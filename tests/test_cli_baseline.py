@@ -192,3 +192,15 @@ def test_run_diff_stays_quiet_on_matching_profile(tmp_path: Path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "was created with profile" not in result.output
 
+
+
+def test_profile_default_is_an_explicit_alias(tmp_path: Path, monkeypatch):
+    """'default' is the unset profile — accepted everywhere a profile
+    name is (CLI flag, GUI form), not an error. Found live: the New
+    scan form's default option 400'd server-side."""
+    _register(monkeypatch)
+    result = CliRunner().invoke(
+        _app(), ["run", str(tmp_path), "--profile", "default",
+                 "--tool", "stub", "--fail-on", "CRITICAL"])
+
+    assert result.exit_code == 0, result.output
