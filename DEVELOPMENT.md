@@ -366,8 +366,13 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
 - LESSON: chained `cmd && cmd | tail` gates let a ruff failure slip
   into a commit (the duplicate test name, fixed 82a35aa). Run gates as
   SEPARATE tool calls from now on, never chained after a pipe.
-- NEXT candidates (implementable without Philip): item 8 (one
-  `polycheck setup` composing doctor+install+init), item 6 (per-lane
+- item 8 DONE (wakeup 2, 21:35): `polycheck setup <path>` — the
+  doctor's readiness summary, the missing analyzers' install commands
+  printed as next steps (never executed), then the project-scope init
+  writes. The consent split holds by construction and a guard test
+  asserts setup never invokes pipx/pip/npm. Live-smoked on a probe
+  repo (33/37 ready, 4 install hints, plan applied).
+- NEXT candidates (implementable without Philip): item 6 (per-lane
   history retention), item 5 (cancel control for a running job),
   item 9 (remediation plan from the fix hints), item 10 (suppression
   expiry — needs a small design note first: what TTL, what mechanism).
