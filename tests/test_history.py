@@ -1030,3 +1030,17 @@ def test_dashboard_links_the_run_log_when_it_exists(tmp_path: Path):
     html = (d / "dashboard.html").read_text(encoding="utf-8")
     assert 'href="run-latest.log"' in html
     assert "Download run log" in html
+
+
+def test_new_scan_form_offers_default_and_deep_only(tmp_path: Path):
+    """The New scan form onboards a project — first-pass profiles only.
+    The pr gate is a Day-2 re-scan concern (Rescan keeps the recorded
+    profile; CLI for pre-push), not an onboarding option."""
+    from polycheck.dashboard import generate_projects_index
+
+    d = tmp_path / "proj"
+    d.mkdir()
+    snapshot_history(d, [], [], None, repo="proj")
+    html = generate_projects_index(tmp_path).read_text(encoding="utf-8")
+    assert 'value="pr"' not in html
+    assert 'value="deep"' in html and 'value="default"' in html

@@ -2105,3 +2105,18 @@ baseline covers all → triaged/baselined; new==0 vs previous → fixed;
 
 Triage prompt box: kept by decision — it is the product's bridge from
 deterministic findings to the LLM step, not noise.
+
+## Session: new-scan form profile choice (2026-12-22)
+
+User found the pr option confusing in the New scan form — right call:
+the form is onboarding (first pass), pr is the Day-2 changed-file gate
+that belongs to Rescan (which keeps the project's recorded profile)
+and the CLI pre-push flow. Form now offers deep + default only; the
+backend /api/new-scan stays permissive (the GUI rescan flow and API
+clients keep working). Also clarified (no code change): projects only
+get a card when a scan lands — a crashed first scan leaves no card,
+which is honest (there is nothing to show); the stepper is a state
+machine snapshot of an ITERATIVE loop: fixed = new==0 vs previous scan
+(new findings may appear while old ones disappear → back to findings
+open), rescan clean = 0 findings, triaged/baselined = every current
+fingerprint in the baseline.

@@ -1360,7 +1360,6 @@ def generate_projects_index(root: Path) -> Path | None:
     <select id="nsprofile">
       <option value="deep" selected>deep — first pass, everything incl. link checks</option>
       <option value="default">default — whole repo, MEDIUM gate</option>
-      <option value="pr">pr — fast changed-file gate</option>
     </select>
     <input id="nsname" type="text" placeholder="project name (optional — defaults to the folder name)" autocomplete="off">
     <button type="submit">Start scan</button>
