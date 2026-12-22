@@ -1073,19 +1073,8 @@ def _dashboard_doc(ctx: dict) -> str:
   .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
     font-family:var(--sans);font-size:11.5px;padding:4px 12px;cursor:pointer;margin-top:6px}}
   .runtime-run:disabled{{opacity:.5;cursor:default}}
-  .rvin{{background:var(--bg);border:1px solid var(--line);color:var(--text);
-    font-family:var(--mono);font-size:12px;padding:6px 8px;margin:0 6px 6px 0;width:260px}}
-  #rvload,#rvrun{{background:var(--amber);border:none;color:#0c0c0e;font-weight:700;
-    font-family:var(--sans);font-size:12px;padding:6px 14px;cursor:pointer;margin-right:8px}}
-  #rvrun:disabled,.rvbusy{{opacity:.5;cursor:default}}
   .rvitem{{padding:8px 0;border-top:1px solid var(--line-soft)}}
-  .rvitem .rcat{{font-family:var(--mono);font-size:10px;letter-spacing:.08em;
-    color:var(--dim);margin:0 6px}}
   .rvitem .msg{{color:var(--muted);font-size:12.5px;margin-top:2px}}
-  .rvraw{{font-family:var(--mono);font-size:11px;color:var(--muted);
-    white-space:pre-wrap;border:1px solid var(--line);padding:8px;overflow-x:auto}}
-  .rvbar{{height:6px;background:var(--line);margin:8px 0 4px}}
-  .rvbarfill{{height:6px;background:var(--amber);transition:width .6s}}
   .rvfiles{{font-size:10.5px;color:var(--dim);word-break:break-all}}
   h2{{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.04em;margin:34px 0 10px}}
   table{{width:100%;border-collapse:collapse;font-size:13.5px}}
@@ -1544,7 +1533,6 @@ def generate_projects_index(root: Path) -> Path | None:
   .pnext{{font-family:var(--mono);font-size:11px;color:var(--amber);margin-top:12px}}
   .newscan{{border:1px dashed #4a4122;padding:14px 18px;margin-bottom:26px}}
   .nstitle{{color:var(--amber);font-size:11px;letter-spacing:.14em;margin-bottom:8px}}
-  .nscmd{{font-family:var(--mono);font-size:12px;color:var(--text);padding:2px 0}}
   .nsnote{{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:8px}}
   #nsprogress{{margin-top:12px}}
   #nsprogress.hidden{{display:none}}

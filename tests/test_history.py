@@ -1377,3 +1377,25 @@ def test_fixed_state_requires_net_progress(tmp_path: Path):
 
     state = compute_state(d, snap2, index)
     assert state["state"] == "findings open"
+
+
+def test_findings_dashboard_carries_no_review_page_css(tmp_path: Path):
+    """The lanes split moved the review UI to review.html — the
+    findings dashboard kept drifted copies of review-only CSS (rvbar,
+    rvraw, rvin, rcat, rvrun/rvload ids). The teaser needs rvitem, the
+    rest must live on the review page only."""
+    import re
+
+    from polycheck.dashboard import generate_dashboard
+
+    project = tmp_path / "proj"
+    snapshot_history(project, [_finding("ruff", "F401")],
+                     [_fake_result("ruff")], None, "default", repo="web",
+                     repo_path=str(tmp_path))
+    html = generate_dashboard(project, project="proj").read_text(
+        encoding="utf-8")
+    css = "".join(re.findall(r"<style>(.*?)</style>", html, re.S))
+    for dead in ("rvbar", "rvbarfill", "rvraw", "rvin", "rcat", "rvbusy",
+                 "#rvrun", "#rvload"):
+        assert dead not in css, f"dead review css: {dead}"
+    assert ".rvitem" in css  # the teaser's items stay
