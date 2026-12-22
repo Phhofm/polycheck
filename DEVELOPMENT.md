@@ -262,7 +262,7 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
 (push after Phase 3+4 batches, still no tag/publish).
 
 ### Next in this run (autonomous)
-3. ~~Phase 3~~ SHIPPED (2026-12-22 late): OpenRouter bundle review
+1. Phase 3 SHIPPED (2026-12-22 late): OpenRouter bundle review
    (qwen/qwen4-35b-a3b, 12 suggestions, validation 3/0/9) — 4 verified
    + fixed test-first: dashboard truncation notice (D1), adapter-count
    consistency test vs the registry, public renames for cross-module
@@ -271,7 +271,7 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
    policy extraction, suppress command, app consolidation) + 3 feature
    ideas (docs layout, metrics ratchet, fixable pipeline) are recorded
    as backlog, deliberately not auto-fixed.
-4. Phase 4 IN PROGRESS: deep self-scan 2026-12-22 17:58 (21 tools, 0
+2. Phase 4 IN PROGRESS: deep self-scan 2026-12-22 17:58 (21 tools, 0
    failed, 4315 findings, score 84/B): 16 HIGH ALL triaged real and
    FIXED (axe select-name in our own generated dashboards — product
    UI must pass its own a11y tool; S1192 x8 literals to constants;

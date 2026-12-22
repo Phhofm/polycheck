@@ -286,8 +286,7 @@ def _dashboard_ctx(
     tools = snap.get("tools", [])
     ok_n, err_n, na_n = _tool_status_counts(tools)
     data = _data_payload(snap, project, counts, tools, index, rows, total, historical)
-    ctx = _chrome_ctx(report_dir, snap, index, historical, ts,
-                      state_info=state_info)
+    ctx = _chrome_ctx(report_dir, snap, index, historical, ts)
     ctx.update(_history_ctx(index, counts, total, ctx["nested"]))
     ctx.update({
         "snap": snap, "project": project, "index": index, "tools": tools,
@@ -489,7 +488,7 @@ def _runtime_scan_card(entry: dict, snap: dict) -> str:
         + "</div>")
 
 
-def _runtime_scan_button(run_enabled: bool, project: str) -> str:
+def _runtime_scan_button(run_enabled: bool) -> str:
     """One Scan button for the whole runtime lane — runs every runtime
     tool in a single job, like the Findings lane's Rescan. The
     per-tool Run buttons stay for targeted runs."""
@@ -613,7 +612,7 @@ font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-to
 </nav></header>
 {syscard}
 <h2>Runtime tools</h2>
-{_runtime_scan_button(run_enabled, project)}
+{_runtime_scan_button(run_enabled)}
 {_runtime_url_card(run_enabled, project, load_runtime_url(report_dir))}
 {tools_section}
 <h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
@@ -798,7 +797,7 @@ def _back_html(report_dir: Path, nested: bool) -> str:
 
 def _chrome_ctx(
     report_dir: Path, snap: dict, index: list[dict],
-    historical: bool, ts: str | None, state_info: dict | None = None,
+    historical: bool, ts: str | None,
 ) -> dict:
     """Page chrome: back link, rescan button, historical banner, stepper,
     rating ring. Nested = per-scan pages sit one level deeper."""
@@ -811,8 +810,6 @@ def _chrome_ctx(
         if historical else ""
     )
     score = score_for_page(report_dir, snap, historical)["score"]
-    if state_info is None:
-        state_info = compute_state(report_dir, snap, index)
     return {
         "nested": nested,
         "lane_prefix": "../../" if nested else "",

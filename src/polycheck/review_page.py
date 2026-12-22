@@ -44,6 +44,88 @@ def _review_item(s: dict, verified: bool = False) -> str:
         f'<div class="msg">{_esc(str(s.get("detail", ""))[:400])}</div></div>')
 
 
+def _sorted_suggestions(doc: dict) -> list[dict]:
+    """The review's suggestions, worst priority first."""
+    return sorted(
+        doc.get("suggestions") or [],
+        key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(
+            str(s.get("priority", "low")), 3))
+
+
+def _review_items(doc: dict) -> str:
+    """The card's suggestion items: a validated review shows its
+    confirmed items verified-flagged and names the uncertain remainder;
+    an unvalidated one caps the plain list at 12. Unparseable raw model
+    output is kept instead of silently showing nothing (D1)."""
+    suggestions = _sorted_suggestions(doc)
+    validation = doc.get("validation") or {}
+    if validation.get("validated"):
+        confirmed = [s for s in suggestions if s.get("verified") is True]
+        uncertain = [s for s in suggestions if s.get("verified") is not True]
+        return (
+            f'<div class="dim">validated: {validation.get("confirmed", 0)}'
+            f' confirmed · {validation.get("rejected", 0)} rejected'
+            f' · score {_esc(str((doc.get("review_score") or {}).get("score", "?")))}/100</div>'
+            + "".join(_review_item(s, verified=True) for s in confirmed)
+            + (f'<div class="dim" style="margin-top:8px">unverified '
+               f'({len(uncertain)}) — the validator could not confirm '
+               f'these</div>' if uncertain else "")
+            + "".join(_review_item(s) for s in uncertain))
+    items = "".join(_review_item(s) for s in suggestions[:12])
+    if not items and doc.get("raw"):
+        items = ('<div class="rvitem dim">model output could not be '
+                 'parsed as JSON — raw text kept below</div>'
+                 f'<pre class="rvraw">{_esc(str(doc["raw"])[:2000])}</pre>')
+    return items
+
+
+def _review_head(entry: dict, doc: dict, ts: str) -> str:
+    """The card's header line: timestamp, model, mode, score, validation."""
+    score = doc.get("review_score") or {}
+    score_html = (f' · score {_esc(str(score.get("score", "?")))}/100'
+                  f' ({_esc(str(score.get("n", 0)))} verified-checked)'
+                  if score else "")
+    validation = doc.get("validation") or {}
+    val_html = (f' · {validation.get("confirmed", 0)} confirmed · '
+                f'{validation.get("rejected", 0)} rejected'
+                if validation.get("validated") else "")
+    return (f'<b>{_esc(str(entry.get("ts_display", ts)))}</b> '
+            f'<span class="dim">{_esc(str(entry.get("model", "?")))}'
+            + (f' · {_esc(str(doc.get("mode")))}' if doc.get("mode") else "")
+            + (f' · {_esc(str(doc.get("files_read", 0)))} files read'
+               if doc.get("mode") == "dive" else "")
+            + score_html + val_html + '</span>')
+
+
+def _review_export(entry: dict, doc: dict, ts: str) -> str:
+    """The copy/download bar with the review's full payload as embedded
+    JSON — the LLM-context handoff for the next agent."""
+    if not _sorted_suggestions(doc):
+        return ""
+    payload = json.dumps(
+        {"ts": ts, "ts_display": entry.get("ts_display", ts),
+         "model": entry.get("model"), "mode": doc.get("mode"),
+         "validation": doc.get("validation"),
+         "review_score": doc.get("review_score"),
+         "suggestions": _sorted_suggestions(doc)},
+        ensure_ascii=False).replace("</", "<\\/")
+    return (
+        '<div class="copybar">'
+        f'<button type="button" class="rvcopy" data-ts="{_esc(ts)}">'
+        'Copy as LLM context</button>'
+        f'<button type="button" class="rvdl" data-ts="{_esc(ts)}">'
+        'Download .md</button></div>'
+        f'<script type="application/json" data-review="{_esc(ts)}">'
+        f'{payload}</script>')
+
+
+def _review_card(entry: dict, doc: dict) -> str:
+    """One review-history card: head, suggestion items, export bar."""
+    ts = entry.get("ts", "")
+    return (f'<div class="rtcard">{_review_head(entry, doc, ts)}'
+            f'{_review_items(doc)}{_review_export(entry, doc, ts)}</div>')
+
+
 def _review_history_cards(report_dir: Path, newest_first: bool = True,
                           limit: int | None = None) -> str:
     """Rendered review-history cards, priority-sorted — shared by the
@@ -55,69 +137,8 @@ def _review_history_cards(report_dir: Path, newest_first: bool = True,
         index = list(reversed(index))
     if limit:
         index = index[:limit]
-    cards: list[str] = []
-    for entry in index:
-        ts = entry.get("ts", "")
-        doc = load_review(report_dir, ts) or {}
-        suggestions = sorted(
-            doc.get("suggestions") or [],
-            key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(
-                str(s.get("priority", "low")), 3))
-        validation = doc.get("validation") or {}
-        if validation.get("validated"):
-            confirmed = [s for s in suggestions
-                         if s.get("verified") is True]
-            uncertain = [s for s in suggestions
-                         if s.get("verified") is not True]
-            items = (
-                f'<div class="dim">validated: {validation.get("confirmed", 0)}'
-                f' confirmed · {validation.get("rejected", 0)} rejected'
-                f' · score {_esc(str((doc.get("review_score") or {}).get("score", "?")))}/100</div>'
-                + "".join(_review_item(s, verified=True)
-                          for s in confirmed)
-                + (f'<div class="dim" style="margin-top:8px">unverified '
-                   f'({len(uncertain)}) — the validator could not confirm '
-                   f'these</div>' if uncertain else "")
-                + "".join(_review_item(s) for s in uncertain))
-        else:
-            items = "".join(
-                _review_item(s) for s in suggestions[:12])
-        if not items and doc.get("raw"):
-            items = ('<div class="rvitem dim">model output could not be '
-                     'parsed as JSON — raw text kept below</div>'
-                     f'<pre class="rvraw">{_esc(str(doc["raw"])[:2000])}</pre>')
-        score = doc.get("review_score") or {}
-        score_html = (f' · score {_esc(str(score.get("score", "?")))}/100'
-                      f' ({_esc(str(score.get("n", 0)))} verified-checked)'
-                      if score else "")
-        validation = doc.get("validation") or {}
-        val_html = (f' · {validation.get("confirmed", 0)} confirmed · '
-                    f'{validation.get("rejected", 0)} rejected'
-                    if validation.get("validated") else "")
-        head = (f'<b>{_esc(str(entry.get("ts_display", ts)))}</b> '
-                f'<span class="dim">{_esc(str(entry.get("model", "?")))}'
-                + (f' · {_esc(str(doc.get("mode")))}' if doc.get("mode") else "")
-                + (f' · {_esc(str(doc.get("files_read", 0)))} files read'
-                   if doc.get("mode") == "dive" else "")
-                + score_html + val_html + '</span>')
-        export = ""
-        if suggestions:
-            payload = json.dumps(
-                {"ts": ts, "ts_display": entry.get("ts_display", ts),
-                 "model": entry.get("model"), "mode": doc.get("mode"),
-                 "validation": doc.get("validation"),
-                 "review_score": doc.get("review_score"),
-                 "suggestions": suggestions},
-                ensure_ascii=False).replace("</", "<\\/")
-            export = (
-                '<div class="copybar">'
-                f'<button type="button" class="rvcopy" data-ts="{_esc(ts)}">'
-                'Copy as LLM context</button>'
-                f'<button type="button" class="rvdl" data-ts="{_esc(ts)}">'
-                'Download .md</button></div>'
-                f'<script type="application/json" data-review="{_esc(ts)}">'
-                f'{payload}</script>')
-        cards.append(f'<div class="rtcard">{head}{items or ""}{export}</div>')
+    cards = [_review_card(entry, load_review(report_dir, entry.get("ts", ""))
+                          or {}) for entry in index]
     return "".join(cards) or (
         '<div class="dim">no reviews yet — judgment calls the static '
         'analyzers cannot make</div>')
