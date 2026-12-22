@@ -322,9 +322,40 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
     >=3.10, ruff target py310, no 3.11+ syntax (no match statements),
     tomllib guarded with the tomli fallback AND tomli declared for
     py<3.11.
-- Then a fresh OpenRouter review round to see what the improved
-  codebase surfaces (the previous round's 12 suggestions are largely
-  handled or backlog'd).
+- Then a fresh OpenRouter review round — SHIPPED (2026-12-22, 19:58):
+  12 suggestions, validation 1 confirmed / 2 rejected / 9 uncertain,
+  review score 93 (round 1: 100 on a dirtier base). NO bugs surfaced —
+  every suggestion is a structural or feature decision that shapes the
+  architecture and deserves Philip's call. Recorded as the reviewed
+  backlog (do NOT auto-implement):
+  1. [confirmed, high] Move the page shell + System Card out of
+     dashboard.py into resources (== the round-1 "dashboard web/"
+     split — the strongest structural candidate).
+  2. [high] Split the 1668-line cli.py into a cli package by command
+     group.
+  3. [high] Behavioral tests for the score formula's caps.
+  4. [high] Triage affordance in the findings table (beyond the
+     fingerprint copy).
+  5. [medium] Cancel control for a running scan job.
+  6. [medium] Per-lane retention for the scan history.
+  7. [low] detection under languages/ or drop the empty package.
+  8. [medium] One `polycheck setup` composing doctor+install+init.
+  9. [medium] Remediation plan from the fix hints already in the data.
+  10. [medium] Suppression expiry so the rating cannot rot.
+  Review artifacts: /tmp/kilo/self-review2/review/20261222-195815.json
+  (copy into the project's review history when Philip is back, or keep
+  as-is — the repo's own review lane has none for this round).
+
+### Vacation-run status (2026-12-22, ~20:00)
+Phases 1+2 (monorepo deep tools, runtime URL workflow), Phase 3
+(OpenRouter review round 1 + fixes), Phase 4 (self-scan 84/B → 100/A
+with the documented triage baseline) and the small backlog (all four
+items) SHIPPED. 668 tests green, ruff + mypy clean, scb erosion-clean.
+~30 commits on dev/runtime-lane, all pushed. qwen4-local UNLOADED per
+Philip's order; all LLM work ran via OpenRouter. NO tag, NO publish,
+ionic-vue-new untouched, no pipx reinstall. The cron wakeup continues
+the loop every 2h: next candidates are the reviewed backlog items
+above ( Philip's call on 1/2/4 before any big structural refactor).
 
 --- (the original handoff plan follows; Phases 1+2 shipped above) ---
 
