@@ -45,6 +45,7 @@ def render(
     if coverage is not None:
         lines.extend(_coverage_section(coverage))
     lines.extend(_tool_execution_section(results, findings, repo))
+    lines.extend(_dependency_section(findings))
     lines.extend(_metrics_section(results))
     lines.extend(_findings_sections(findings))
 
@@ -215,6 +216,38 @@ def _tool_execution_section(results: list, findings: list,
     if hints:
         lines.extend(["", "### Concentration hints", ""])
         lines.extend(f"- {h}" for h in hints)
+    lines.append("")
+    return lines
+
+
+def _dependency_section(findings: list) -> list[str]:
+    """npm-audit advisories grouped by package+range — a 500-row audit
+    flood reads as ~10 package rows with the fix command each (field
+    case: ionic-vue's per-GHSA × per-subproject advisory list)."""
+    groups: dict[tuple[str, str], list] = {}
+    for f in findings:
+        if f.tool != "npm-audit":
+            continue
+        msg = f.message
+        pkg = msg.split(" ", 1)[0]
+        rest = msg.split(" ", 1)[1] if " " in msg else ""
+        rng = rest.split(": ", 1)[0]
+        groups.setdefault((pkg, rng), []).append(f)
+    if not groups:
+        return []
+    lines = [
+        "## Dependency vulnerabilities (npm-audit, grouped)",
+        "",
+        "| Package | Range | Advisories | Max severity | Fix |",
+        "|---------|-------|-----------:|--------------|-----|",
+    ]
+    for (pkg, rng), group in sorted(groups.items()):
+        max_sev = max((g.severity.name for g in group),
+                      key=lambda name: Severity[name])
+        fix = next((g.fix_command for g in group if g.fix_command),
+                   "manual — no automatic fix available")
+        lines.append(
+            f"| {pkg} | {rng} | {len(group)} | {max_sev} | {fix} |")
     lines.append("")
     return lines
 

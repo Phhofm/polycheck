@@ -2273,3 +2273,10 @@ gitleaks→.gitleaksignore). Surfaces in the CLI diagnostics section
 and the markdown report ("### Concentration hints"). Would have
 caught both field floods (PDF.js 99 %-concentration, cspell no-config)
 generically.
+
+## Session: npm-audit grouping (2026-12-22, evening)
+
+The markdown report gained "Dependency vulnerabilities (npm-audit,
+grouped)": one row per package+range with advisory count, max
+severity, and the fix command — the 500-row advisory flood (per-GHSA ×
+per-subproject) reads as ~10 package rows. 623 tests green.
