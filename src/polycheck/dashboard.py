@@ -145,7 +145,8 @@ def _dependency_groups_html(snapshot: dict) -> str:
         return ""
     rows = []
     for (pkg, rng), group in sorted(groups.items()):
-        max_sev = max((g["severity"] for g in group), key=SEV_ORDER.get)
+        max_sev = max(
+            (str(g["severity"]) for g in group), key=lambda s: SEV_ORDER[s])
         fix = next((r["fix_command"] for r in group if r.get("fix_command")),
                    "manual — no automatic fix available")
         rows.append(
