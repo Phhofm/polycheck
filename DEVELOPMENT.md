@@ -393,6 +393,17 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
 - LAST reviewed-backlog item: 10 (suppression expiry — design note
   written below, decision open). Items 1/2/4 still need Philip.
 
+### Daily loop closed (wakeup 8, ~09:40): scan 8 = 100/A
+The loop worked exactly as designed and caught its own operator: scan
+7 (05:27) measured 93/A because the wakeups' feature commits added
+untriaged findings — including 3 markdownlint findings in THIS log's
+own prose (bare <main>, bare _run_error_, a bare URL). Fixed with code
+spans, the remaining untriaged set re-baselined (same documented
+granularity verdict), scan 8 confirms 100/A. The new features are now
+documented: `polycheck setup` + `history.keep` in DOCS.md's command
+reference, setup in README's quickstart. MD060 pre-existing table
+findings verified untouched.
+
 ### Design note: suppression expiry (review item 10 — awaiting Philip)
 
 The concern is real: a suppression that was right once hides new
