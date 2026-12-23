@@ -384,9 +384,15 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
   POSTs /api/stop with the polling job's id while a job runs (crit
   color, hidden when idle). Endpoint semantics were already tested;
   678 tests green.
-- NEXT candidates (implementable without Philip): item 9 (remediation
-  plan from the fix hints), item 10 (suppression expiry — needs a
-  small design note first: what TTL, what mechanism).
+- item 9 DONE (wakeup 5, ~03:40): the remediation plan on the
+  findings dashboard — one copybar button ("Copy remediation plan")
+  turning the findings' own fix commands into a deduplicated,
+  severity-ordered checklist with finding counts; the snapshot rows
+  now carry fixable/fix_command so the plan builds from the
+  dashboard's own data source.
+- LAST reviewed-backlog item: 10 (suppression expiry — needs a small
+  design note first: what TTL, what mechanism). Items 1/2/4 still
+  need Philip.
 - NEED PHILIP: items 1 (dashboard resources split) and 2 (cli package
   split) — the two big structural refactors; item 4 (triage
   affordance) is a UX decision worth his input too.
