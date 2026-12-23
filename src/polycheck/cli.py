@@ -250,9 +250,7 @@ def _finalize_findings(cfg, repo, findings, profile_spec, *, no_dedupe, diff):
         findings = dedupe(findings)
     findings = filter_by_severity(findings, cfg.severity_threshold)
     findings = apply_suppressions(findings, cfg.suppress)
-    for entry in expired_suppressions(cfg.suppress):
-        console.print(f"[dim]suppression expired: {entry} — "
-                      "re-triage or renew[/dim]")
+    _note_expired(cfg.suppress)
 
     if profile_spec and profile_spec.scoped_to_changes:
         findings = _apply_change_scope(profile_spec, repo, findings)
@@ -346,6 +344,14 @@ def _snapshot_and_dashboard(cfg, repo, findings, results, coverage,
     except Exception as exc:  # noqa: BLE001 — cosmetics must not kill the scan
         console.print(f"[dim]history/dashboard: {exc}[/dim]")
 
+
+
+def _note_expired(patterns: list[str]) -> None:
+    """Surface the suppression deferments whose date passed — the
+    re-triage must be visible, never silent."""
+    for entry in expired_suppressions(patterns):
+        console.print(f"[dim]suppression expired: {entry} — "
+                      "re-triage or renew[/dim]")
 
 
 def _fail(msg: str, code: int) -> NoReturn:
@@ -452,9 +458,7 @@ def baseline(
     findings = dedupe(findings)
     findings = filter_by_severity(findings, cfg.severity_threshold)
     findings = apply_suppressions(findings, cfg.suppress)
-    for entry in expired_suppressions(cfg.suppress):
-        console.print(f"[dim]suppression expired: {entry} — "
-                      "re-triage or renew[/dim]")
+    _note_expired(cfg.suppress)
 
     baseline_path = save_baseline(
         repo / cfg.output.report_dir, findings,
