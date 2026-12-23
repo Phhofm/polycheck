@@ -404,6 +404,21 @@ documented: `polycheck setup` + `history.keep` in DOCS.md's command
 reference, setup in README's quickstart. MD060 pre-existing table
 findings verified untouched.
 
+### Visual UI pass + a live product bug (wakeup 9, ~11:45)
+The §6 discipline earned its keep: the Playwright pass over the served
+pages found a REAL bug the tests missed — a full static scan's runtime
+card embedded the WHOLE findings list (~90 coverage LOW rows) under a
+"Lighthouse ok · 2 findings" header. `_runtime_finding_rows` filters
+to RUNTIME_TOOLS now (test-first), the GUI was restarted, and the
+fixed page was re-verified live: the runtime lane's history now reads
+as the a11y story it is (the HIGH select-name and the landmark
+MEDIUMs appear in the Dec 21-22 cards and are GONE from Dec 23 —
+the dogfooding narrative visible in the product). The findings
+dashboard's visual pass: main landmark, rating ring, severity counts,
+honest Disk 89% in the System card, cspell message wraps cleanly.
+The diff-mode PR gate against the baseline reports 0 new findings.
+680 tests green.
+
 ### Design note: suppression expiry (review item 10 — awaiting Philip)
 
 The concern is real: a suppression that was right once hides new
