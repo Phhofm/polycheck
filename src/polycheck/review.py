@@ -657,7 +657,7 @@ def save_review(report_dir: Path, doc: dict) -> Path:
            "ts_display": datetime.now().strftime("%b %d, %Y · %H:%M")}
     (out / f"{ts}.json").write_text(
         json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
-    index = load_reviews(report_dir)
+    index = _load_index_raw(report_dir)
     index.append({
         "ts": ts,
         "ts_display": doc["ts_display"],
@@ -672,8 +672,10 @@ def save_review(report_dir: Path, doc: dict) -> Path:
     return out / f"{ts}.json"
 
 
-def load_reviews(report_dir: Path) -> list[dict]:
-    """The review index (oldest first), tolerant of a missing file."""
+def _load_index_raw(report_dir: Path) -> list[dict]:
+    """The index as written — no orphan merge (``save_review`` uses it:
+    the just-written review file would otherwise merge back as an
+    orphan and double the entry)."""
     path = Path(report_dir) / REVIEW_INDEX_FILENAME
     if not path.exists():
         return []
@@ -682,6 +684,36 @@ def load_reviews(report_dir: Path) -> list[dict]:
         return data if isinstance(data, list) else []
     except (json.JSONDecodeError, OSError):
         return []
+
+
+def load_reviews(report_dir: Path) -> list[dict]:
+    """The review index (oldest first), tolerant of a missing file.
+
+    The ``review/`` directory is the source of truth: review JSONs the
+    index does not list (hand-copied artifacts, a crashed save) merge
+    into the view, so a saved review can never silently vanish (D1).
+    The next ``save_review`` persists the merged view, which registers
+    the orphans for good."""
+    indexed = _load_index_raw(report_dir)
+    known = {str(e.get("ts")) for e in indexed}
+    merged = list(indexed)
+    for f in sorted((Path(report_dir) / REVIEW_DIRNAME).glob("*.json")):
+        if f.stem in known:
+            continue
+        doc = load_review(report_dir, f.stem)
+        if doc is None:
+            continue
+        merged.append({
+            "ts": f.stem,
+            "ts_display": doc.get("ts_display") or f.stem,
+            "model": doc.get("model"),
+            "base_url": doc.get("base_url"),
+            "suggestions": len(doc.get("suggestions") or []),
+            "parse_ok": doc.get("parse_ok", False),
+            "status": doc.get("status", "ok"),
+        })
+    merged.sort(key=lambda e: str(e.get("ts", "")))
+    return merged
 
 
 def load_review(report_dir: Path, ts: str) -> dict | None:

@@ -402,3 +402,27 @@ def test_chat_forwards_extra_body_to_the_payload(monkeypatch):
                  extra_body={"chat_template_kwargs": {"enable_thinking": False}})
     assert captured["payload_extra"] == {"chat_template_kwargs":
                                          {"enable_thinking": False}}
+
+
+def test_load_reviews_discovers_orphaned_review_files(tmp_path: Path):
+    """review/ is the source of truth: a review JSON the index does not
+    list (hand-copied artifacts, a crashed save) must surface, never
+    silently vanish (D1). The next save registers it for good."""
+    from polycheck.review import load_reviews, save_review
+
+    save_review(tmp_path, {"model": "m", "suggestions": [], "status": "ok",
+                           "parse_ok": True})
+    # an orphan: the index knows only the first review
+    orphan = tmp_path / "review" / "20261223-120000.json"
+    orphan.write_text(json.dumps({
+        "ts": "20261223-120000", "ts_display": "Dec 23, 2026 · 12:00",
+        "model": "orphan-model", "suggestions": [{"title": "t"}],
+        "status": "ok", "parse_ok": True}), encoding="utf-8")
+    reviews = load_reviews(tmp_path)
+    assert [r.get("model") for r in reviews] == ["orphan-model", "m"], (
+        "the orphaned review must surface, oldest first (its ts is older)")
+    # and the next save registers the orphan in the index for good
+    save_review(tmp_path, {"model": "m2", "suggestions": [], "status": "ok",
+                           "parse_ok": True})
+    assert any(r.get("model") == "orphan-model"
+               for r in load_reviews(tmp_path))
