@@ -419,6 +419,15 @@ honest Disk 89% in the System card, cspell message wraps cleanly.
 The diff-mode PR gate against the baseline reports 0 new findings.
 680 tests green.
 
+### Wakeup 10 (~13:45): the index's own axe LOWs fixed
+The projects index gets an h1 (the wordmark, margin-reset) and a
+header landmark — the last two axe findings on our own generated
+pages. 681 tests green, pushed. QUEUE STATE: every reviewed-backlog
+item is now shipped or design-gated (item 10) or Philip-gated
+(items 1/2/4). The remaining wakeups run as verification cycles:
+the daily deep scan (next due tomorrow), triage of new findings, and
+the baseline dance.
+
 ### Design note: suppression expiry (review item 10 — awaiting Philip)
 
 The concern is real: a suppression that was right once hides new
