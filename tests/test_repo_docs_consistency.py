@@ -23,6 +23,7 @@ _CLAIM_PATTERNS = (
     r"(\d+) bundled analyzers",
     r"Tool Matrix \((\d+) Analyzers\)",
     r"the (\d+) analyzers listed above",
+    r"(\d+)-tool matrix",
 )
 
 

@@ -126,4 +126,4 @@ Then restart your coding assistant and run `/polycheck` (or `polycheck run .` in
 
 ## Documentation
 
-See **[DOCS.md](DOCS.md)** for the full 34-tool matrix, scan profiles, `.polycheck.yml` configuration schema, CLI reference, MCP server & manual JSON setup, `sonarless`/Docker setup, the dashboard & codebase-rating formula, and extending `polycheck`.
+See **[DOCS.md](DOCS.md)** for the full tool matrix, scan profiles, `.polycheck.yml` configuration schema, CLI reference, MCP server & manual JSON setup, `sonarless`/Docker setup, the dashboard & codebase-rating formula, and extending `polycheck`.
