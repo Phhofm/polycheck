@@ -673,6 +673,7 @@ def generate_runtime_page(report_dir: Path, project: str = "") -> Path:
 .runtime-run{{background:var(--bg);border:1px solid var(--amber);color:var(--amber);
 font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-top:8px}}
 .runtime-run:disabled{{opacity:.5;cursor:default}}
+#rtstop{{background:none;border:1px solid var(--crit);color:var(--crit)}}
 </style></head>
 <body>
 <header><a class="lane" href="dashboard.html">← Findings</a>
@@ -686,6 +687,7 @@ font-family:var(--sans);font-size:12px;padding:5px 14px;cursor:pointer;margin-to
 {syscard}
 <h2>Runtime tools</h2>
 {_runtime_scan_button(run_enabled)}
+<button type="button" class="runtime-run" id="rtstop" hidden>Stop scan</button>
 {_runtime_url_card(run_enabled, project, load_runtime_url(report_dir))}
 {tools_section}
 <h2>Runtime results{f" — {_esc(project)}" if project else ""}</h2>
@@ -731,6 +733,16 @@ document.querySelectorAll('.runtime-run').forEach(function(b) {{
   }});
 }});
 function pollRuntime(jobId) {{
+  var stop = document.getElementById('rtstop');
+  if (stop) {{
+    stop.hidden = false;
+    stop.onclick = function() {{
+      stop.disabled = true;
+      fetch('/api/stop', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{job_id: jobId}})}})
+      .catch(function() {{}});
+    }};
+  }}
   var poll = setInterval(function() {{
     fetch('/api/jobs').then(function(r) {{ return r.json(); }}).then(function(jd) {{
       var job = (jd.jobs || []).filter(function(x) {{ return x.id === jobId; }})[0];

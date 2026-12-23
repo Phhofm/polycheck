@@ -1505,3 +1505,20 @@ def test_prune_history_keep_zero_keeps_everything(tmp_path: Path):
                          [_fake_result("ruff")], None, "default", repo="web")
     assert prune_history(tmp_path, keep=0) == 0
     assert len(load_index(tmp_path)) == 3
+
+
+def test_runtime_page_has_a_stop_control(tmp_path: Path):
+    """A runtime scan runs minutes (lighthouse/axe per package) — with
+    no cancel control the findings lane's Stop had no runtime twin. The
+    runtime page gets the same honest stop: POST /api/stop, button
+    visible while a job polls as running."""
+    from polycheck.dashboard import generate_runtime_page
+
+    project = tmp_path / "proj"
+    snapshot_history(project, [_finding("ruff", "F401")],
+                     [_fake_result("ruff")], None, "default", repo="web",
+                     repo_path=str(tmp_path))
+    html = generate_runtime_page(project, project="proj").read_text(
+        encoding="utf-8")
+    assert 'id="rtstop"' in html
+    assert "/api/stop" in html
