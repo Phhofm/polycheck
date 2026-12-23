@@ -390,9 +390,37 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
   severity-ordered checklist with finding counts; the snapshot rows
   now carry fixable/fix_command so the plan builds from the
   dashboard's own data source.
-- LAST reviewed-backlog item: 10 (suppression expiry — needs a small
-  design note first: what TTL, what mechanism). Items 1/2/4 still
-  need Philip.
+- LAST reviewed-backlog item: 10 (suppression expiry — design note
+  written below, decision open). Items 1/2/4 still need Philip.
+
+### Design note: suppression expiry (review item 10 — awaiting Philip)
+
+The concern is real: a suppression that was right once hides new
+occurrences of the same pattern forever, so the rating can rot behind
+it. Three candidate mechanisms, in increasing invasiveness:
+
+1. **Global expiry date** (`.polycheck.yml`: `suppress_until: 2026-07-01`):
+   one knob, one line of code — but all-or-nothing: every suppression
+   re-opens at once, including the documented matcher-granularity ones
+   that are PERMANENT verdicts, not temporary deferments. Wrong tool
+   for the two different kinds of suppressions.
+2. **Per-entry suffix** (`suppress: ["S1172@cli.py@2026-07-01"]`): the
+   last @-segment parsed as a date when it looks like one. Compact,
+   backwards-compatible (entries without a suffix never expire), and
+   the syntax error mode is benign (an undated suffix stays permanent).
+   Expired entries: the suppression is NOT applied, the finding counts
+   again, and the runner prints a dim note
+   ("suppression expired: S1172@cli.py — re-triage or renew").
+3. **A sidecar JSON** (`polycheck-suppressions.json` with until/reason
+   per entry): structured, but a SECOND triage surface next to
+   .polycheck.yml — the file the docs already teach.
+
+Recommendation: option 2, plus the dashboard's suppression view (if
+any) showing expiry dates. The distinction that matters: PERMANENT
+verdicts (matcher granularity, designed fixtures — no suffix) vs
+DEFERMENTS (until a fix lands or a date passes — suffix). What this
+needs from Philip: agreement that the two-kind split is the right
+model, and whether the suffix syntax reads well enough in the yml.
 - NEED PHILIP: items 1 (dashboard resources split) and 2 (cli package
   split) — the two big structural refactors; item 4 (triage
   affordance) is a UX decision worth his input too.
