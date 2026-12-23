@@ -428,7 +428,18 @@ item is now shipped or design-gated (item 10) or Philip-gated
 the daily deep scan (next due tomorrow), triage of new findings, and
 the baseline dance.
 
-### Design note: suppression expiry (review item 10 — awaiting Philip)
+### Wakeup 11 (~15:45): item 10 SHIPPED — the reviewed backlog is complete
+The recommended design (option 2, per-entry date suffix) is
+implemented test-first: `suppress: ["S1172@cli.py@2026-07-01"]` —
+undated entries stay permanent verdicts, a dated entry is a DEFERMENT
+that re-opens the finding after its date, and the runner prints a dim
+re-triage note (expired_suppressions()) so nothing goes silent. The
+parse error mode is benign (an unparsable suffix stays permanent).
+DOCS.md documents the syntax. 684 tests green. The REVIEW ROUND 2
+BACKLOG IS NOW FULLY SHIPPED (items 3,5,6,7,8,9,10) — items 1/2/4
+remain Philip's calls on the two big structural refactors.
+
+### Design note (original): suppression expiry (review item 10)
 
 The concern is real: a suppression that was right once hides new
 occurrences of the same pattern forever, so the rating can rot behind
