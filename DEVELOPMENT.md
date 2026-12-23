@@ -379,10 +379,14 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
   dirs, and index entries; keep < 1 disables. Wired into every scan
   (history.keep in .polycheck.yml, default 50, dim note when pruned).
   Field case: 8.1 MB after 9 deep scans.
-- NEXT candidates (implementable without Philip): item 5 (cancel
-  control for a running job), item 9 (remediation plan from the fix
-  hints), item 10 (suppression expiry — needs a small design note
-  first: what TTL, what mechanism).
+- item 5 DONE (wakeup 4, ~01:45): runtime lane stop control — the
+  findings lane's Stop had no runtime twin; the runtime page now
+  POSTs /api/stop with the polling job's id while a job runs (crit
+  color, hidden when idle). Endpoint semantics were already tested;
+  678 tests green.
+- NEXT candidates (implementable without Philip): item 9 (remediation
+  plan from the fix hints), item 10 (suppression expiry — needs a
+  small design note first: what TTL, what mechanism).
 - NEED PHILIP: items 1 (dashboard resources split) and 2 (cli package
   split) — the two big structural refactors; item 4 (triage
   affordance) is a UX decision worth his input too.
