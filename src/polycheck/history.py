@@ -87,6 +87,10 @@ def _finding_rows_raw(findings: list) -> list[dict]:
             "fingerprint": f.fingerprint(),
             "message": f.message,
             "doc_url": f.doc_url,
+            # the remediation plan reads the fix hints from the
+            # snapshot (the dashboard builds it from here)
+            "fixable": f.fixable,
+            "fix_command": f.fix_command,
         }
         for f in findings
     ]

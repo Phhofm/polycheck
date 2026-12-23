@@ -1522,3 +1522,33 @@ def test_runtime_page_has_a_stop_control(tmp_path: Path):
         encoding="utf-8")
     assert 'id="rtstop"' in html
     assert "/api/stop" in html
+
+
+def test_dashboard_offers_a_remediation_plan(tmp_path: Path):
+    """The fix hints are already in the data (fixable + fix_command) —
+    the dashboard turns them into one copyable plan: deduplicated
+    commands ordered by severity, each with its finding count."""
+    from polycheck.dashboard import generate_dashboard
+
+    def fixable(rule, sev, cmd, file="a.py"):
+        return Finding(
+            tool="npm-audit", rule=rule, severity=sev,
+            category=Category.SECURITY, message=f"advisory {rule}",
+            file=file, line=0, column=0, fixable=True,
+            fix_command=cmd, doc_url=None)
+
+    project = tmp_path / "proj"
+    snapshot_history(
+        project,
+        [fixable(f"G{i}", Severity.CRITICAL, "npm install tar@latest")
+         for i in range(3)]
+        + [fixable("G9", Severity.LOW, "npm audit fix")],
+        [_fake_result("npm-audit")], None, "default", repo="web",
+        repo_path=str(tmp_path))
+    html = generate_dashboard(project, project="proj").read_text(
+        encoding="utf-8")
+    assert 'id="cptremed"' in html
+    assert "3 finding(s), worst CRITICAL" in html
+    assert "1 finding(s), worst LOW" in html
+    # severity order: the CRITICAL group's command comes first
+    assert html.index("npm install tar@latest") < html.index("npm audit fix")

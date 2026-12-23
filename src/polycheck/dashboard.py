@@ -330,6 +330,7 @@ def _dashboard_ctx(
         "elapsed": elapsed,
         "run_log": run_log.exists(),
         "triage_prompt": _triage_prompt(report_abs),
+        "remediation": _remediation_plan(snap),
         "finding_rows": _finding_rows_html(rows),
         "findings_note": _truncation_note(snap),
         "depgroups": _dependency_groups_html(snap),
@@ -337,6 +338,41 @@ def _dashboard_ctx(
         "data": data,
     })
     return ctx
+
+
+_REMEDIATION_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2,
+                      "LOW": 3, "INFO": 4}
+
+
+def _remediation_plan(snapshot: dict) -> str:
+    """The copyable remediation plan: the findings' OWN fix commands,
+    deduplicated and ordered by severity, each with its finding count.
+    The hints are already in the data — the plan makes them actionable
+    in one paste instead of one command per advisory row."""
+    rows = [r for r in snapshot.get("findings", [])
+            if r.get("fixable") and r.get("fix_command")]
+    if not rows:
+        return ""
+    groups: dict[str, dict] = {}
+    for r in sorted(rows, key=lambda x: _REMEDIATION_ORDER.get(
+            str(x.get("severity")), 9)):
+        cmd = str(r["fix_command"])
+        entry = groups.setdefault(cmd, {"count": 0, "worst": ""})
+        entry["count"] += 1
+        if not entry["worst"]:
+            entry["worst"] = str(r.get("severity"))
+    lines = [
+        "# Remediation plan",
+        f"{len(rows)} fixable findings -> {len(groups)} distinct commands",
+        "Run from the repository root, then re-scan (polycheck run .) "
+        "to confirm.",
+        "",
+    ]
+    for cmd, entry in groups.items():
+        lines.append(
+            f"- [ ] {cmd}   # {entry['count']} finding(s), "
+            f"worst {entry['worst']}")
+    return "\n".join(lines)
 
 
 def _triage_prompt(report_abs: str) -> str:
@@ -1019,6 +1055,10 @@ def _dashboard_doc(ctx: dict) -> str:
     findings_note = ctx["findings_note"]
     depgroups = ctx["depgroups"]
     triage_prompt = ctx["triage_prompt"]
+    remediation = ctx["remediation"]
+    remed_button = ('<button type="button" id="cptremed">'
+                    'Copy remediation plan</button>'
+                    if remediation else "")
     report_abs = ctx["report_abs"]
     data = ctx["data"]
     frags = _dashboard_fragments(ctx)
@@ -1239,10 +1279,12 @@ def _dashboard_doc(ctx: dict) -> str:
 <div class="copybar">
   <button type="button" id="cptprompt">Copy triage prompt</button>
   <button type="button" id="cptfindings">Copy findings as markdown</button>
+  {remed_button}
   <button type="button" id="cptpath">Copy report path</button>
   {frags["run_log"]}
 </div>
 <div id="promptbox" class="hidden"><textarea readonly>{_esc(triage_prompt)}</textarea></div>
+<div id="remedbox" class="hidden"><textarea readonly>{_esc(remediation)}</textarea></div>
 {depgroups}
 <div class="filters">{filter_chips}</div>
 <table id="ftable">
@@ -1282,11 +1324,18 @@ document.querySelectorAll('.fchip').forEach(function(b){{
 }});
 document.querySelector('.fchip').classList.add('on');
 var TRIAGE_PROMPT = {_js(triage_prompt)};
+var REMEDIATION = {_js(remediation)};
 var REPORT_PATH = {_js(report_abs)};
 document.getElementById('cptprompt').addEventListener('click', function(){{
   navigator.clipboard.writeText(TRIAGE_PROMPT).then(function(){{
     document.getElementById('cptprompt').textContent = 'Copied ✓';
   }}).catch(function(){{ document.getElementById('promptbox').classList.remove('hidden'); }});
+}});
+var rembtn = document.getElementById('cptremed');
+if (rembtn) rembtn.addEventListener('click', function(){{
+  navigator.clipboard.writeText(REMEDIATION).then(function(){{
+    rembtn.textContent = 'Copied ✓';
+  }}).catch(function(){{ document.getElementById('remedbox').classList.remove('hidden'); }});
 }});
 document.getElementById('cptpath').addEventListener('click', function(){{
   navigator.clipboard.writeText(REPORT_PATH).then(function(){{
