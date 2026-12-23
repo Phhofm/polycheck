@@ -428,6 +428,14 @@ item is now shipped or design-gated (item 10) or Philip-gated
 the daily deep scan (next due tomorrow), triage of new findings, and
 the baseline dance.
 
+### Wakeup 13 (~19:45): the daily loop's second cycle closed
+Scan 9 measured 94/A (24 new / 5 fixed — the day's commits). Triage:
+2 real catches fixed (the expired-note loop I wrote twice during the
+suppression wiring — a genuine copy-paste dup; the item-10 doc line's
+bare underscores/element), the line-shifted granularity tail
+re-baselined. The loop keeps earning its keep: it finds the operator's
+own slop every cycle.
+
 ### Wakeup 11 (~15:45): item 10 SHIPPED — the reviewed backlog is complete
 The recommended design (option 2, per-entry date suffix) is
 implemented test-first: `suppress: ["S1172@cli.py@2026-07-01"]` —
