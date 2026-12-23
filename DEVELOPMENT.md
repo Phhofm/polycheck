@@ -393,6 +393,25 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
 - LAST reviewed-backlog item: 10 (suppression expiry — design note
   written below, decision open). Items 1/2/4 still need Philip.
 
+### Review round 3 (wakeup 14, ~22:35): score 96, 12 suggestions, 0 bugs
+Validation 2 confirmed / 0 rejected / 9 uncertain — up from round 2's
+93. NO bugs surfaced again; the confirmed items are feature/scoping:
+- [confirmed] Group EVERY audit tool's advisories, not just npm-audit
+  (pip-audit/cargo-audit need per-tool message parsers before the
+  grouped view generalizes — backlog).
+- [confirmed] Extract the shared page chrome out of dashboard.py
+  (== the round-2 structural item; Philip's call).
+- ALREADY SHIPPED, reviewer missed it: the advertised-count
+  consistency test (round-2 item) and the rating caps' direct
+  boundary tests (this week's score-cap suite).
+- Backlog additions: review-bundle per-file content cap; rating
+  ratchet in CI; setup/install front-door merge; docs_stake signal
+  sharpening; agent templates out of workflows/__init__.py (271
+  lines, stable content — deliberate non-churn for now); MCP tool
+  surface vs doctor reconciliation. Round-3 artifacts archived into
+  the project's review/ lane (note: copied files carry no index
+  entry — save_review builds it; a reindex path is a small gap).
+
 ### Daily loop closed (wakeup 8, ~09:40): scan 8 = 100/A
 The loop worked exactly as designed and caught its own operator: scan
 7 (05:27) measured 93/A because the wakeups' feature commits added
