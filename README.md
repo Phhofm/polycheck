@@ -105,7 +105,8 @@ Inspect https://github.com/Phhofm/polycheck (read README.md and DOCS.md first).
 
 ```bash
 pipx install polycheck
-polycheck init --host all --scope global --dry-run   # preview host wiring
+polycheck setup . --yes                              # one command: readiness + install hints + project wiring
+polycheck init --host all --scope global --dry-run   # preview host wiring (setup only writes project scope)
 polycheck init --host all --scope global             # wire Kilo / OpenCode / Claude
 polycheck verify-tools                               # smoke-test installed analyzers
 polycheck run .                                      # first scan (writes polycheck-reports/)

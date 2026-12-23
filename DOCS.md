@@ -123,12 +123,16 @@ polycheck init --host all --scope global   # initialize /polycheck workflows
 polycheck init --dry-run --host all        # preview initialization
 polycheck init --host all --agents-only    # write only the reviewer subagent
 polycheck init --scope project --git-hook pre-push   # dev-cycle quality gate
+polycheck setup                            # one command: doctor's readiness + the missing tools' install commands as next steps + the project-scope init (never installs anything itself)
 polycheck doctor                           # show installed/missing tools, exit 0 by default
 polycheck doctor --json                    # machine-readable readiness: tools, prerequisites, profiles, install policy
 polycheck doctor --fail-on-missing         # exit 1 when tools are missing
 polycheck install                          # install every missing tool
 polycheck install ruff mypy                # install specific tools
 polycheck list-tools                       # list every available analyzer
+
+Scan-history retention (both lanes prune independently; 0 disables):
+`.polycheck.yml` -> `history: {keep: 50}` (default 50).
 polycheck verify-tools                     # verify supported analyzers on synthetic repos
 polycheck verify-tools --install --yes     # install missing auto-installable tools, then verify
 polycheck verify-tools --include-heavy     # include Docker/network-heavy tools
