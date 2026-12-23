@@ -1687,8 +1687,10 @@ def generate_projects_index(root: Path) -> Path | None:
 </head>
 <body>
 <div class="wrap">
-<div class="wordmark">polycheck</div>
+<header>
+<h1 class="wordmark">polycheck</h1>
 <div class="sub">projects with scan history — open a project dashboard</div>
+</header>
 <main>
 {_SYSCARD_HTML}
 <div class="newscan">

@@ -1573,3 +1573,20 @@ def test_runtime_cards_show_only_runtime_findings(tmp_path: Path):
     assert "button-name" in html
     assert "COV-UNCOVERED" not in html, (
         "the runtime card must not embed the static scan's other tools")
+
+
+def test_projects_index_has_h1_and_header_landmark(tmp_path: Path):
+    """axe-core's remaining LOWs on the projects index: no level-one
+    heading, content outside landmarks. The wordmark becomes the h1,
+    the top strip becomes a header."""
+    from polycheck.dashboard import generate_projects_index
+
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "scan-index.json").write_text(
+        json.dumps([{"ts": "1", "repo_path": "/tmp/x", "tools": []}]),
+        encoding="utf-8")
+    index_path = generate_projects_index(tmp_path)
+    assert index_path is not None
+    html = index_path.read_text(encoding="utf-8")
+    assert "<h1" in html
+    assert "<header" in html
