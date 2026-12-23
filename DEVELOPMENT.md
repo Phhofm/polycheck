@@ -281,13 +281,13 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
      dead test ternary.
    - sonarless S1244/S3358 (pytest.approx, ternaries), markdownlint
      16 (live-verified with markdownlint-cli2), lighthouse 6 (our
-     pages now carry <main>, meta descriptions, 24px+ touch targets,
+     pages now carry `<main>`, meta descriptions, 24px+ touch targets,
      and the audit server answers the system-card probe with
      ok:false so a static audit logs no console errors — the product
      UI passes its own runtime tool end to end).
    - scb-check: 26 over-threshold functions → all <= 10; dup
      findings triaged 4 real (consolidated onto the existing _fail
-     helper + a shared _run_error test helper) + ~52 documented
+     helper + a shared `_run_error` test helper) + ~52 documented
      matcher-granularity (2-instance 3-6-line idioms; the four
      one-behavior-per-test score tests flagged as "duplicated" are
      correct as-is).
@@ -410,7 +410,7 @@ it. Three candidate mechanisms, in increasing invasiveness:
    the syntax error mode is benign (an undated suffix stays permanent).
    Expired entries: the suppression is NOT applied, the finding counts
    again, and the runner prints a dim note
-   ("suppression expired: S1172@cli.py — re-triage or renew").
+   ("suppression expired: `S1172@cli.py` — re-triage or renew").
 3. **A sidecar JSON** (`polycheck-suppressions.json` with until/reason
    per entry): structured, but a SECOND triage surface next to
    .polycheck.yml — the file the docs already teach.
