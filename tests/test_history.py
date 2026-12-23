@@ -1552,3 +1552,24 @@ def test_dashboard_offers_a_remediation_plan(tmp_path: Path):
     assert "1 finding(s), worst LOW" in html
     # severity order: the CRITICAL group's command comes first
     assert html.index("npm install tar@latest") < html.index("npm audit fix")
+
+
+def test_runtime_cards_show_only_runtime_findings(tmp_path: Path):
+    """A full static scan that included runtime tools keeps its runtime
+    results visible on the runtime page — but the card's table must
+    show ONLY the runtime tools' findings, not the whole scan's
+    coverage rows (live UI check, 2026-12-23: scan 8's card listed
+    ~90 coverage LOWs under a 'Lighthouse ok · 2 findings' header)."""
+    from polycheck.dashboard import generate_runtime_page
+
+    axe = [make_finding("button-name", file="index.html", tool="axe-core")]
+    cov = [make_finding("COV-UNCOVERED", file=f"m{i}.py", tool="coverage",
+                        severity=Severity.LOW) for i in range(3)]
+    snapshot_history(tmp_path, axe + cov, [_fake_result("axe-core")],
+                     None, "deep", repo="web",
+                     planned_tools=["lighthouse", "axe-core"])
+    html = generate_runtime_page(tmp_path, project="web").read_text(
+        encoding="utf-8")
+    assert "button-name" in html
+    assert "COV-UNCOVERED" not in html, (
+        "the runtime card must not embed the static scan's other tools")

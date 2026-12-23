@@ -530,8 +530,11 @@ border:1px solid var(--line)}
 
 
 def _runtime_finding_rows(snap: dict) -> str:
-    """The findings table body of a runtime card — capped so one huge
-    scan cannot bloat the page."""
+    """The findings table body of a runtime card: ONLY the runtime
+    tools' findings (a full static scan that ran runtime tools keeps
+    its runtime results visible here — its coverage rows belong to the
+    findings dashboard), capped so one huge scan cannot bloat the
+    page."""
     return "".join(
         f'<tr><td><span class="sev {_esc(str(f.get("severity")))}">'
         f'{_esc(str(f.get("severity")))}</span></td>'
@@ -540,7 +543,8 @@ def _runtime_finding_rows(snap: dict) -> str:
         f'<td class="mono">{_esc(str(f.get("file") or ""))}:'
         f'{_esc(str(f.get("line") or ""))}</td>'
         f'<td>{_esc(str(f.get("message", "")))}</td></tr>'
-        for f in (snap.get("findings") or [])[:40])
+        for f in (snap.get("findings") or [])[:40]
+        if str(f.get("tool")) in RUNTIME_TOOLS)
 
 
 def _runtime_tool_cards(snap: dict) -> list[str]:
