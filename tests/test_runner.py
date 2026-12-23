@@ -508,3 +508,40 @@ def test_adapter_hint_reaches_tool_result_message(tmp_path):
     row = next(r for r in results if r.tool == "hinty")
     assert row.status == "no-findings"
     assert row.message == "no config — add one"
+
+
+def _f(rule: str, file: str = "a.py"):
+    return Finding(tool="t", rule=rule, severity=Severity.MEDIUM,
+                   category=Category.LINT, message="m", file=file, line=1,
+                   column=0, fixable=False, fix_command=None, doc_url=None)
+
+
+def test_suppression_with_future_date_still_applies():
+    from polycheck.runner import apply_suppressions
+
+    """A dated suppression is a DEFERMENT: until the date passes, the
+    finding stays hidden like a permanent verdict."""
+    findings = apply_suppressions(
+        [_f("S1172")], ["S1172@a.py@2099-01-01"])
+    assert findings == []
+
+
+def test_expired_suppression_lets_the_finding_count_again():
+    from polycheck.runner import apply_suppressions
+
+    """The rot guard (review round 2, item 10): a suppression whose
+    date passed is NOT applied — the finding counts again and the
+    runner surfaces it for re-triage."""
+    findings = apply_suppressions(
+        [_f("S1172")], ["S1172@a.py@2020-01-01"])
+    assert len(findings) == 1
+
+
+def test_expired_suppression_is_reported_for_re_triage():
+    from polycheck.runner import expired_suppressions
+
+    expired = expired_suppressions(
+        ["S1172@a.py@2020-01-01", "S1172", "S1192@2099-01-01"])
+    assert expired == ["S1172@a.py@2020-01-01"], (
+        "only the expired dated entry; undated entries never expire and "
+        "future dates are still deferred")

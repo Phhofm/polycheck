@@ -73,6 +73,7 @@ from .runner import (
     Runner,
     apply_suppressions,
     dedupe,
+    expired_suppressions,
     filter_by_baseline,
     filter_by_severity,
     load_baseline,
@@ -249,6 +250,9 @@ def _finalize_findings(cfg, repo, findings, profile_spec, *, no_dedupe, diff):
         findings = dedupe(findings)
     findings = filter_by_severity(findings, cfg.severity_threshold)
     findings = apply_suppressions(findings, cfg.suppress)
+    for entry in expired_suppressions(cfg.suppress):
+        console.print(f"[dim]suppression expired: {entry} — "
+                      "re-triage or renew[/dim]")
 
     if profile_spec and profile_spec.scoped_to_changes:
         findings = _apply_change_scope(profile_spec, repo, findings)
@@ -448,6 +452,9 @@ def baseline(
     findings = dedupe(findings)
     findings = filter_by_severity(findings, cfg.severity_threshold)
     findings = apply_suppressions(findings, cfg.suppress)
+    for entry in expired_suppressions(cfg.suppress):
+        console.print(f"[dim]suppression expired: {entry} — "
+                      "re-triage or renew[/dim]")
 
     baseline_path = save_baseline(
         repo / cfg.output.report_dir, findings,

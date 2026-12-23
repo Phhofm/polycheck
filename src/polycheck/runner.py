@@ -20,7 +20,7 @@ import subprocess
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .config import Config
@@ -425,19 +425,64 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     return out
 
 
+def _split_suppression(pattern: str) -> tuple[str, str | None, str | None]:
+    """(rule, file, until) from one suppress entry. An optional last
+    ``@YYYY-MM-DD`` segment is an expiry date — a DEFERMENT, not a
+    permanent verdict: when the date passes, the finding counts again
+    and the entry shows up in expired_suppressions() for re-triage.
+    Undated entries are permanent (the matcher-granularity and
+    designed-fixture verdicts never expire)."""
+    parts = pattern.strip().split("@")
+    until: str | None = None
+    if len(parts) >= 2 and parts[-1] and len(parts[-1]) == 10 \
+            and parts[-1][4] == "-" and parts[-1][:4].isdigit():
+        until = parts[-1]
+        parts = parts[:-1]
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip(), until
+    return parts[0].strip(), None, until
+
+
+def _is_expired(until: str | None) -> bool:
+    if not until:
+        return False
+    try:
+        return date.fromisoformat(until) < date.today()
+    except ValueError:
+        return False
+
+
+def expired_suppressions(patterns: list[str]) -> list[str]:
+    """The suppress entries whose deferment date has passed — callers
+    print these so the re-triage is visible, never silent."""
+    return [p for p in patterns
+            if _is_expired(_split_suppression(p)[2])]
+
+
 def apply_suppressions(
     findings: list[Finding], patterns: list[str]
 ) -> list[Finding]:
     """Drop findings matching a durable suppress entry.
 
-    Entries are ``rule`` (suppress everywhere) or ``rule@file``
-    (suppress in one file, repo-relative). This is how triage verdicts
-    persist: an LLM (or user) marks a finding FALSE POSITIVE once and
-    the entry keeps it out of every later run.
+    Entries are ``rule`` (suppress everywhere), ``rule@file``
+    (suppress in one file, repo-relative), or either of those with an
+    ``@YYYY-MM-DD`` expiry suffix (deferment). This is how triage
+    verdicts persist: an LLM (or user) marks a finding FALSE POSITIVE
+    once and the entry keeps it out of every later run — until its
+    date passes, if it has one.
     """
-    if not patterns:
+    rule_only: set[str] = set()
+    rule_file: set[tuple[str, str]] = set()
+    for pattern in patterns:
+        rule, file, until = _split_suppression(pattern)
+        if _is_expired(until) or not rule:
+            continue
+        if file:
+            rule_file.add((rule, file))
+        else:
+            rule_only.add(rule)
+    if not rule_only and not rule_file:
         return findings
-    rule_only, rule_file = _suppress_entries(patterns)
     return [
         f for f in findings
         if f.rule not in rule_only

@@ -171,6 +171,7 @@ Persist `FALSE POSITIVE` or mitigated verdicts in `.polycheck.yml` so they are n
 suppress:
   - F401                       # suppress rule everywhere
   - SC2086@scripts/legacy.sh   # suppress rule in one file only
+  - S1172@cli.py@2026-07-01    # DEFERMENT: expires on the date — the finding counts again and the runner asks for re-triage. Undated entries are permanent verdicts.
 ```
 
 ### Pre-Push Gate
