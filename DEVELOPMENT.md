@@ -447,6 +447,17 @@ item is now shipped or design-gated (item 10) or Philip-gated
 the daily deep scan (next due tomorrow), triage of new findings, and
 the baseline dance.
 
+### Wakeup 15 (~00:30): the review lane self-heals
+The MCP-surface reconciliation (round 3) checked out clean — DOCS
+lists exactly the 3 real tools, one readiness() source for CLI and
+MCP, no drift. The review-lane reindex gap is closed instead:
+load_reviews merges review/*.json the index does not list (D1 — a
+hand-copied artifact or a crashed save can never silently vanish);
+save_review reads the RAW index so the just-written file cannot merge
+back as an orphan (the test's triple-m assertion caught that exact
+interaction). The round-2/3 artifacts now surface on the polycheck
+project's own review page. 685 tests green.
+
 ### Wakeup 13 (~19:45): the daily loop's second cycle closed
 Scan 9 measured 94/A (24 new / 5 fixed — the day's commits). Triage:
 2 real catches fixed (the expired-note loop I wrote twice during the
