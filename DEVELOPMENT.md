@@ -2726,6 +2726,7 @@ it as an EMPTY string. Fixed: the runner always sets the var
 (api_key or "").
 
 Two follow-ups from the same incident:
+
 - The review page now surfaces a failed review job on load (status +
   exit code + log tail in rvstatus) — before, the button re-enabled
   after a crash with no explanation and no history.
