@@ -2370,6 +2370,7 @@ expectation required each (D1):**
 * **Native repo-hygiene mini-check** — giant monolith files (>800 LOC),
   `*.bak`/`temp_*` clutter, orphaned test files; no external dependency,
   on-brand anti-agent-clutter.
+
 - Explicitly rejected for now: radon/lizard (sonarless + scb-check cover
   complexity), jscpd (scb-check covers cross-language clones),
   ncu-as-default (noise), coverage tooling (needs running test suites —
