@@ -91,6 +91,7 @@ dev/runtime-lane, so dev pushes trigger nothing).
    warning) — see the session section below.
 
 **Environment (this machine):**
+
 - GUI dev server: port 8137 (`python3 /tmp/kilo/serve_gui.py`,
   persistent background process; RESTART IT after any polycheck code
   change — it caches modules; this bit us three times).
@@ -210,6 +211,7 @@ coverage never candidates on a no-Python repo while its applicability
 probe CRASHED outright on a repo without a root pyproject.toml
 (FileNotFoundError via the `or` short-circuit — the guarded call then
 silently dropped the tool: no row, no reason).
+
 - runtime.web_app_packages(): discover_subpackages pattern
 - detect: web language fires when ANY package has a web surface
 - lighthouse/axe-core: applicability + execution per web package;
@@ -225,6 +227,7 @@ silently dropped the tool: no row, no reason).
 
 ### Phase 2 SHIPPED (commits e0b742e, 0fb0a57, 789ae16) — runtime URL workflow
 Field quote: "no runtime tool run when i scan with runtime tools".
+
 - resolve_runtime_target serves the BUILT app (dist/, build/) when one
   exists — the Vite dev index cannot execute without its dev server
   (manual lighthouse against client/dist: perf 0.46, a11y 0.96, bp 1,
@@ -301,6 +304,7 @@ triage). Everything committed on dev/runtime-lane, NOT pushed yet
    Suite 664 green, ruff clean, mypy clean at every commit.
 
 ### Next in this run (autonomous) — queue
+
 - ~~Small backlog~~ SHIPPED (2026-12-22 night, all four items):
   - gitleaks test-fixture hint: CRITICAL clusters in committed test
     files (*.spec.ts etc.) now point at the .gitleaksignore paths
@@ -357,6 +361,7 @@ ionic-vue-new untouched, no pipx reinstall. The cron wakeup continues
 the loop every 2h.
 
 Reviewed-backlog progress (wakeup 1, ~20:45):
+
 - item 3 DONE: behavioral tests for the score caps — the flagship
   any-finding case (1000 LOW on 500k LOC: density rounds to 100, the
   cap holds 99), the score floor (0/D), and the cap ORDER (triviality
@@ -396,6 +401,7 @@ Reviewed-backlog progress (wakeup 1, ~20:45):
 ### Review round 3 (wakeup 14, ~22:35): score 96, 12 suggestions, 0 bugs
 Validation 2 confirmed / 0 rejected / 9 uncertain — up from round 2's
 93. NO bugs surfaced again; the confirmed items are feature/scoping:
+
 - [confirmed] Group EVERY audit tool's advisories, not just npm-audit
   (pip-audit/cargo-audit need per-tool message parsers before the
   grouped view generalizes — backlog).
@@ -522,6 +528,7 @@ verdicts (matcher granularity, designed fixtures — no suffix) vs
 DEFERMENTS (until a fix lands or a date passes — suffix). What this
 needs from Philip: agreement that the two-kind split is the right
 model, and whether the suffix syntax reads well enough in the yml.
+
 - NEED PHILIP: items 1 (dashboard resources split) and 2 (cli package
   split) — the two big structural refactors; item 4 (triage
   affordance) is a UX decision worth his input too.
@@ -850,6 +857,7 @@ approved: polycheck code is not secret), local runs for private repos
 the old 300 s, and unsloth padding defeats short timeouts).
 
 Repo research (user's scored list) — steal-list:
+
 - alibaba/open-code-review (ocr scan): language/directory-based
   batching for whole-repo, 60-round tool budget, summarization between
   phases, six-layer false-positive defense (precision over recall —
@@ -1029,6 +1037,7 @@ would still score a 99?" — TRUE under the current formula (LOW is
 weight-0 in the density, so volume is invisible) and unacceptable.
 
 **Spec:**
+
 - weighted = CRIT×10 + HIGH×3 + MEDIUM×0.5 + **LOW×0.1 + INFO×0.05**
 - keep the 99-cap (any open finding blocks 100) — the weight alone would
   still round a single LOW up to 100 in a large repo
@@ -1312,7 +1321,7 @@ Environment notes discovered this session:
   tach adapter's seeded verification. import-linter 2.17 was installed
   for the adapter evaluation only (human-text output, no JSON) and can be
   removed with `pipx uninstall import-linter`.
-* The bash tool resets cwd between calls — scratch-repo work must pass an
+- The bash tool resets cwd between calls — scratch-repo work must pass an
   explicit `workdir` per call; a bare `git add -A && git commit` once ran
   in the polycheck repo instead of a scratch dir (accidental `tach.toml`
   + "seed" commit, immediately reset — see the 0.3.4 experiment entry).
@@ -2336,7 +2345,7 @@ scoping, gate) — no new engines.
   re-scan-after-sweep confirmation step and the daily scan with baseline
   filtering — a named "dev" profile would be the same thing twice (see
   the design debate in the experiments log).
-* The pre-push hook switches to `--profile pr`; `/polycheck` gains a
+- The pre-push hook switches to `--profile pr`; `/polycheck` gains a
   mode argument (default dev scan; `deep` on onboarding).
 
 **Structural adapters (deep profile), one per iteration, seeded-verifier
@@ -2361,7 +2370,7 @@ expectation required each (D1):**
 * **Native repo-hygiene mini-check** — giant monolith files (>800 LOC),
   `*.bak`/`temp_*` clutter, orphaned test files; no external dependency,
   on-brand anti-agent-clutter.
-* Explicitly rejected for now: radon/lizard (sonarless + scb-check cover
+- Explicitly rejected for now: radon/lizard (sonarless + scb-check cover
   complexity), jscpd (scb-check covers cross-language clones),
   ncu-as-default (noise), coverage tooling (needs running test suites —
   categorically different; heavy-opt-in later at most).
@@ -2386,7 +2395,7 @@ concern.
 
 ## Closed / historical notes
 
-* ~~Note (2026-11-24): GitHub Actions runner capacity was constrained
+- ~~Note (2026-11-24): GitHub Actions runner capacity was constrained
     all day — CI runs queued for hours (macOS starvation overnight, then
     the whole matrix). Local gates + the Release workflow + PyPI serve as
     the verification chain; CI catches up when capacity returns.~~
@@ -2404,6 +2413,7 @@ mutation testing (mutmut — test QUALITY, very slow, deep-only) is the
 only remaining non-duplicating category worth considering; pylint,
 bandit, radon, osv-scanner stay rejected (they duplicate ruff/mypy,
 semgrep, sonarless/scb-check, pip-audit/npm-audit).
+
 - External review triage (free external LLMs via Kilo Auto, not Neon 4, 2026-12-08): 10 findings verified against code. Accepted and fixed in 0.3.35 — the silent-failure class: ruff/semgrep/mypy/eslint now route through run_tool with real exit-code contracts (0/1 ok, anything else raises; invalid JSON raises), vulture raises on empty-stdout+traceback, depcheck parses stdout only. 8 new crash-surfacing tests (363 total). Rejected with reasons: the sed `\|…\|` "GNU-only" claim (it is POSIX \cREc custom-delimiter syntax, not alternation — both models misread it), the gitleaks seed claim (empirically contradicted by the green CI verify gate), the tomli claim (tomli>=2.0 is already declared). Test-only follow-ups: adapter tests that monkeypatched `<module>.subprocess.run` now patch `polycheck.tools.base.subprocess` (the post-run_tool home of subprocess); the meta version guard caught the missed `__init__.py` bump — both guards worked as designed.
 - SlopCodeBench stat correction (2026-12-09, Reddit-readiness pass): the README cited "erosion rising in 77% of trajectories and verbosity in 75.5%" — neither number exists in the paper. The actual statistic (contribution list, arXiv:2603.24755 full text, verified): erosion rises in **80%** of trajectories and verbosity in **89.8%**. Likely origin of the misread: Table 1's per-agent erosion index for Opus 4.6 (0.774±0.132), the highest in the table. The "even while tests stay green" framing was also dropped — the paper's degradation metrics are trajectory-level and separate from its test-pass-rate columns. The same wrong pair had propagated into vibecode-harness's README; fixed there in the same pass.
 - Rust and Go support (0.3.36, user request: "wir wollen, dass andere Leute das nutzen können; coworker vielleicht Rust/Go"): four new adapters — **clippy** (`cargo clippy --message-format json --all-targets`, workspace-aware, rides the repo's own toolchain, compiler errors HIGH / lint warnings MEDIUM), **cargo-audit** (RustSec CVEs from Cargo.lock, 0.23+ `audit` subcommand with legacy fallback, CRITICAL per pip-audit convention), **govulncheck** (Go vulndb — the `-json` output is a stream of multi-line JSON objects, parsed incrementally; deduped per OSV at the deepest trace, called-with-position CRITICAL vs imported/required HIGH; the stdlib findings are real signal — fix = upgrade the toolchain), **golangci-lint** (v2 `--output.json.path stdout`, JSON doc + trailing text summary, default linters run configless). New `cargo:`/`go:` installer kinds in base. All four verified through the real verify-tools path (seeded defects: bool_comparison, RUSTSEC-2020-0071 via a REAL generated lockfile — cargo-audit silently skips checksum-less hand-written locks, live finding; errcheck; the x/text call chain), plus external-audit fixes in the same release: sonarless names its Docker prerequisite instead of a bare not-applicable row (the 0.3.7 reason hook finally used by its flagship case), test-slop lost its ts_slop copy-paste identity, DOCS count corrected. 368+ tests green, ruff/mypy clean.
@@ -2635,6 +2645,7 @@ test-first (612 tests green):
 ## Session: generalizable improvements from the ionic-vue field findings (2026-12-22, afternoon)
 
 Shipped (test-first, 617 tests green):
+
 - Tool error reasons reach the dashboard/history: _tool_row falls back
   to ToolResult.error when message is empty (the eslint row showed
   `error` with no reason although the adapter had the stderr).
@@ -2646,6 +2657,7 @@ Shipped (test-first, 617 tests green):
   and no cspell.json/cspell.config.yaml exists.
 
 Backlog from the same field data:
+
 - npm-audit grouping in the markdown reporter: group advisories by
   package + affected subprojects (500 rows → ~10 groups), each with
   the installed version and the fix command.
@@ -2697,6 +2709,7 @@ all planned tools were not-applicable). The findings dashboard then
 showed a fake clean state.
 
 Fixed (test-first, 625 tests green):
+
 - snapshot_history takes planned_tools (the CLI --tool list) — an
   all-runtime plan records into the runtime lane even when its tools
   end up not-applicable.
