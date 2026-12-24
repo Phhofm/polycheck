@@ -447,6 +447,16 @@ item is now shipped or design-gated (item 10) or Philip-gated
 the daily deep scan (next due tomorrow), triage of new findings, and
 the baseline dance.
 
+### Wakeup 17 (~03:45): the loop's third cycle
+Scan 10: 96/A (15 new / 8 fixed). Triage: the suppression-expiry edit
+pushed apply_suppressions over the scb threshold — the entry
+classification is `_active_entries()` now (complexity clean). The
+log's workflows/__init__.py mention gets code spans (the MD050s).
+cspell.json evaluated and DEFERRED: top-25 unknown words cover only
+34% of 3363 findings — honest curation is a real task, the LOW tail
+is baselined, and a half-config would be sprawl. The next morning
+scan confirms the fixes.
+
 ### Wakeup 16 (~01:30): two more round-3 items verified already-shipped
 The reviewer's "cap per-file content in the review bundle" — the
 bundle already caps EACH file at _FILE_CAP and the whole bundle at the
