@@ -464,6 +464,17 @@ DEVELOPMENT.md is 0-issue clean. The sweep commits are harmless churn
 (their list-dash conversions are valid), but the lesson is logged:
 always verify against the ADAPTER's base config, not an ad-hoc one.
 
+### Wakeup 20 (~09:45): the confirmed round-3 item shipped
+The grouped dependency view covers ALL audit tools now (npm-audit,
+pip-audit, cargo-audit — one message shape, AUDIT_TOOLS in finding.py,
+a shape guard so messages without a range segment skip instead of
+becoming garbage keys; the ruff row in the test proves non-audit tools
+stay ungrouped). Round 3's confirmed list is now fully handled:
+audit-tool grouping SHIPPED, page-chrome split stays Philip's call.
+686 tests green. LESSON (again): backticks in commit messages die in
+bash — one pushed commit message lost a phrase (190b394, cosmetic,
+no force-push).
+
 ### Wakeup 17 (~03:45): the loop's third cycle
 Scan 10: 96/A (15 new / 8 fixed). Triage: the suppression-expiry edit
 pushed apply_suppressions over the scb threshold — the entry
