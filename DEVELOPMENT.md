@@ -406,9 +406,9 @@ Validation 2 confirmed / 0 rejected / 9 uncertain — up from round 2's
   boundary tests (this week's score-cap suite).
 - Backlog additions: review-bundle per-file content cap; rating
   ratchet in CI; setup/install front-door merge; docs_stake signal
-  sharpening; agent templates out of workflows/__init__.py (271
-  lines, stable content — deliberate non-churn for now); MCP tool
-  surface vs doctor reconciliation. Round-3 artifacts archived into
+  sharpening; agent templates out of `workflows/__init__.py` (271 lines,
+  stable content — deliberate non-churn for now); MCP tool surface
+  vs doctor reconciliation. Round-3 artifacts archived into
   the project's review/ lane (note: copied files carry no index
   entry — save_review builds it; a reindex path is a small gap).
 

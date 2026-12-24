@@ -425,6 +425,24 @@ def dedupe(findings: list[Finding]) -> list[Finding]:
     return out
 
 
+def _active_entries(
+    patterns: list[str],
+) -> tuple[set[str], set[tuple[str, str]]]:
+    """(rule-only, rule@file) sets from the non-expired entries — the
+    expiry check and the entry classification in one place."""
+    rule_only: set[str] = set()
+    rule_file: set[tuple[str, str]] = set()
+    for pattern in patterns:
+        rule, file, until = _split_suppression(pattern)
+        if _is_expired(until) or not rule:
+            continue
+        if file:
+            rule_file.add((rule, file))
+        else:
+            rule_only.add(rule)
+    return rule_only, rule_file
+
+
 def _split_suppression(pattern: str) -> tuple[str, str | None, str | None]:
     """(rule, file, until) from one suppress entry. An optional last
     ``@YYYY-MM-DD`` segment is an expiry date — a DEFERMENT, not a
@@ -471,16 +489,7 @@ def apply_suppressions(
     once and the entry keeps it out of every later run — until its
     date passes, if it has one.
     """
-    rule_only: set[str] = set()
-    rule_file: set[tuple[str, str]] = set()
-    for pattern in patterns:
-        rule, file, until = _split_suppression(pattern)
-        if _is_expired(until) or not rule:
-            continue
-        if file:
-            rule_file.add((rule, file))
-        else:
-            rule_only.add(rule)
+    rule_only, rule_file = _active_entries(patterns)
     if not rule_only and not rule_file:
         return findings
     return [
