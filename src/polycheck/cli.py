@@ -81,6 +81,7 @@ from .runner import (
     save_baseline,
 )
 from .tools.base import Tool
+from .tools.runtime import web_app_packages
 from .verify import HEAVY_TOOLS, verify_tools
 
 _HELP_PARALLEL = "Run tools in parallel"
@@ -187,6 +188,10 @@ def run(
 
     if install:
         _auto_install_missing(only=tool or None, repo=repo)
+
+    # runtime self-audits must see the CURRENT generator's pages, not
+    # the artifact a past run left behind
+    _refresh_runtime_audit_artifacts(repo)
 
     runner = Runner(repo=repo, config=cfg, registry=default_registry)
 
@@ -352,6 +357,21 @@ def _note_expired(patterns: list[str]) -> None:
     for entry in expired_suppressions(patterns):
         console.print(f"[dim]suppression expired: {entry} — "
                       "re-triage or renew[/dim]")
+
+
+def _refresh_runtime_audit_artifacts(repo: Path) -> None:
+    """The runtime lane audits the BUILT app — for a self-scan that is
+    the repo-root index.html a past run generated. Refresh an EXISTING
+    artifact with the current generator before the runtime phase (a
+    stale artifact would audit last month's UI code); never create one
+    where none exists, and only when a web-app surface exists at all
+    (the refresh costs a page generation)."""
+    from .dashboard import generate_projects_index
+
+    if not web_app_packages(repo):
+        return
+    if (repo / "index.html").is_file():
+        generate_projects_index(repo)
 
 
 def _fail(msg: str, code: int) -> NoReturn:
