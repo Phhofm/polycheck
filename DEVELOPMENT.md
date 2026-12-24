@@ -464,6 +464,12 @@ DEVELOPMENT.md is 0-issue clean. The sweep commits are harmless churn
 (their list-dash conversions are valid), but the lesson is logged:
 always verify against the ADAPTER's base config, not an ad-hoc one.
 
+### Wakeup 26 (~23:35): equilibrium confirmed
+Scan 14: 96/A (3 new / 1 fixed — the cspell LOW rows from the log
+prose, the documented deferred class). The loop is in equilibrium:
+scan, triage the few real ones, re-baseline the documented class,
+push. No code changes needed; the queue stays Philip-gated.
+
 ### Wakeup 24 (~19:40): the tail re-baselined
 The routine line-shift findings from scan 13 re-baselined (same
 documented granularity verdict — 2-instance 3-6-line idioms); the
