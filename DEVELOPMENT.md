@@ -451,7 +451,7 @@ the baseline dance.
 Scan 10: 96/A (15 new / 8 fixed). Triage: the suppression-expiry edit
 pushed apply_suppressions over the scb threshold — the entry
 classification is `_active_entries()` now (complexity clean). The
-log's workflows/__init__.py mention gets code spans (the MD050s).
+log's `workflows/__init__.py` mention gets code spans (the MD050s).
 cspell.json evaluated and DEFERRED: top-25 unknown words cover only
 34% of 3363 findings — honest curation is a real task, the LOW tail
 is baselined, and a half-config would be sprawl. The next morning
