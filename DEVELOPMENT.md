@@ -464,6 +464,13 @@ DEVELOPMENT.md is 0-issue clean. The sweep commits are harmless churn
 (their list-dash conversions are valid), but the lesson is logged:
 always verify against the ADAPTER's base config, not an ad-hoc one.
 
+### Wakeup 24 (~19:40): the tail re-baselined
+The routine line-shift findings from scan 13 re-baselined (same
+documented granularity verdict — 2-instance 3-6-line idioms); the
+next scan measures the clean state. Environment: disk stable at 94%
+(55G free, no growth from this loop's side), RAM healthy, retention
+at 13/50 snapshots.
+
 ### Wakeup 23 (~17:45): the staleness fix VERIFIED live
 Scan 13 (16:26): the runtime lane shows only the honest remainder —
 page-has-heading-one and region are GONE without any manual
