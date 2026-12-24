@@ -453,6 +453,17 @@ item is now shipped or design-gated (item 10) or Philip-gated
 the daily deep scan (next due tomorrow), triage of new findings, and
 the baseline dance.
 
+### Wakeup 19 (~07:45): a lesson about WHICH lint config is the truth
+The morning MD050 catch was real and fixed — but the MD032/MD004
+"sweep" that followed chased rules the project DELIBERATELY MUTES
+(the markdownlint adapter's base config mutes MD013/MD007/MD004/
+MD060/MD022/MD031/MD032 as LOW noise; a repo config overrides). My
+ad-hoc /tmp config muted only MD013, so I fought 133 findings the
+project does not count. With the adapter's actual base config:
+DEVELOPMENT.md is 0-issue clean. The sweep commits are harmless churn
+(their list-dash conversions are valid), but the lesson is logged:
+always verify against the ADAPTER's base config, not an ad-hoc one.
+
 ### Wakeup 17 (~03:45): the loop's third cycle
 Scan 10: 96/A (15 new / 8 fixed). Triage: the suppression-expiry edit
 pushed apply_suppressions over the scb threshold — the entry
