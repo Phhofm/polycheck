@@ -140,12 +140,21 @@ def fingerprint(tool: str, rule: str, file: str | None, line: int | None, column
     return f"{tool}|{rule}|{file or ''}|{line or 0}|{column or 0}"
 
 
+AUDIT_TOOLS = ("npm-audit", "pip-audit", "cargo-audit")
+"""The advisory tools sharing the ``pkg version: description`` message
+shape — one grouping for all of them (markdown table + dashboard)."""
+
+
 def npm_audit_group_key(message: str) -> tuple[str, str]:
     """(package, range) from an npm-audit message like
     "tar <=8.0.1: advisory GHSA-..." — the one parse for the markdown
     table and the dashboard's grouped view."""
+    if ": " not in message:
+        # no version-range segment: the parse would make the whole
+        # description the key — the caller skips such findings
+        return "", ""
     pkg = message.split(" ", 1)[0]
-    rest = message.split(" ", 1)[1] if " " in message else ""
+    rest = message.split(" ", 1)[1]
     rng = rest.split(": ", 1)[0]
     return pkg, rng
 
@@ -158,7 +167,10 @@ def group_npm_audit(findings: list[Finding]) -> dict[tuple[str, str],
     per-GHSA × per-subproject advisory list)."""
     groups: dict[tuple[str, str], list[Finding]] = {}
     for f in findings:
-        if f.tool != "npm-audit":
+        if f.tool not in AUDIT_TOOLS:
             continue
-        groups.setdefault(npm_audit_group_key(f.message), []).append(f)
+        key = npm_audit_group_key(f.message)
+        if key == ("", ""):
+            continue
+        groups.setdefault(key, []).append(f)
     return groups

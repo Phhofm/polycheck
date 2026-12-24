@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .finding import npm_audit_group_key
+from .finding import AUDIT_TOOLS, npm_audit_group_key
 from .history import (
     RUNTIME_TOOLS,
     STATE_RESCAN_CLEAN,
@@ -137,10 +137,12 @@ def _dependency_groups_html(snapshot: dict) -> str:
     instead of burying the findings table."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for row in snapshot.get("findings", []):
-        if row.get("tool") != "npm-audit":
+        if row.get("tool") not in AUDIT_TOOLS:
             continue
-        groups.setdefault(npm_audit_group_key(row.get("message", "")),
-                          []).append(row)
+        key = npm_audit_group_key(row.get("message", ""))
+        if key == ("", ""):
+            continue
+        groups.setdefault(key, []).append(row)
     if not groups:
         return ""
     rows = []

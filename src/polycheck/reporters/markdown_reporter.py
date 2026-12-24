@@ -228,7 +228,7 @@ def _dependency_section(findings: list) -> list[str]:
     if not groups:
         return []
     lines = [
-        "## Dependency vulnerabilities (npm-audit, grouped)",
+        "## Dependency vulnerabilities (audit tools, grouped)",
         "",
         "| Package | Range | Advisories | Max severity | Fix |",
         "|---------|-------|-----------:|--------------|-----|",

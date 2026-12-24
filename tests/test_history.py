@@ -1590,3 +1590,32 @@ def test_projects_index_has_h1_and_header_landmark(tmp_path: Path):
     html = index_path.read_text(encoding="utf-8")
     assert "<h1" in html
     assert "<header" in html
+
+
+def test_grouped_view_covers_all_audit_tools(tmp_path: Path):
+    """npm-audit, pip-audit and cargo-audit share the `pkg version: ...`
+    message shape — the grouped section covers all three (round 3,
+    confirmed). Non-audit tools with a similar shape stay ungrouped."""
+    from polycheck.dashboard import generate_dashboard
+
+    def adv(tool, rule, msg, file=None):
+        return Finding(tool=tool, rule=rule, severity=Severity.HIGH,
+                       category=Category.SECURITY, message=msg,
+                       file=file or tool, line=0, column=0,
+                       fixable=False, fix_command=None, doc_url=None)
+
+    findings = [
+        adv("pip-audit", "GHSA-1", "requests 2.28.0: ReDoS advisory"),
+        adv("pip-audit", "GHSA-2", "requests 2.28.0: second advisory"),
+        adv("cargo-audit", "RUSTSEC-1", "tokio 1.0: unsound drop"),
+        adv("ruff", "E501", "requests 2.28.0: line too long"),
+    ]
+    project = tmp_path / "proj"
+    snapshot_history(project, findings, [_fake_result("pip-audit")],
+                     None, "default", repo="web", repo_path=str(tmp_path))
+    html = generate_dashboard(project, project="proj").read_text(
+        encoding="utf-8")
+    assert "Dependency vulnerabilities" in html
+    assert "requests" in html and "tokio" in html, (
+        "the audit tools' packages group")
+    assert html.count("Dependency vulnerabilities") == 1
