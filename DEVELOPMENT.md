@@ -447,6 +447,13 @@ item is now shipped or design-gated (item 10) or Philip-gated
 the daily deep scan (next due tomorrow), triage of new findings, and
 the baseline dance.
 
+### Wakeup 16 (~01:30): two more round-3 items verified already-shipped
+The reviewer's "cap per-file content in the review bundle" — the
+bundle already caps EACH file at _FILE_CAP and the whole bundle at the
+char budget (review.py, truncated-marker included). Second verified
+shipped item this round. Daily deep scan launched (covers the review
+lane orphan fix + docs).
+
 ### Wakeup 15 (~00:30): the review lane self-heals
 The MCP-surface reconciliation (round 3) checked out clean — DOCS
 lists exactly the 3 real tools, one readiness() source for CLI and
