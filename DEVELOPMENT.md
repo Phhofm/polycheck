@@ -464,6 +464,16 @@ DEVELOPMENT.md is 0-issue clean. The sweep commits are harmless churn
 (their list-dash conversions are valid), but the lesson is logged:
 always verify against the ADAPTER's base config, not an ad-hoc one.
 
+### Wakeup 29 (~07:30): the pre-run refresh's first live run — clean
+Scan 15 (96/A, 2 new / 1 fixed): the morning scan exercised the
+artifact-refresh path live for the first time — and axe-core reported
+no-findings (0) for the FIRST time ever: the projects index passes the
+full a11y audit with the h1/header fix and the refreshed artifact.
+Lighthouse keeps only the honest performance facts (FID 230ms, 13 KiB,
+the network-tree insight — inherent to the single-file embed). The
+staleness era is over in every dimension: no manual regeneration, no
+stale findings, the product audits the UI it ships.
+
 ### Wakeup 26 (~23:35): equilibrium confirmed
 Scan 14: 96/A (3 new / 1 fixed — the cspell LOW rows from the log
 prose, the documented deferred class). The loop is in equilibrium:
