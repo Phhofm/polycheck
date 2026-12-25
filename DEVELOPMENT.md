@@ -474,6 +474,11 @@ the network-tree insight — inherent to the single-file embed). The
 staleness era is over in every dimension: no manual regeneration, no
 stale findings, the product audits the UI it ships.
 
+### Wakeup 30 (~09:35): the routine dance
+Scan 15's 2 content-new rows triaged: the cspell LOW prose tail (the
+documented deferred class) — re-baselined, nothing real. The loop's
+steady state holds.
+
 ### Wakeup 26 (~23:35): equilibrium confirmed
 Scan 14: 96/A (3 new / 1 fixed — the cspell LOW rows from the log
 prose, the documented deferred class). The loop is in equilibrium:
