@@ -474,6 +474,10 @@ the network-tree insight — inherent to the single-file embed). The
 staleness era is over in every dimension: no manual regeneration, no
 stale findings, the product audits the UI it ships.
 
+### Wakeup 41 (~07:35): the daily loop's morning scan
+Scan 16: 96/A (3 new / 2 fixed — the shifted documented class, 0
+MEDIUM+). Re-baselined. The equilibrium holds into the second day.
+
 ### Wakeup 30 (~09:35): the routine dance
 Scan 15's 2 content-new rows triaged: the cspell LOW prose tail (the
 documented deferred class) — re-baselined, nothing real. The loop's
