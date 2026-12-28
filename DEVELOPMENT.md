@@ -474,6 +474,10 @@ the network-tree insight — inherent to the single-file embed). The
 staleness era is over in every dimension: no manual regeneration, no
 stale findings, the product audits the UI it ships.
 
+### Wakeup 65 (~07:35): day 3's morning scan
+Scan 18: 96/A (3 new / 2 fixed — the shifted documented class, 0
+MEDIUM+). Re-baselined. Three days, zero real findings.
+
 ### Wakeup 53 (~07:35): day 2's morning scan
 Scan 17: 96/A (2 new / 0 fixed — the cspell LOW class from the log
 prose). Re-baselined. Two days in, the equilibrium holds without a
